@@ -43,6 +43,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `media.channels` | integer |  | 0.0.. |  |  |
 | `media.frames` | integer |  | 0.0.. |  |  |
 | `media.recording` | string |  |  | "" |  |
+| `media.prints` | array |  |  | [] |  |
 | `midi_data` | string |  |  |  | Recorded in history: the hash of the MIDI file, whose bytes the project keeps for a merge. |
 
 ### Result

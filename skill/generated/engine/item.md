@@ -29,7 +29,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | `midi_file` | string |  |  |  |  |
 | `midi_track` | integer |  | 0.0.. |  | One track of midi_file (midi.file numbers them), not all merged, with the controllers that tracks without notes send to its channels |
 | `midi_channel` | integer |  | 1.0..16.0 |  | One channel of midi_file |
-| `clip` | string |  |  |  | Lay a copy of this clip's takes here. |
+| `clip` | string |  |  |  | Lay a copy of this clip's takes here, as long as the clip: one item, or one for each pass of a loop that repeats a part of the content. |
 | `follow` | string |  |  |  | How the clip's notes are mapped to the key (or chords) under the item: none, key or chords. Default: the clip's own follow. One of: none, key, chords. |
 | `name` | string |  |  |  |  |
 | `media` | object |  |  |  | Recorded in history: the audio file as it was imported, which a merge takes instead of what is at the path then. |
@@ -40,6 +40,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | `media.channels` | integer |  | 0.0.. |  |  |
 | `media.frames` | integer |  | 0.0.. |  |  |
 | `media.recording` | string |  |  | "" |  |
+| `media.prints` | array |  |  | [] |  |
 | `midi_data` | string |  |  |  | Recorded in history: the hash of the MIDI file, whose bytes the project keeps for a merge. |
 
 ### Result
@@ -162,6 +163,13 @@ Kind: `edit`. Exposure: `mcp-tool`.
       },
       "required": ["mode"],
       "additionalProperties": false
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "From a clip whose loop repeats a part of the content more than once: all the items it made, in order."
     }
   },
   "required": ["item", "take", "position", "length"],
@@ -176,6 +184,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 - `item.source`: more than one source, a length with a clip, or a MIDI track or channel without a file Hint: give one of notation, audio_file, midi_file or clip
 - `media.changed`: a file is not what media or midi_data says Hint: leave them out, to import what is there
 - `item.follow`: follow with a source other than clip Hint: follow applies to a clip's copy: give clip, or leave follow out
+- `clip.passes`: a clip repeats a part of its content more often than there may be items Hint: give it a longer loop, or a shorter length, with clip.set
 - `track.unknown`: no such track Hint: see track.list
 - `track.strip_type`: the track is a buss, or MIDI goes to a master Hint: name a channel; a master takes audio only
 - `audio.open`: an audio file cannot be opened Hint: check the path
@@ -500,7 +509,7 @@ Result:
 
 Write an item's raw audio (WAV) or its MIDI (SMF) to a file.
 
-Exports the active take over the part the item covers (trims and splits respected). Audio: the source's own samples, rate and channels, from the source position at the item's start to the one at its end (playrate, unpreserved pitch and stretch markers decide that span but are not applied; a looping item repeats its source as heard; outside the source is silence). No gain, fades, pan, channel mode, FX or track processing. 16/24-bit PCM WAV sources keep their format; others are 32-bit float. MIDI: what the item plays (loops unrolled, notes ending by its end) from 0, at the source PPQ, with the tempo and meter at the item's start. Relative paths resolve against the work directory; a missing extension is added; existing files are replaced, the project's media never. A clip exports as the item it would make at the start: one period, looped as an item loops. With job:true a long file is written in the background: the answer is {job, status}, and job.get returns the rest.
+Exports the active take over the part the item covers (trims and splits respected). Audio: the source's own samples, rate and channels, from the source position at the item's start to the one at its end (playrate, unpreserved pitch and stretch markers decide that span but are not applied; a looping item repeats its source as heard; outside the source is silence). No gain, fades, pan, channel mode, FX or track processing. 16/24-bit PCM WAV sources keep their format; others are 32-bit float. MIDI: what the item plays (loops unrolled, notes ending by its end) from 0, at the source PPQ, with the tempo and meter at the item's start. Relative paths resolve against the work directory; a missing extension is added; existing files are replaced, the project's media never. A clip exports as the items it would make at the start: one period, with its loop as often as it repeats in that. With job:true a long file is written in the background: the answer is {job, status}, and job.get returns the rest.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -567,6 +576,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `item.unknown`: no such item Hint: use an item id from session.describe (items are listed under their tracks)
 - `item.export_empty`: an empty take, or no source audio under the item Hint: pick a take with material (take.activate) or move the item onto its audio
 - `item.export_source`: the source file cannot be read Hint: restore or relink the source
+- `clip.passes`: a clip repeats a part of its content more often than there may be items Hint: give it a longer loop, or a shorter length, with clip.set
 - `item.export_path`: no path, or it names the project's media Hint: choose another file
 - `item.export_extension`: the extension does not match the item's kind Hint: use .wav for audio items and .mid for MIDI items
 - `item.export_space`: the disk has no room for the file Hint: free some disk space, or shorten the item (a long loop repeats its source)

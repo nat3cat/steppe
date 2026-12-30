@@ -433,7 +433,7 @@ Result:
 
 Take a take out of its item or clip into an item of its own on any channel.
 
-The new item copies the old one's length, fades, gain and timebase and starts at position (beats; default: where the item starts). The take keeps its FX and envelopes. The only take of an item moves the item itself. From a clip, position is required (a clip has no place in time), track defaults to the clip's, the item is as long as the clip, and its loop and take envelopes convert at the tempo where it lands; the clip goes with its last take.
+The new item copies the old one's length, fades, gain and timebase and starts at position (beats; default: where the item starts). The take keeps its FX and envelopes. The only take of an item moves the item itself. From a clip, position is required (a clip has no place in time), track defaults to the clip's, the item is as long as the clip, and its loop and take envelopes convert at the tempo where it lands. A loop that repeats a part of the content becomes an item for each pass, with copies of the take behind the first. The clip goes with its last take.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -455,6 +455,13 @@ Kind: `edit`. Exposure: `mcp-exec`.
     "item": {
       "type": "string"
     },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "From a clip whose loop repeats a part of the content more than once: all the items it made, in order."
+    },
     "warnings": {
       "type": "array",
       "items": {
@@ -470,6 +477,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 ### Errors
 
+- `clip.passes`: a clip repeats a part of its content more often than there may be items Hint: give it a longer loop, or a shorter length, with clip.set
 - `modulation.cycle`: the move puts a modulated take or FX where its rack hears it Hint: remove the route, or choose another track
 
 ### Examples

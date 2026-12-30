@@ -219,6 +219,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 - `scene.sequence`: the sequence is empty or longer than 256 entries Hint: give 1 to 256 entries of {scene, bars}
 - `scene.empty`: a scene in the sequence has no clips Hint: add clips with clip.add
 - `scene.insert.occupied`: items are already in an entry's span Hint: move or remove them, or start at another bar
+- `clip.passes`: a clip repeats a part of its content more often than there may be items Hint: give it a longer loop with clip.set, or fewer bars
 - `modulation.limit`: the copy's routes would pass the project's route limit Hint: remove routes first (modulation.list), for instance the copied chain's
 
 ### Examples
