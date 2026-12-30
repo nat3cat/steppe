@@ -93,9 +93,11 @@ TEST_CASE("edit links match spans and preserve independent item-group symbols") 
     const auto j = t.create(two);
     two.position = 1;
     const auto k = t.create(two);
-    (void)k;
     auto s = requireValue(t.commit());
     CHECK(linkedItems(s, i) == std::vector<Id>{i, j});
+    LinkedItems linked(s);
+    for (const Id item : {i, j, k}) CHECK(linked.of(item) == linkedItems(s, item));
+    CHECK(linked.of(k) == std::vector<Id>{k});
     auto bytes = serializeProject(s);
     auto reloaded = requireValue(parseProject(bytes));
     CHECK(reloaded.items.find(i)->group == one.group);

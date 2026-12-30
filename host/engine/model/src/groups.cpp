@@ -53,24 +53,29 @@ std::vector<Id> linkedTracks(const Session& s, Id track, std::string_view attrib
     }
     return {out.begin(), out.end()};
 }
-std::vector<Id> linkedItems(const Session& s, Id item) {
-    const Item* original = s.items.find(item);
+std::vector<Id> linkedItems(const Session& s, Id item) { return LinkedItems(s).of(item); }
+// Lanes currently carry stable IDs, not a separate ordered lane model.
+// Main matches main; numbered lane tokens match the same ordinal token.
+LinkedItems::Place LinkedItems::placeOf(const Item& item) const {
+    const auto span = itemSpan(s_, item);
+    const double rate = s_.project->sampleRate;
+    return {item.lane, time::samplesAt(span.startSec, rate), time::samplesAt(span.endSec, rate)};
+}
+std::vector<Id> LinkedItems::of(Id item) {
+    const Item* original = s_.items.find(item);
     if (!original) return {};
-    const auto tracks = linkedTracks(s, original->track, "edit");
+    const auto [linked, fresh] = tracks_.try_emplace(original->track);
+    if (fresh) linked->second = linkedTracks(s_, original->track, "edit");
+    const auto& tracks = linked->second;
     if (tracks.size() == 1) return {item};
-    const auto span = itemSpan(s, *original);
-    const auto start = time::samplesAt(span.startSec, s.project->sampleRate);
-    const auto end = time::samplesAt(span.endSec, s.project->sampleRate);
+    if (!at_) {
+        at_.emplace();
+        for (const auto& e : s_.items) (*at_)[placeOf(*e.value)].push_back(e.id);
+    }
     std::vector<Id> out;
-    // Lanes currently carry stable IDs, not a separate ordered lane model.
-    // Main matches main; numbered lane tokens match the same ordinal token.
-    for (const auto& e : s.items) {
-        if (e.id != item && e.value->track == original->track) continue;
-        if (!has(tracks, e.value->track) || e.value->lane != original->lane) continue;
-        const auto other = itemSpan(s, *e.value);
-        if (time::samplesAt(other.startSec, s.project->sampleRate) == start &&
-            time::samplesAt(other.endSec, s.project->sampleRate) == end)
-            out.push_back(e.id);
+    for (const Id id : at_->at(placeOf(*original))) {
+        const Id track = s_.items.find(id)->track;
+        if (id == item || (track != original->track && has(tracks, track))) out.push_back(id);
     }
     return out;
 }

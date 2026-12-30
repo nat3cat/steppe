@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
+#include <cstdint>
+#include <map>
 #include <set>
+#include <tuple>
 
 #include "supple/model/session.h"
 
@@ -9,6 +12,21 @@ namespace supple::model {
 // Model-thread helpers. Results are unique, sorted IDs; linked results include source.
 std::vector<Id> linkedTracks(const Session&, Id track, std::string_view attribute);
 std::vector<Id> linkedItems(const Session&, Id item);
+// The same for code that asks about many items. Borrows the session.
+class LinkedItems {
+  public:
+    explicit LinkedItems(const Session& s) : s_(s) {}
+    std::vector<Id> of(Id item);
+
+  private:
+    // Its lane, start and end: what linked items have in common.
+    using Place = std::tuple<std::optional<Id>, std::int64_t, std::int64_t>;
+    Place placeOf(const Item& item) const;
+
+    const Session& s_;
+    std::map<Id, std::vector<Id>> tracks_;                // linked with one, as they are asked for
+    std::optional<std::map<Place, std::vector<Id>>> at_;  // all items, once one is on such a track
+};
 std::vector<Id> trackGroups(const Session&, Id track);
 // All unique controlling VCAs, excluding target itself for a group target.
 std::vector<Id> vcaControllers(const Session&, Id target);

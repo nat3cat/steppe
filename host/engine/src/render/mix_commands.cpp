@@ -58,6 +58,7 @@ struct Plan {
 Result<Plan> planMix(const model::Session& s, const std::vector<Id>& items) {
     Plan plan;
     bool first = true, material = false;
+    const model::FrozenObjects frozen(s);
     for (std::size_t i = 0; i < items.size(); ++i) {
         const std::string path = "/items/" + std::to_string(i);
         const model::Item* it = s.items.find(items[i]);
@@ -69,8 +70,7 @@ Result<Plan> planMix(const model::Session& s, const std::vector<Id>& items) {
         if (!track || track->type != model::StripType::Channel)
             return Error("item.mix_not_channel", items[i].str() + " is not on a channel", path,
                          "select items on channels only");
-        if (auto owner = model::frozenOwner(s, items[i]))
-            return model::frozenError(s, *owner, path);
+        if (const auto owner = frozen.owner(items[i])) return model::frozenError(s, *owner, path);
         const model::Take* take = model::activeTake(s, it);
         material = material || (take && take->source && !it->mute);
         const auto span = model::itemSpan(s, *it);

@@ -21,16 +21,18 @@ Status completeItemSelection(const Session& s, std::span<const Id> selected) {
     std::map<Id, Id> owners;
     for (const auto& entry : s.items)
         for (Id take : entry.value->takes) owners[take] = entry.id;
+    const FrozenObjects frozen(s);
+    LinkedItems linked(s);
     for (Id id : ids) {
         const auto* item = s.items.find(id);
         if (!item)
             return Error("item.unknown", "item does not exist: " + id.str(), "/items",
                          "choose current items from track.list");
-        if (auto frozen = frozenOwner(s, id)) return frozenError(s, *frozen, "/items");
+        if (const auto track = frozen.owner(id)) return frozenError(s, *track, "/items");
         if (item->locked)
             return Error("item.locked", id.str() + " is locked", "/items",
                          "unlock it with item.set before editing");
-        for (Id peer : linkedItems(s, id))
+        for (Id peer : linked.of(id))
             if (!ids.contains(peer))
                 return Error("item.selection", "selection omits a linked item", "/items",
                              "select all linked items or suspend their edit group");
