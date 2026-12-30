@@ -1097,6 +1097,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
         notifyMain();
     }
     releaseQuarantined(lx);
+    releaseLeaving(lx, p, k);
     if (ok) start_.hardwareMidi_->collect(p, lx.pos_, k, offset, playing, callback().rtEpoch_);
     publishPluginOutputs(p, Side::Callback,
                          {callback().rtEpoch_, lx.pos_, lx.stream_, patchSequence, playing});

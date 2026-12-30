@@ -39,6 +39,7 @@ struct StageLevels {
     // How much a plug-in that stopped has to run before its latency is full of what is heard now.
     // Until then its gate stays shut.
     std::int64_t behind = 0;
+    std::uint32_t returns = 0;  // host::Instance::returns() as it was last seen
     // Whether they move in this block: then `levels` and `gates` have them frame by frame, else
     // `level` and `gate` are all of it.
     bool moving = false;
@@ -73,6 +74,7 @@ struct StageLevels {
         to = other.to;
         left = other.left;
         behind = other.behind;
+        returns = other.returns;
     }
 };
 

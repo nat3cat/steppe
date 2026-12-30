@@ -707,8 +707,10 @@ host::Instance::ProcessResult processOrRest(const Plan& p, Stage& st, const host
 bool moveLevels(const Plan& p, Stage& st, SongClock song, std::uint32_t n) SUPPLE_RT {
     StageLevels& v = st.levels;
     const bool wetDrawn = v.wet.active() && !v.holdWet && !st.instrument;
-    const bool gateDrawn = v.bypass.active() && !v.holdBypass;
-    const double wet = st.instrument ? 1.0 : st.wet, gate = st.bypass ? 0.0 : 1.0;
+    // (One that is about to restart fades out as a bypassed one does.)
+    const bool leaves = st.instance->leaving();
+    const bool gateDrawn = v.bypass.active() && !v.holdBypass && !leaves;
+    const double wet = st.instrument ? 1.0 : st.wet, gate = st.bypass || leaves ? 0.0 : 1.0;
     const double frames = std::max(1.0, double(p.smoothFrames)), step = 1.0 / frames;
     const auto wetAt = [&](std::uint32_t i) SUPPLE_RT {
         return wetDrawn ? std::clamp(v.wet.at(song, i) / 100.0, 0.0, 1.0) : wet;
@@ -793,8 +795,18 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     if (stageUnavailable(st, self)) {
         if (stageQuarantined(st) && !st.faultCleared) clearStageFault(st);
         st.dry.process(sum.l.data(), sum.r.data(), n);  // compensated bypass
-        st.levels.restart();
+        if (st.levels.gate == 0.0)
+            st.levels.behind = st.latency;  // it had faded out, and fades in again
+        else
+            st.levels.restart();
         return StageRun::Dry;
+    }
+    if (const auto returns = st.instance->returns();
+        std::exchange(st.levels.returns, returns) != returns && st.levels.gate == 0.0) {
+        // (An oversampled one is behind by its filters as well, which are in the plan's.)
+        const std::int64_t late = st.instance->returnedLatency();
+        st.levels.behind =
+            st.os > 1 ? st.latency + late / st.os : std::max<std::int64_t>(st.latency, late);
     }
     const bool off = !moveLevels(p, st, song, n) && st.levels.staysBypassed();
     const bool requested = st.instance->takeProcessRequest();

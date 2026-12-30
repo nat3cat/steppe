@@ -889,3 +889,43 @@ TEST_CASE("a track that becomes live, or is no longer, goes on without a step" *
             CHECK(step < 0.5 * 1.6 / 144);
         }
 }
+
+// Nothing of it is rendered ahead, so it doesn't wait until what is has played.
+TEST_CASE("a plug-in that someone plays through is off for a moment when it starts again" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Playing f;
+        f.run("track.add", "{}");
+        f.run("track.set",
+              R"({"track": "tr_1", "record_input": [1], "monitor": "on", "armed": true})");
+        f.add("tr_1", 0);
+        f.run("fx.add",
+              R"({"track": "tr_1", "plugin": "Test Gain", "patch": {"params": {"gain": -12}}})");
+        f.play(options, 1);
+        const std::int64_t frames[] = {kSecond * 3 / 4, kSecond * 5 / 4};  // the wave is loud there
+        f.to(frames[0]);
+        const char* const choices[] = {"short", "none"};
+        for (int i = 0; i < 2; ++i) {
+            f.run("fx.patch.merge",
+                  std::string(R"({"fx": "fx_1", "patch": {"params": {"latency": ")") + choices[i] +
+                      "\"}}}");
+            for (auto at = frames[i]; at < frames[i] + kSecond / 2; at += kBlock) {
+                f.to(at + kBlock);
+                f.app->tick();
+            }
+        }
+        const auto out = f.stop();
+        const double quiet = std::pow(10, -12 / 20.);
+        std::int64_t without = 0;
+        float step = 0;
+        for (std::int64_t i = kSecond / 2; i < kSecond * 7 / 4; ++i) {
+            const auto at = std::size_t(i);
+            without += std::fabs(double(out.at(at)) - quiet * wave(double(i) / kSecond)) > 0.005;
+            step = std::max(step, std::fabs(out[at] - out[at - 1]));
+        }
+        CHECK(without > 0);
+        CHECK(without < kSecond * 60 / 1000);  // the fades and two blocks, twice
+        CHECK(step < 1.6 * 0.75 * 0.25 / 144);
+    }
+}

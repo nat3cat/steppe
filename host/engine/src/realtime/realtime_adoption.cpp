@@ -65,13 +65,13 @@ void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
                              const std::vector<host::Instance*>* next, const void* self) SUPPLE_RT {
     if (!next) return;
     for (host::Instance* in : *next) {
-        // Ours already, quarantined, refused, or still owned by the other
+        // Ours already, quarantined, refused, about to restart, or still owned by the other
         // executor. The other executor may find the same instance free at the
         // same moment (one handed into the live region while a newer plan,
         // stopped or after an fx.move, gives it back to the renderer): the
         // claim is one compare-exchange, so only one of them starts it.
         if (in->processFault() != host::Instance::ProcessFault::None || in->owner() ||
-            in->processing() || !in->claimOwner(self))
+            in->processing() || in->leaving() || !in->claimOwner(self))
             continue;
         if (!in->startProcessing()) {
             // Refused: its stage passes audio through until a plan retries
@@ -95,24 +95,46 @@ void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
     }
 }
 
+namespace {
+// Those of `owned` that `goes` is true of are stopped, and belong to nobody. Whether there were
+// any.
+template <class Goes>
+bool release(std::vector<host::Instance*>& owned, Goes goes) SUPPLE_RT {
+    std::size_t kept = 0;
+    for (host::Instance* in : owned) {
+        if (!goes(*in)) {
+            owned[kept++] = in;
+            continue;
+        }
+        in->stopProcessing();
+        in->setOwner(nullptr);
+    }
+    if (kept == owned.size()) return false;
+    owned.resize(kept);  // shrinking never allocates
+    return true;
+}
+}  // namespace
+
 void Engine::Impl::releaseQuarantined(ExecutorState& x) SUPPLE_RT {
     // The count before the faults: a quarantine's count is published after
     // its fault, so one counted after this read is looked at next time.
     const auto errors = shared_.counters.processErrors_.load(std::memory_order_acquire);
     if (errors == x.errorsSeen_) return;
     x.errorsSeen_ = errors;
-    std::size_t kept = 0;
-    for (host::Instance* in : x.processing_) {
-        if (in->processFault() == host::Instance::ProcessFault::None) {
-            x.processing_[kept++] = in;
-            continue;
-        }
-        in->stopProcessing();
-        in->setOwner(nullptr);
-    }
-    if (kept == x.processing_.size()) return;
-    x.processing_.resize(kept);  // shrinking never allocates
-    notifyMain();                // let go: service() may deactivate it now
+    if (release(x.processing_, [](const host::Instance& in) SUPPLE_RT {
+            return in.processFault() != host::Instance::ProcessFault::None;
+        }))
+        notifyMain();  // let go: service() may deactivate it now
+}
+
+void Engine::Impl::releaseLeaving(ExecutorState& x, const detail::Plan& p,
+                                  std::uint32_t frames) SUPPLE_RT {
+    if (x.leavingLeft_ > 0 && (x.leavingLeft_ -= frames) <= 0 &&
+        release(x.processing_, [](const host::Instance& in) SUPPLE_RT { return in.leaving(); }))
+        notifyMain();
+    const auto asked = shared_.handoff.leaves_.load(std::memory_order_acquire);
+    if (asked != x.leavesSeen_) x.leavingLeft_ = p.smoothFrames;
+    x.leavesSeen_ = asked;
 }
 
 namespace {

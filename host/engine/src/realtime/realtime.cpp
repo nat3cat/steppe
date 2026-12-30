@@ -174,6 +174,11 @@ bool Engine::Impl::servicePlugins() {
         const bool restarting = plugins_.restarting(fx.id);
         const bool cleared = plugins_.automationCleared(fx.id);
         auto notes = plugins_.service(fx.id);
+        const bool restarts = plugins_.restarting(fx.id);
+        // What the callback plays doesn't wait for a plan to restart, which it would take only once
+        // what is rendered ahead has played.
+        const bool leaves = restarts && !restarting && leaveLive(*instance);
+        if (!restarts && instance->leaving() && instance->active()) instance->leave(false);
         auto& dirty = control().dirtyStates_;
         plugins_.settleReturned(fx.id);
         if (notes.stateDirty && std::find(dirty.begin(), dirty.end(), fx.id) == dirty.end())
@@ -192,7 +197,7 @@ bool Engine::Impl::servicePlugins() {
         const bool quarantined = instance->processFault() != host::Instance::ProcessFault::None;
         reload |= rescan || !notes.paramsClear.empty() || notes.restartError.has_value() ||
                   (!quarantined && active != instance->active()) || notes.latencyChanged ||
-                  restarting != plugins_.restarting(fx.id);
+                  (restarting != restarts && !leaves);
         drainIdle(*instance, fx.id, control().publishedGen_);
     }
     // Replaced instances still belong to older executor plans. Keep their
@@ -214,6 +219,19 @@ bool Engine::Impl::servicePlugins() {
             instance->takeIdleOutputs();
         }
     return reload;
+}
+
+bool Engine::Impl::leaveLive(host::Instance& instance) {
+    if (instance.leaving()) return true;
+    if (!start_.ring_ || control().plans_.empty() ||
+        !shared_.played.reportedPlaying_.load(std::memory_order_acquire) ||
+        instance.owner() != &exec_[std::size_t(Executor::Live)].processing_)
+        return false;
+    const auto& live = control().plans_.back()->liveInstances;
+    if (!std::binary_search(live.begin(), live.end(), &instance)) return false;
+    instance.leave(true);
+    shared_.handoff.leaves_.fetch_add(1, std::memory_order_acq_rel);
+    return true;
 }
 
 void Engine::Impl::reloadIfNeeded(bool reload) {

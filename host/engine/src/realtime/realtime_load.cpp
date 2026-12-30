@@ -283,6 +283,9 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
     built->preparedSources = *sources;
     built->awaitsMedia = (*sources)->pending;
     nameRecorded(*built);
+    // An edit's patch may have made one ask for a restart.
+    for (const auto& e : session.fx)
+        if (plugins_.restarting(e.id)) leaveLive(*plugins_.find(e.id));
     SUPPLE_TRY(detail::prepare(*built, session));
     return built;
 }

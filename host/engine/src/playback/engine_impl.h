@@ -599,6 +599,9 @@ struct Engine::Impl {
     void seekToRecover();        // from the heard position, with fresh sources
     void compileDeferredEdit();  // once its transition was played
     bool servicePlugins();       // true: what they notified needs a new plan
+    // Has the callback let go of `instance` for a restart, without a plan (releaseLeaving). False:
+    // it isn't the callback's to play.
+    bool leaveLive(host::Instance& instance);
     void reloadIfNeeded(bool reload);
     bool applyMixValues(detail::Plan& plan, const model::Session& session);
     bool applyPatches(const model::Session& session, const std::vector<model::Id>& changed);
@@ -820,6 +823,8 @@ struct Engine::Impl {
         // thread's collection reads.
         struct Handoff {
             std::atomic<detail::Plan*> latestPlan_{nullptr};
+            std::atomic<std::uint64_t> leaves_{
+                0};  // how often a plug-in was asked to leave (leaveLive)
             std::atomic<detail::Plan*> handPlan_{nullptr};  // renderer -> callback
             std::atomic<std::uint64_t> callbackGen_{0};     // the callback's plan generation
             std::atomic<std::uint64_t> stoppedGen_{0};
@@ -1149,6 +1154,8 @@ struct Engine::Impl {
         // processErrors_ as releaseQuarantined() last read it: a changed
         // count is the only reason it looks through processing_.
         std::uint64_t errorsSeen_ = 0;
+        std::uint64_t leavesSeen_ = 0;  // leaves_ as releaseLeaving() last read it
+        std::int64_t leavingLeft_ = 0;  // the frames in which those that leave fade out
     };
     std::array<ExecutorState, 3> exec_;  // by Executor; through exec()
 
@@ -1282,6 +1289,10 @@ struct Engine::Impl {
     // moved since its last call. In the callback, called inside cycle()'s
     // bridge deadline.
     void releaseQuarantined(ExecutorState& x) SUPPLE_RT;
+    // The callback, after `frames` of `p`: lets go of its plug-ins that restart once they have
+    // faded out. (It takes them again with its next block.) A new plan, which would do that, waits
+    // until what is rendered ahead has played.
+    void releaseLeaving(ExecutorState& x, const detail::Plan& p, std::uint32_t frames) SUPPLE_RT;
     // What a cut (a new epoch) does to the nodes someone is heard through
     // (Node::heard); every other node starts afresh.
     enum class Cut {

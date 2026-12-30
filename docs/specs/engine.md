@@ -124,7 +124,10 @@ An effect set to `pdc: ignore` is left out of the solve and really is late. Inpu
 recorder removes their latency from the file.
 
 **When a latency changes while playing**, the plug-in is taken out of both executors by one plan, restarted
-with its state kept, and put back by the next, which has the new schedule.
+with its state kept, and put back by the next, which has the new schedule. One that someone is heard through
+doesn't wait for plans, which the callback takes only once what is rendered ahead has played: the callback fades
+it out, lets go of it and takes it again when it has restarted (`Engine::Impl::leaveLive`). It is off for some
+milliseconds.
 
 ## Notes
 

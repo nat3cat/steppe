@@ -300,6 +300,14 @@ void Instance::restart() {
         restartError_ = status.error();
 }
 
+void Instance::leave(bool leaves) {
+    if (!leaves) {
+        returnedLatency_.store(latency(), std::memory_order_release);
+        returns_.fetch_add(1, std::memory_order_release);
+    }
+    leaving_.store(leaves, std::memory_order_release);
+}
+
 std::uint32_t Instance::latency() const {
     MainEntry entry(cell_.id(), isolated(), Entry::Params);
     return active_ ? backend_->latency() : 0;

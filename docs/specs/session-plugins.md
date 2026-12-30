@@ -70,7 +70,7 @@ the scan that is running.
   `host/engine/src/playback/plan_takes.cpp`), so its oscillators are the same there as well.
   What it plays meanwhile is silence, mixed like its sound (`host/engine/tests/plugins/test_resting_plugins.cpp`). The
   [stock plug-ins](stock-plugins.md#what-all-of-them-promise) answer `SLEEP`; VST3 has no such answer.
-- **Restarting.** One plan leaves it out and the next has it back
+- **Restarting.** One plan leaves it out and the next has it back, or the callback lets go of it for a moment
   ([engine](engine.md#latency-compensation)).
 
 A stopped transport is no reason: plug-ins run on, at a position that stands still

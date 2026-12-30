@@ -590,10 +590,11 @@ void prepareLanes(Plan& p, const Session& s) {
 }
 
 // Whether `in` waits for a restart it asked for (`restartingNow`: the
-// pool's restarting instances, sorted).
+// pool's restarting instances, sorted) until no plan has it. One that leaves
+// its executor by itself (Engine::Impl::leaveLive) stays in the plan.
 bool awaitsRestart(const std::vector<const host::Instance*>& restartingNow,
                    const host::Instance* in) {
-    return std::binary_search(restartingNow.begin(), restartingNow.end(), in);
+    return std::binary_search(restartingNow.begin(), restartingNow.end(), in) && !in->leaving();
 }
 
 // Whether an executor may run `in`: active, not quarantined, and not waiting

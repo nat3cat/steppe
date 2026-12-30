@@ -303,6 +303,15 @@ class Instance {
     // that uses it.
     static constexpr char kStartRefused = 0;
     void forgetRefusal() SUPPLE_RT;  // that executor: it may be tried again
+    // Main thread: asks its executor to fade it out and let go of it, for a restart that doesn't
+    // wait for another plan, and says when it may be taken again. No executor starts it meanwhile.
+    void leave(bool leaves);
+    bool leaving() const SUPPLE_RT { return leaving_.load(std::memory_order_acquire); }
+    // How often it came back, and with what latency, which the plan it plays in may not know yet.
+    std::uint32_t returns() const SUPPLE_RT { return returns_.load(std::memory_order_acquire); }
+    std::uint32_t returnedLatency() const SUPPLE_RT {
+        return returnedLatency_.load(std::memory_order_acquire);
+    }
     // Main thread: keeps executors from starting it for as long as this lives, for what a plug-in
     // allows only while nobody processes it (a state, a restart). An executor that comes meanwhile
     // tries again with its next block. False if one has it already, or is just taking it.
@@ -518,6 +527,8 @@ class Instance {
     std::atomic<bool> mayHoldNotes_{false};
     std::atomic<bool> editsQueued_{false};  // setParam() asks to process
     std::atomic<const void*> owner_{nullptr};
+    std::atomic<bool> leaving_{false};
+    std::atomic<std::uint32_t> returnedLatency_{0}, returns_{0};
     std::atomic<std::uint32_t> resets_{0}, modulationEpoch_{0};
     std::optional<Error> restartError_;
     IdleOutputs settled_;
