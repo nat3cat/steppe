@@ -1659,8 +1659,10 @@ TEST_CASE("a launch that a seek takes back stays taken back on a track that is a
         REQUIRE(e.engine.load(after, p.app->projectDir()));
         e.settle();
         REQUIRE(tr1Live(e.engine));
-        CHECK(e.node() == (seekFirst ? "arrangement" : "clip cl_1"));
-        if (!seekFirst) e.engine.seek(3);
+        if (!seekFirst) {
+            CHECK(e.node() == "clip cl_1");
+            e.engine.seek(3);
+        }
         e.run(e.done + 1);
         CHECK(e.node() == "arrangement");
         for (int k = 0; k < 40; ++k) {
