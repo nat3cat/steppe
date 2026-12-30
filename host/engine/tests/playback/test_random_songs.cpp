@@ -5,6 +5,7 @@
 #include <supple/base/files.h>
 
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cinttypes>
 #include <cstdio>
@@ -14,7 +15,9 @@
 #include <iostream>
 #include <set>
 #include <sstream>
+#include <thread>
 
+#include "engine_test_access.h"
 #include "playback/playback_fixture.h"
 #include "playback/random_song.h"
 #include "supple/engine/offline.h"
@@ -177,11 +180,19 @@ Heard Player::play(const How& how) const {
                      out.push_back(event);
                  }
          }});
+    std::atomic<std::uint64_t> passes{0};  // that the renderer has begun
     Engine engine(pool, media,
                   {.anticipative = how.ahead,
                    .renderBlock = renderBlock,
                    .workers = how.workers,
                    .smoothTransport = how.smooth});
+    EngineTestAccess::whileItMoves(
+        engine,
+        [](void* count, EngineTestAccess::PassStep at) {
+            if (at == EngineTestAccess::PassStep::Begins)
+                static_cast<std::atomic<std::uint64_t>*>(count)->fetch_add(1);
+        },
+        nullptr, &passes);
     const auto fail = [&](std::string why) {
         heard.error = std::move(why);
         engine.stop();
@@ -197,8 +208,18 @@ Heard Player::play(const How& how) const {
     // both executors; and what the plug-ins ask for is done.
     bool clocked = rated(song.heads[0]);  // then a plan waits for its place in the song that plays
     bool playing = false;
+    // The renderer takes a plan at the beginning of a pass, and has to have come to one where that
+    // is just as far as it goes.
+    const auto looked = [&] {
+        engine_fixture::settle(engine);
+        for (const auto from = passes.load(); passes.load() < from + 2; std::this_thread::yield())
+            EngineTestAccess::wakeRenderer(engine);
+    };
     const auto taken = [&] {
-        if (clocked && playing) return true;
+        if (clocked && playing) {
+            if (how.ahead) looked();
+            return true;
+        }
         // (A plan that can't take over where the song stands asks the main thread to go there.)
         for (int wait = 0; wait < 600; ++wait, engine.service())
             if (engine.awaitPlan(0.1)) return true;

@@ -65,6 +65,49 @@ struct EngineTestAccess {
             }
     }
     static std::size_t plans(const Engine& e) { return e.impl_->control_.plans_.size(); }
+    static std::size_t planCapacity(const Engine& e) { return e.impl_->control_.plans_.capacity(); }
+    static bool adopted(const Engine& e) {
+        return e.impl_->shared_.handoff.stoppedGen_.load() >= e.impl_->control_.publishedGen_ &&
+               (!e.impl_->start_.options_.anticipative ||
+                e.impl_->shared_.handoff.callbackGen_.load() >= e.impl_->control_.publishedGen_);
+    }
+    static bool planReady(const Engine& e) {
+        return !e.impl_->start_.ring_ ||
+               e.impl_->shared_.handoff.stoppedGen_.load(std::memory_order_acquire) >=
+                   e.impl_->control_.publishedGen_;
+    }
+    static bool rendered(Engine& e, std::int64_t frames) {
+        if (!e.impl_->start_.ring_) return true;
+        const auto epoch = e.impl_->shared_.xport.epoch_.load();
+        const bool playing = e.impl_->shared_.xport.wantPlaying_.load();
+        if (e.impl_->shared_.rendered.epochDone_.load() >= epoch &&
+            e.impl_->shared_.played.reportedPlaying_.load() == playing &&
+            (!playing || e.impl_->shared_.rendered.renderedStream_.load(std::memory_order_acquire) -
+                                 e.playedStream(epoch) >=
+                             std::min(frames, e.impl_->start_.aheadFrames_)))
+            return true;
+        e.impl_->wakeRenderer();
+        return false;
+    }
+    static std::size_t pending(const Engine& e) {
+        return e.impl_->shared_.handoff.planHandoffs_.size() +
+               e.impl_->shared_.handoff.ratePlanRequests_.size();
+    }
+    template <class Pool>  // detail::RackPool
+    static std::size_t rackRetired(const Pool& pool) {
+        return pool.retired_.size();
+    }
+    // Callback-only probe, after its driver's completion acknowledgement.
+    static long bypassFade(const Engine& e, model::Id fx) {
+        long remaining = 0;
+        for (const auto& node :
+             e.impl_->exec_[static_cast<std::size_t>(Executor::Callback)].plan_->nodes)
+            detail::forEachStage(node, [&](const detail::Stage& stage) {
+                if (stage.fx == fx)
+                    remaining = std::lround(480 * std::fabs(stage.levels.gate - !stage.bypass));
+            });
+        return remaining;
+    }
     static std::uint32_t launchesQueued(const Engine& e) {
         return e.impl_->shared_.launch.queued();
     }
