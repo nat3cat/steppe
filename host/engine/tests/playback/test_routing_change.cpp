@@ -599,6 +599,16 @@ TEST_CASE("a patch that is edited while its rack plays makes no step" *
          {{"fx.patch.merge", R"({"fx": "fx_1", "patch": {"params": {"latency": "short"}}})"}},
          1 + kHalf,
          1 + kHalf},
+        {"the plug-in offline",
+         {},
+         {{"fx.set", R"({"fx": "fx_1", "offline": true})"}},
+         1 + kHalf,
+         2},
+        {"the plug-in back",
+         {{"fx.set", R"({"fx": "fx_1", "offline": true})"}},
+         {{"fx.set", R"({"fx": "fx_1", "offline": false})"}},
+         2,
+         1 + kHalf},
     };
     for (const EngineOptions& options : kExecutors)
         for (const bool waits : {false, true})
@@ -623,6 +633,7 @@ TEST_CASE("a patch that is edited while its rack plays makes no step" *
                 if (waits)
                     f.run("fx.add", R"({"track": "tr_3", "plugin": "Test Gain",
                                         "patch": {"params": {"latency": "short"}}})");
+                for (const auto& [name, args] : edit.before) f.run(name, args);
                 f.play(options);
                 f.to(kSecond);
                 for (const auto& [name, args] : edit.edit) f.run(name, args);

@@ -199,6 +199,19 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
         if (const Edge& was = from.edges[ei]; !was.goesOn && !was.midi) end(to, n, *old, was);
 }
 
+namespace {
+
+// Whether a plug-in goes on as it played.
+bool playsAlike(const Stage& a, const Stage& b) SUPPLE_RT {
+    return a.fx == b.fx && a.instance == b.instance && a.takenOut == b.takenOut &&
+           a.latency == b.latency && a.os == b.os && a.osPad == b.osPad &&
+           std::equal(a.inPin, a.inPin + 2, b.inPin) &&
+           std::equal(a.outPin, a.outPin + 2, b.outPin) && a.inMore == b.inMore &&
+           a.auxOutPin == b.auxOutPin && a.keyPins == b.keyPins;
+}
+
+}  // namespace
+
 void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT {
     RackNode& now = *n.rack;
     const RackNode& was = *old.rack;
@@ -212,9 +225,8 @@ void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_
                 now.outPatches[i] == was.outPatches[k] &&
                 std::equal(stages.begin(), stages.end(), before.begin(), before.end(),
                            [&](int a, int b) SUPPLE_RT {
-                               const Stage& x = n.rackStages[static_cast<std::size_t>(a)];
-                               const Stage& y = old.rackStages[static_cast<std::size_t>(b)];
-                               return x.latency == y.latency && x.takenOut == y.takenOut;
+                               return playsAlike(n.rackStages[static_cast<std::size_t>(a)],
+                                                 old.rackStages[static_cast<std::size_t>(b)]);
                            });
             // (What comes through a plug-in that is late, or later, arrives after its latency.)
             if (ran && !alike)
@@ -259,14 +271,6 @@ std::int64_t unitLatency(const std::vector<Stage>& chain, std::size_t first,
     std::int64_t most = 0;
     for (std::size_t k = first; k < end; ++k) most = std::max(most, chain[k].latency);
     return most;
-}
-
-bool playsAlike(const Stage& a, const Stage& b) SUPPLE_RT {
-    return a.fx == b.fx && a.instance == b.instance && a.takenOut == b.takenOut &&
-           a.latency == b.latency && a.os == b.os && a.osPad == b.osPad &&
-           std::equal(a.inPin, a.inPin + 2, b.inPin) &&
-           std::equal(a.outPin, a.outPin + 2, b.outPin) && a.inMore == b.inMore &&
-           a.auxOutPin == b.auxOutPin && a.keyPins == b.keyPins;
 }
 
 // Whether the last key of a stage is gone while it was heard: it hears itself from now on, or
