@@ -386,7 +386,7 @@ bool passes(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
 
 }  // namespace
 
-void carryTakeChain(TakeChain& tc, bool moved, double rate) SUPPLE_RT {
+void enterTakeChain(TakeChain& tc, bool moved) SUPPLE_RT {
     using Enters = Stage::Enters;
     using Runs = Stage::Runs;
     auto& chain = tc.chain;
@@ -418,18 +418,23 @@ void carryTakeChain(TakeChain& tc, bool moved, double rate) SUPPLE_RT {
         behind = chain[first].before;
         end = first;
     }
+}
+
+void carryTakeChain(TakeChain& tc, double rate) SUPPLE_RT {
+    auto& chain = tc.chain;
+    const auto& was = tc.was->chain;
     // Where something else comes to one that plays on than would have come, there is a step. What
     // is new has nothing to step from.
     std::size_t fed = 0;     // the place that had what comes to `first` now
     bool otherwise = false;  // it is another sound
     for (std::size_t first = 0, end = 0; first < chain.size(); first = end) {
         end = unitEnd(chain, first);
-        const std::size_t at = unitOf(chain, first, end, was, Runs::On);
+        const std::size_t at = unitOf(chain, first, end, was, Stage::Runs::On);
         if (at == kNone || !hasPlayed(was, at)) {
             otherwise = true;
             continue;
         }
-        const bool goesOn = chain[first].enters == Enters::GoesOn;
+        const bool goesOn = chain[first].enters == Stage::Enters::GoesOn;
         carrySteps(chain[first].steps, was[at].steps);
         if (otherwise || at != fed || !goesOn)
             for (ChainStep& step : chain[first].steps) step.tail.restart(rate, true);

@@ -532,9 +532,7 @@ void carryTake(const Node& n, TakeChain& tc, double rate) SUPPLE_RT {
     const Node& old = *n.was;
     TakeChain& otc = *tc.was;
     static_cast<TakeRunning&>(tc) = otc;
-    if (otc.active && !tc.clipChain)
-        carryTakeChain(
-            tc, n.reads.chainMoved[static_cast<std::size_t>(&tc - n.takeChains.data())] != 0, rate);
+    if (otc.active && !tc.clipChain) carryTakeChain(tc, rate);
     // An instrument that goes back hears its notes from elsewhere on, which is not another pass.
     if (tc.noteTarget < 0 || otc.noteTarget < 0)
         tc.inputNext = INT64_MIN;

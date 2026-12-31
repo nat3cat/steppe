@@ -638,8 +638,6 @@ struct ReadsOn : LaunchReads {
     // By clip that has a converter (Clip::reader): the clip of the last plan's node whose converter
     // goes on with it. -1: its own begins.
     std::vector<std::int32_t> converters;
-    // By take chain: other audio comes to it than the same take's had, or from elsewhere.
-    std::vector<std::uint8_t> chainMoved;
     // There is a step in what its items and its launched clip add to it, or in what its print does.
     bool step = false, printStep = false;
 
@@ -652,7 +650,6 @@ struct ReadsOn : LaunchReads {
 
     void prepare(std::size_t clips, std::size_t chains) {
         converters.assign(clips, -1);
-        chainMoved.assign(chains, false);
         sounding.resize(clips + chains);
         handedOn.assign(clips, false);
         refused.assign(clips, -1);

@@ -13,6 +13,7 @@
 
 #include "launcher/clip_launch.h"
 #include "playback/pan.h"
+#include "playback/route_change.h"
 
 namespace supple::engine::detail {
 namespace {
@@ -367,7 +368,6 @@ void ReadsOn::clear() SUPPLE_RT {
     clock = step = printStep = false;
     warmSwitch = INT64_MAX;
     std::fill(converters.begin(), converters.end(), -1);
-    std::fill(chainMoved.begin(), chainMoved.end(), false);
 }
 
 void decideReads(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
@@ -387,17 +387,16 @@ void decideReads(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
         if (old) {
             static_cast<LaunchReads&>(reads) = launchIn(from, *old, to, n);
             if (n.rack && old->rack) decideFeeds(*old->rack, *n.rack);
+            // (While the song stands nothing is read. Where it plays on, all of this begins anew.)
+            const bool reading = pos != INT64_MIN;
+            for (TakeChain& tc : n.takeChains)
+                if (tc.was && tc.was->active && !tc.clipChain)
+                    enterTakeChain(
+                        tc, reading && moved(n, tc, *old, *tc.was,
+                                             songAt(from, old->live, pos - old->inputShift(*tc.was))));
             reads.clock = clock;
             if (clock) decideLaunchReaders(to, n);
-        }
-        // (While the song stands nothing is read. Where it plays on, all of this begins anew.)
-        if (old && pos != INT64_MIN) {
-            for (std::size_t i = 0; i < n.takeChains.size(); ++i)
-                if (const TakeChain& tc = n.takeChains[i]; tc.was)
-                    reads.chainMoved[i] =
-                        moved(n, tc, *old, *tc.was,
-                              songAt(from, old->live, pos - old->inputShift(*tc.was)));
-            if (clock) Converters(from, to, *old, n, pos).decide();
+            if (clock && reading) Converters(from, to, *old, n, pos).decide();
         }
         if (!steps || n.rack) continue;
         if (n.frozenAudio) {

@@ -230,9 +230,9 @@ struct StagePlan {
     // frame is the step to take off behind it.
     std::vector<ChainStep> steps;
     bool arrives = false;
-    // In a take's chain that a new plan has changed: the frames of its input that it still has to
-    // hear before the next block, to be where that block has it (catchUp), how it comes to them,
-    // and what it has said meanwhile.
+    // In a take's chain that a new plan has changed (enterTakeChain): the frames of its input that
+    // it still has to hear before the next block, to be where that block has it (catchUp), how it
+    // comes to them, and what it has said meanwhile.
     enum class Enters : std::uint8_t {
         GoesOn,  // they follow what it heard last
         Again,   // it has heard them, or others from about there

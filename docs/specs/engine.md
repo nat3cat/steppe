@@ -115,7 +115,7 @@ What follows from it:
 - **A take's effects catch up.** Where the song starts amid an item, or an edit moves the item, they hear at once
   what they would have heard by then, and what they play to it is dropped (`catchUp` in `plan_takes.cpp`). So the
   item sounds from the first frame, as it does without the latency. Where an edit changes one effect of a take that
-  plays, each of the others goes on where it was if it can (`carryTakeChain`): it hears again only what one behind it
+  plays, each of the others goes on where it was if it can (`enterTakeChain`): it hears again only what one behind it
   needs once more, and keeps its state. The device's callback catches up with 2048 frames
   (`Plan::kCallbackCatchesUp`), all takes together, those first that would be silent longest (`shareCatchUp`). A take
   that finds no room there, or whose converter keeps the pitch, fades in when its sound arrives.
@@ -232,11 +232,11 @@ the new effect itself, if it isn't a take's, is silent until that has filled; a 
 holds. The seams fade as above.
 
 **Whether audio reads on is decided once** (`decideReads` in `playback/reads_on.h`), before anything is taken over: for
-each item, each one with effects of its own, the launched clip, also that of the track that a rack's Notes module
-follows, a frozen track's print, and the converters behind them. It is asked at the playhead: an item that loops
-and one that doesn't have the same audio until the file ends. What takes over converters, effects and launches goes by
-that. All that is left to do there is to find the clip of each launch that is still on its way, and to drop one whose
-clip is gone.
+each item, each one with effects of its own and each of these effects, the launched clip, also that of the track that a
+rack's Notes module follows, a frozen track's print, and the converters behind them. It is asked at the playhead: an
+item that loops and one that doesn't have the same audio until the file ends. What takes over converters, effects and
+launches goes by that. All that is left to do there is to find the clip of each launch that is still on its way, and to
+drop one whose clip is gone.
 
 **Audio items change without a click.** Where an item, a take or a launched clip that sounds at the playhead is
 gone, new or another in the new plan, the step this leaves in the track is taken off over 3 ms, before the effects

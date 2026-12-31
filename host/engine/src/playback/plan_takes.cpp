@@ -531,7 +531,7 @@ bool goesBack(const Plan& p, const Node& node, const TakeChain& tc) SUPPLE_RT {
 // the `lacks` frames of it that it would have heard by now: the item sounds from this block's first
 // frame on. What it plays meanwhile is not heard. What its plug-ins say of their parameters is the
 // block's, at its start. In a chain that plays on, each stage comes in where it lacks something:
-// the first one first, the others with it or later (carryTakeChain).
+// the first one first, the others with it or later (enterTakeChain).
 bool catchUp(TakeBlock block, std::int64_t pos, std::int64_t lacks) SUPPLE_RT {
     Plan& p = block.p;
     TakeChain& tc = block.tc;
