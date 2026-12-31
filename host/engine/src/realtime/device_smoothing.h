@@ -266,14 +266,16 @@ class DeviceSmoother {
                 if (fades)
                     tail.moveHere(heard_[c], fade_.length());
                 else
-                    tail.move();
+                    tail.move(true);
                 if (here && !fades && leaves) tail.endsHere(heard_[c], fade_.length());
                 if (here && !shaped) tail.staysHere();
             }
             if (cut.fades)
                 for (std::uint32_t i = 0; i < frames; ++i) x[i] = tail.at(cut, i, x[i], late, here);
-            else
+            else {
+                tail.rest.run(x, frames);
                 tail.passed(here ? x[frames - 1] : 0);
+            }
             tail.departing.run(x, frames);
             heard_[c] = x[frames - 1];
         }

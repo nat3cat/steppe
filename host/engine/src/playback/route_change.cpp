@@ -146,7 +146,7 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
                                   if (edge.cutsHere && old->heard)
                                       tail.moveHere(last, FadingStep::framesAt(to.rate));
                                   else
-                                      tail.move();
+                                      tail.move(!edge.cutsHere && n.heard);
                               };
     for (const std::size_t ei : n.in) {
         Edge& edge = to.edges[ei];

@@ -144,7 +144,7 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
     }
     // What it plays until its strip begins again would be heard beside what still ends of it.
     const bool waits = p.waitsForPlace(e);
-    const bool steps = stepL.running() || stepR.running();
+    const bool steps = stepL.running() || stepR.running() || e.tails[0].rest.running();
     const CutWindow* const cut = p.cutAt(e);
     if (steps || cut || waits) {
         streamEdge(p, e, song, n, [&](std::uint32_t i, float l, float r) SUPPLE_RT {
@@ -155,8 +155,10 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
             }
             l = waits ? 0 : stepL.at(l);
             r = waits ? 0 : stepR.at(r);
-            outL[i] += cut ? e.tails[0].at(*cut, i, l, e.late, e.cutsHere) : l;
-            outR[i] += cut ? e.tails[1].at(*cut, i, r, e.late, e.cutsHere) : r;
+            outL[i] +=
+                cut ? e.tails[0].at(*cut, i, l, e.late, e.cutsHere) : l * e.tails[0].rest.take();
+            outR[i] +=
+                cut ? e.tails[1].at(*cut, i, r, e.late, e.cutsHere) : r * e.tails[1].rest.take();
         });
     } else {
         float lastL = 0, lastR = 0;
@@ -212,7 +214,7 @@ void addLink(Plan& p, Edge& e, Edge::AuxLink& link, float* to, std::uint32_t n) 
         for (std::uint32_t i = 0; i < n; ++i)
             to[i] += link.tail.at(*cut, i, x[i], e.late, e.cutsHere);
     else
-        for (std::uint32_t i = 0; i < n; ++i) to[i] += x[i];
+        for (std::uint32_t i = 0; i < n; ++i) to[i] += x[i] * link.tail.rest.take();
     link.tail.departing.run(to, n);
     if (!cut) link.tail.passed(e.cutsHere ? x[n - 1] : 0.0f);
 }

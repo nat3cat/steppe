@@ -1041,7 +1041,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         n.itemTails = old.itemTails;
         if (n.cutsItems != old.cutsItems)
             for (CutTail& tail : n.itemTails) {
-                tail.move();
+                tail.move(false);
                 tail.last = 0;  // a cut from now on ends what was heard of them further on
             }
         n.itemSteps = old.itemSteps;

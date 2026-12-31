@@ -1094,7 +1094,7 @@ TEST_CASE("beside a renderer only what the callback runs fades as the callback s
         e.to = 1;
         e.frontier = frontier;
         e.frontierBuf = p.nodes[0].post;
-        for (CutTail& tail : e.tails) tail.move();
+        for (CutTail& tail : e.tails) tail.move(true);
         Stereo sum;
         sum.init(8);
         addEdge(p, e, sum, 0, 8);

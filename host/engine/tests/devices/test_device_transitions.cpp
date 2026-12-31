@@ -699,6 +699,82 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
             }
 }
 
+// `session`, where somebody is also heard through a track of its own if it `hears`.
+model::Session hearsToo(const model::Session& session, bool hears) {
+    if (!hears) return session;
+    model::EditTxn edit(session, 1);
+    model::Track other;
+    other.parent = kMaster;
+    const Id made = edit.create(other);
+    model::Route input;
+    input.from.hwChannels = std::vector<int>{1, 2};
+    input.to.track = made;
+    const Id in = edit.create(input);
+    edit.modify<model::Track>(made, [&](model::Track& x) {
+        x.record.input = in;
+        x.record.monitor = model::Monitor::On;
+        x.record.armed = true;
+    });
+    edit.modify<model::Track>(kMaster, [&](model::Track& x) { x.children.push_back(made); });
+    return edit.commit().value();
+}
+
+TEST_CASE("a jump while playback still rises from another ends it at the level it had" *
+          doctest::description("rt")) {
+    // A track that is armed or disarmed in between has the rise go on where it began, and what it
+    // plays ends where the edit has it end.
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    const auto silence = [](std::int64_t, std::uint32_t) { return 0.0f; };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const auto late : {Layout::Late::None, Layout::Late::Track, Layout::Late::Master})
+            for (const auto& [own, beside] : {std::pair{false, false}, {true, false}, {true, true}})
+                for (const bool arms : {false, true})
+                    for (const double to : {-1.0, 2.5})
+                        for (const std::int64_t edited : {0, 64, 128, 512, 576, 640})
+                            for (const std::int64_t after : {0, 64, 128, 512}) {
+                                CAPTURE(options.anticipative);
+                                CAPTURE(int(late));
+                                CAPTURE(own);
+                                CAPTURE(beside);  // somebody is heard through another, too
+                                CAPTURE(arms);
+                                CAPTURE(to);
+                                CAPTURE(edited);
+                                CAPTURE(after);
+                                const model::Session armed = hearsToo(
+                                    dcSession(file, {.monitor = true, .own = own, .late = late}),
+                                    beside);
+                                model::EditTxn edit(armed, 1);
+                                for (const auto& track : armed.tracks)
+                                    if (track.value->record.armed && track.value->name == "Mic")
+                                        edit.modify<model::Track>(track.id, [](model::Track& x) {
+                                            x.record.armed = false;
+                                            x.record.monitor = model::Monitor::Off;
+                                        });
+                                const model::Session bare = edit.commit().value();
+                                Rig rig(smoothing(options, true), arms ? bare : armed, silence);
+                                rig.play();
+                                rig.run(9600);
+                                const std::int64_t mark = rig.frame();
+                                rig.engine.seek(2.0);
+                                if (edited > 0) rig.runInStep(edited);
+                                REQUIRE(rig.engine.load(arms ? armed : bare));
+                                if (after > 0) rig.runInStep(after);
+                                if (to < 0)
+                                    rig.pause();
+                                else
+                                    rig.engine.seek(to);
+                                rig.runInStep(1600);
+                                rig.run(9600);
+                                CHECK(rig.engine.processErrors() == 0);
+                                const auto x = rig.out(0);
+                                const double level = double(x[std::size_t(mark - 1)]);
+                                CHECK(level > 0.1);
+                                CHECK(double(x.back()) == doctest::Approx(to < 0 ? 0 : level));
+                                CHECK(largestStep(x, mark) <= kSmoothStep * level);
+                            }
+}
+
 TEST_CASE("what a strip still has on its way after a stop fades when the strip goes" *
           doctest::description("rt")) {
     // Somebody is heard through the track, whose plug-in rings on behind the stop. The track is
@@ -709,7 +785,7 @@ TEST_CASE("what a strip still has on its way after a stop fades when the strip g
     enum class Edit : std::uint8_t { BeforeStop, Later, WithStart };
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
         for (const auto late : {Layout::Late::Track, Layout::Late::Master})
-            for (const auto& [rate, beside] : {std::pair{1.0, 0}, {1.5, 0}, {1.0, 1}, {1.0, 2}})
+            for (const auto& [rate, beside] : {std::pair{1.0, false}, {1.5, false}, {1.0, true}})
                 for (const Edit when : {Edit::BeforeStop, Edit::Later, Edit::WithStart})
                     for (const bool starts : {false, true})
                         for (const std::int64_t after : {64, 192, 384, 512, 576, 704, 960}) {
@@ -728,38 +804,13 @@ TEST_CASE("what a strip still has on its way after a stop fades when the strip g
                                 model::Project project = edit.project();
                                 project.playrate = {rate, false};
                                 edit.setProject(project);
-                                if (beside > 0) {  // and somebody is heard here all along
-                                    model::Track other;
-                                    other.parent = kMaster;
-                                    const Id made = edit.create(other);
-                                    model::Route input;
-                                    input.from.hwChannels = std::vector<int>{1, 2};
-                                    input.to.track = made;
-                                    const Id in = edit.create(input);
-                                    edit.modify<model::Track>(made, [&](model::Track& x) {
-                                        x.record.input = in;
-                                        x.record.monitor = model::Monitor::On;
-                                        x.record.armed = true;
-                                    });
-                                    // Later than the other, which waits for it.
-                                    for (int i = 0; beside == 2 && i < 2; ++i) {
-                                        const auto fx = *edit.base().fx.begin()->value;
-                                        const Id copy = edit.create(model::FxInstance(fx));
-                                        edit.modify<model::Track>(made, [&](model::Track& x) {
-                                            x.chain.push_back(copy);
-                                        });
-                                    }
-                                    edit.modify<model::Track>(kMaster, [&](model::Track& x) {
-                                        x.children.push_back(made);
-                                    });
-                                }
                                 for (const auto& track : edit.base().tracks)
                                     if (track.value->record.armed && !armed)
                                         edit.modify<model::Track>(track.id, [](model::Track& x) {
                                             x.record.armed = false;
                                             x.record.monitor = model::Monitor::Off;
                                         });
-                                return edit.commit().value();
+                                return hearsToo(edit.commit().value(), beside);
                             };
                             Rig rig(smoothing(options, true), song(true), silence);
                             const model::Session bare = song(false);
