@@ -321,7 +321,6 @@ void joinItems(Node& node, bool preserve) {
         const auto next = begins.find(placeAt(*clip, startOf(*clip) + clip->length));
         if (next == begins.end() || !before.emplace(next->second, clip).second) continue;
         after.emplace(clip, next->second);
-        if (clip->recorded.audio || next->second->recorded.audio) continue;
         clip->after = next->second;
         clip->after->before = clip;
     }

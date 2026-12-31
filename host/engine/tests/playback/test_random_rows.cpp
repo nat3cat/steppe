@@ -1511,6 +1511,14 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
                     .splits = {.63980740591519003}}},
           .master = 1.25,
           .part = .5}},
+        // The same before what is stretched for the playrate, whose stretcher hears all of it.
+        {"splits",
+         {.rows = {row(1.6166666666666667, {.file = 8, .speed = .8, .keep = true}),
+                   row(2.625, {.file = 0, .speed = .8})},
+          .bpm = 97,
+          .master = 1.25,
+          .keep = true,
+          .part = .5}},
         // Warped, each part from markers of its own, before another file.
         {"splits",
          {.rows = {row(.54, {.file = 3, .keep = true, .warp = -.25}),
