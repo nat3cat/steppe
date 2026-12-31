@@ -379,6 +379,7 @@ set(_engine_test_sources
   tests/automation/test_automation_passes.cpp
   tests/automation/test_automation_write.cpp
   tests/automation/test_modulation_engine.cpp
+  tests/devices/test_armed_transitions.cpp
   tests/devices/test_device_transitions.cpp
   tests/devices/test_signal_safety.cpp
   tests/devices/test_sync.cpp
@@ -676,21 +677,19 @@ target_compile_definitions(engine.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE
                            SUPPLE_EDITORS=$<BOOL:${SUPPLE_BUILD_GUI}>)
 # These take minutes under TSan or on a Windows runner, past the presets' 600 s on a busy
 # machine. Clang's presets run them; the GCC preset need only compile them.
-foreach(_long clip_player_rate clip_player_rate_chain clip_player_rate_fades clip_player_rate_presses
-        clip_player_rate_retry clip_player_rate_stretch clip_player_rate_stretch_chain
-        clip_player_rate_trajectory clip_player_rate_trajectory_queued clip_player_rate_wrap
-        compensated_loop device_transitions edited_controllers launch_capture_stretch
-        launch_sequence launch_sequence_live launch_sequence_repeat module_library realtime_playrate
-        record_playrate resting_plugins)
+foreach(_long armed_transitions clip_player_rate clip_player_rate_chain clip_player_rate_fades
+        clip_player_rate_presses clip_player_rate_retry clip_player_rate_stretch clip_player_rate_stretch_chain
+        clip_player_rate_trajectory clip_player_rate_trajectory_queued clip_player_rate_wrap compensated_loop
+        device_transitions edited_controllers launch_capture_stretch launch_sequence launch_sequence_live
+        launch_sequence_repeat module_library realtime_playrate record_playrate resting_plugins)
   set_tests_properties(engine.tests.test_${_long} PROPERTIES TIMEOUT 1200 LABELS "engine;rt;gcc-skip")
 endforeach()
 # Again with every source of audio read from the disk, a few hundred frames at a
 # time (tests/disk/disk_audio.cpp): what these expect holds however audio is played,
 # and no page may be missing when it is.
-foreach(_audio audio_warp clip_player clip_player_fade_out clip_player_live clip_player_rate
-        clip_player_rate_stretch device_transitions file_joins freeze launch_unheard_f6 loop_seam
-        offline playrate realtime_mix realtime_plans recorded_together take_comp warped_clips
-        warped_loops)
+foreach(_audio armed_transitions audio_warp clip_player clip_player_fade_out clip_player_live clip_player_rate
+        clip_player_rate_stretch device_transitions file_joins freeze launch_unheard_f6 loop_seam offline playrate
+        realtime_mix realtime_plans recorded_together take_comp warped_clips warped_loops)
   add_test(NAME engine.disk-audio.${_audio}
     COMMAND engine.tests "-sf=*/test_${_audio}.cpp,*\\test_${_audio}.cpp")
   set_tests_properties(engine.disk-audio.${_audio} PROPERTIES LABELS "engine;rt;gcc-skip" TIMEOUT 1200
