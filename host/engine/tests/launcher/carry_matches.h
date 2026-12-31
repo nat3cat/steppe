@@ -38,13 +38,13 @@ inline bool sameSend(const detail::Plan& to, const detail::Edge& edge, const det
 }
 
 // `from` -> `to` in each executor's classes: the callback's (-1), the
-// renderer's (0), the live region's (1), the renderer's handoff into it
-// (1 from 0).
+// renderer's (0), what it ran into both where it hands on (-1 from 0), the
+// live region's (1).
 inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
     using detail::Edge;
     using detail::Node;
     for (const auto& [toClass, fromClass] :
-         {std::pair{-1, -1}, std::pair{0, 0}, std::pair{1, 1}, std::pair{1, 0}}) {
+         {std::pair{-1, -1}, std::pair{0, 0}, std::pair{-1, 0}, std::pair{1, 1}}) {
         detail::matchPlans(from, to, static_cast<NodeClass>(toClass),
                            static_cast<NodeClass>(fromClass));
         for (Node& n : to.nodes) {
@@ -58,7 +58,7 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
             out.wrong += n.was != scanned;
             if (!scanned) continue;
             ++out.nodes;
-            out.live += toClass == 1;
+            out.live += n.live && (toClass == 1 || toClass != fromClass);
             for (std::size_t ei : n.in) {
                 const Edge& edge = to.edges[ei];
                 const bool goesOn = edge.brings >= Edge::Brings::Otherwise;
@@ -96,7 +96,7 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
             }
         }
     }
-    // carryLiveNotes and carryRateSources look the other way, from `from`.
+    // carryRateSources looks the other way, from `from`.
     for (const Node& old : from.nodes) {
         const Node* scanned = nullptr;
         for (const Node& n : to.nodes)
