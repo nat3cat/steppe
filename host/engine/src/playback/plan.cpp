@@ -507,27 +507,14 @@ void carryStages(std::vector<Stage>& chain) SUPPLE_RT {
     }
 }
 
-// Whether an item with a chain of its own plays something else at the same place in the song. (A
-// split may round its own by a frame.)
-bool moved(const Node& n, const TakeChain& tc, const Node& old, const TakeChain& otc) SUPPLE_RT {
-    const auto clip = [](const Node& node, const TakeChain& chain) SUPPLE_RT {
-        return chain.clip < 0 ? nullptr : &node.clips[static_cast<std::size_t>(chain.clip)];
-    };
-    const Clip *now = clip(n, tc), *was = clip(old, otc);
-    if (!now != !was || (now && (now->mode != was->mode || !sameAudio(now->data, was->data))))
-        return true;
-    const auto begins = [](const Node& node, const TakeChain& chain, const Clip* audio) SUPPLE_RT {
-        return chain.start - node.itemShift - (audio ? audio->offset : 0);
-    };
-    return std::abs(begins(n, tc, now) - begins(old, otc, was)) > 1;
-}
-
 // A take chain playing on keeps playing (no reset at the swap).
 void carryTake(const Node& n, TakeChain& tc, double rate) SUPPLE_RT {
     const Node& old = *n.was;
     TakeChain& otc = *tc.was;
     static_cast<TakeRunning&>(tc) = otc;
-    if (otc.active && !tc.clipChain) carryTakeChain(tc, moved(n, tc, old, otc), rate);
+    if (otc.active && !tc.clipChain)
+        carryTakeChain(
+            tc, n.reads.chainMoved[static_cast<std::size_t>(&tc - n.takeChains.data())] != 0, rate);
     // An instrument that goes back hears its notes from elsewhere on, which is not another pass.
     if (tc.noteTarget < 0 || otc.noteTarget < 0)
         tc.inputNext = INT64_MIN;
@@ -604,11 +591,6 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         n.chasing.carry(old.chasing);
         carryLaunch(old, n);  // what the channel plays, by clip (ADR-0097)
         retimeLaunch(n, to);
-        // A switch's crossfade runs on whole song samples or the rate
-        // timeline's position (launchClock): across a change of path it is
-        // over.
-        if (from.rateEnabled != to.rateEnabled && n.launch.now.fadeStart != kFadeAtNext)
-            n.launch.now.fade = LaunchState::Fade::None;
         if (n.rack && old.rack) {
             carryRack(*n.rack, *old.rack, to.rate);
             carryRackOuts(to, n, from);

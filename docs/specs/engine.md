@@ -230,6 +230,10 @@ items are read ahead repeats that much of the song, or skips it. What goes throu
 the new effect itself, if it isn't a take's, is silent until that has filled; a shorter one skips what it no longer
 holds. The seams fade as above.
 
+**Whether audio reads on is decided once** (`decideReads` in `playback/reads_on.h`), before anything is taken over: for
+each item, each one with effects of its own, the launched clip, a frozen track's print, and the converters behind
+them. What takes over converters, effects and launches goes by that.
+
 **Audio items change without a click.** Where an item, a take or a launched clip that sounds at the playhead is
 gone, new or another in the new plan, the step this leaves in the track is taken off over 3 ms, before the effects
 (`smoothItemChanges`). One that goes on with the same frame of the same audio at the same level is not touched,

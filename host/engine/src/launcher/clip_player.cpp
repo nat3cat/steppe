@@ -608,7 +608,7 @@ int remapPlayer(const From& from, const To& to, int player) SUPPLE_RT {
 
 // What a node or a feed plays, as the new plan has it, by clip. Whether the
 // plan lacks the clip it plays, or has no clips there at all: then it is the
-// arrangement. A retiring player belongs to the plan that kept it (carryLaunch).
+// arrangement. A retiring player belongs to the plan that kept it (launchIn).
 template <class From, class To>
 bool remapState(const From& from, const To& to, LaunchState& L) SUPPLE_RT {
     const bool plays = L.kind == LaunchState::Kind::Clip && L.player >= 0;
@@ -677,35 +677,45 @@ void carryLaunchUndos(const Node& old, Node& n) SUPPLE_RT {
 
 }  // namespace
 
-void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
-    n.launch = old.launch;
-    LaunchState& L = n.launch.now;
-    n.launchReturned = remapState(old, n, L);
-    const LaunchState& before = old.launch.now;
-    if (n.launchReturned) {
-        n.releaseHeld = n.chasing.due = true;  // the clip's notes end, the arrangement's start
+LaunchState launchIn(const Plan& from, const Node& old, const Plan& to, const Node& n,
+                     bool& returned) SUPPLE_RT {
+    const LaunchState& was = old.launch.now;
+    LaunchState L = was;
+    returned = remapState(old, n, L);
+    if (returned) {
         // The playing audio clip, if the new plan keeps it only to fade out,
         // crossfades into the arrangement.
-        const int left =
-            before.kind == LaunchState::Kind::Clip && before.player >= 0
-                ? retiringOf(n, old.players[static_cast<std::size_t>(before.player)].clip)
-                : -1;
+        const int left = was.kind == LaunchState::Kind::Clip && was.player >= 0
+                             ? retiringOf(n, old.players[static_cast<std::size_t>(was.player)].clip)
+                             : -1;
         if (left >= 0) {
             L.fade = LaunchState::Fade::Retiring;
             L.fadePlayer = left;
             L.fadeStart = kFadeAtNext;
-            L.fadeAnchorSample = before.anchorSample;
-            L.fadeUnanchored = before.unanchored;
-            n.launch.crossfades = true;
+            L.fadeAnchorSample = was.anchorSample;
+            L.fadeUnanchored = was.unanchored;
         }
-    } else if (before.fade == LaunchState::Fade::Retiring) {
+    } else if (was.fade == LaunchState::Fade::Retiring) {
         // One that a plan before this one took away goes on fading out.
-        const int left =
-            retiringOf(n, old.retiring[static_cast<std::size_t>(before.fadePlayer)].clip);
+        const int left = retiringOf(n, old.retiring[static_cast<std::size_t>(was.fadePlayer)].clip);
         if (left >= 0) {
-            L.fade = before.fade;
+            L.fade = was.fade;
             L.fadePlayer = left;
         }
+    }
+    // A switch's crossfade runs on whole song samples or the rate timeline's position
+    // (launchClock): across a change of path it is over.
+    if (from.rateEnabled != to.rateEnabled && L.fadeStart != kFadeAtNext)
+        L.fade = LaunchState::Fade::None;
+    return L;
+}
+
+void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
+    n.launch = old.launch;
+    n.launch.now = n.reads.launch;
+    if (n.reads.returned) {
+        n.releaseHeld = n.chasing.due = true;  // the clip's notes end, the arrangement's start
+        n.launch.crossfades |= n.launch.now.fade != LaunchState::Fade::None;
     }
     // The launches on their way to it, while the new plan still takes them
     // early.

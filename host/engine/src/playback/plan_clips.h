@@ -244,8 +244,7 @@ struct Clip {
     // The converter reads on into them, so that a row of them sounds as one item. Those that are
     // read equally far ahead share the converter of one, `reader`.
     Clip *before = nullptr, *after = nullptr, *reader = nullptr;
-    bool tookOver = false, handedOn = false;  // the converter: the last plan's, to the next one's
-    std::shared_ptr<const Seams> seams;       // null: nothing is heard but `data`
+    std::shared_ptr<const Seams> seams;  // null: nothing is heard but `data`
     // One that is never heard (Node::beside) and that a converter alone reads: `item` plays a print
     // of it. If no take has its audio, `data` is null, and `take` the file that it was.
     bool printed = false;
@@ -605,13 +604,41 @@ struct TakeRunning {
 };
 struct TakeChain : TakePlan, TakeRunning {};  // no fields here, as Stage
 
-// What an item adds to its track at one frame of the song (smoothItemChanges).
+// What an item adds to its track at one frame of the song (decideReads).
 struct SoundingItem {
     const Clip* audio = nullptr;  // null: a take of notes, with an instrument of its own
     const std::vector<Stage>* chain = nullptr;  // the take's plug-ins, if it has any
     double frame = 0;                           // of its audio
     double left = 0, right = 0;                 // its gains
     bool taken = false;                         // the other plan has it too
+};
+// What goes on of what a node reads as its plan takes over from another, decided before anything is
+// carried (decideReads).
+struct ReadsOn {
+    // What it plays of the clip launcher, and whether that is the arrangement again because its
+    // clip is gone.
+    LaunchState launch;
+    bool returned = false;
+    // By clip that has a converter (Clip::reader): the clip of the last plan's node whose converter
+    // goes on with it. -1: its own begins.
+    std::vector<std::int32_t> converters;
+    // By take chain: other audio comes to it than the same take's had, or from elsewhere.
+    std::vector<std::uint8_t> chainMoved;
+    // There is a step in what its items and its launched clip add to it, or in what its print does.
+    bool step = false, printStep = false;
+
+    // Room to decide in: what sounds there, and by clip whether its converter goes on in the plan
+    // that takes over from this one.
+    std::vector<SoundingItem> sounding;
+    std::vector<std::uint8_t> handedOn;
+
+    void prepare(std::size_t clips, std::size_t chains) {
+        converters.assign(clips, -1);
+        chainMoved.assign(chains, false);
+        sounding.resize(clips + chains);
+        handedOn.assign(clips, false);
+    }
+    void clear() SUPPLE_RT;
 };
 // Positions of a MIDI clip chain's take envelopes: clip-relative beats, scaled.
 inline constexpr double kClipBeatTicks = 1 << 20;

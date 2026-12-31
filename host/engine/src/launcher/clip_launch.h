@@ -54,8 +54,12 @@ void launchWrapped(Node& n) SUPPLE_RT;
 // now be before its clip's anchor, and a switch's crossfade is over
 // (launcher.md).
 void launchRelocated(Node& n) SUPPLE_RT;
-// A plan swap: what the channel plays carries by clip id; a clip the new
-// plan lacks (or a node with no players) returns it to the arrangement.
+// What `n` of `to` plays of the clip launcher where it takes over from `old` of `from`, by clip id.
+// A clip that the new plan lacks (or a node with no players) returns it to the arrangement, and
+// fades out where the plan keeps it for that (Node::retiring).
+LaunchState launchIn(const Plan& from, const Node& old, const Plan& to, const Node& n,
+                     bool& returned) SUPPLE_RT;
+// A plan swap: what the channel plays, as it was decided (Node::reads), and all that waits for it.
 void carryLaunch(const Node& old, Node& n) SUPPLE_RT;
 // Each tempo of `p` that came after what `n` plays, or would again, was launched moves its anchor
 // (Plan::retimes): after a plan swap, and after a launch of an epoch before.

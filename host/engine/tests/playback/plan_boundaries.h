@@ -5,6 +5,7 @@
 
 #include "playback/continuity.h"
 #include "playback/plan_carry.h"
+#include "playback/reads_on.h"
 
 namespace supple::engine::detail {
 
@@ -15,6 +16,7 @@ inline void seekPlan(Plan& p, std::int64_t pos, NodeClass cls = NodeClass::All) 
 
 // `next` takes over from `old`, which played up to `pos`.
 inline void swapPlan(Plan& old, Plan& next, std::int64_t pos, NodeClass cls = NodeClass::All) {
+    decideReads(old, next, cls, cls, pos);
     carryMix(old, next, cls);
     cross(next, cls, {.kind = Boundary::Kind::Plan}, pos, &old);
 }

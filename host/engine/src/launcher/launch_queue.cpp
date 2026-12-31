@@ -690,25 +690,24 @@ void LaunchQueue::ackReturn(Side side, const Node& n, std::uint64_t epoch, std::
     if (!acks_[side]->push(ack)) faults.returnsDropped.fetch_add(1, std::memory_order_relaxed);
 }
 
-void LaunchQueue::ackReturns(const Plan* previous, Plan& next, NodeClass cls, Side side,
+void LaunchQueue::ackReturns(const Plan* previous, const Plan& next, NodeClass cls, Side side,
                              std::uint64_t epoch, std::int64_t stream) SUPPLE_RT {
+    if (!previous) return;
     bool any = false;
-    // (The renderer hands on nodes that were the callback's, but it has not run them.)
-    const NodeClass ran = side == Side::Renderer ? NodeClass::Rendered : cls;
-    if (previous)
-        for (const Node& n : previous->nodes) {
-            if (!inClass(ran, n.live) || n.launch.now.kind == LaunchState::Kind::Arrangement ||
-                findNode(next, n.id))
-                continue;
-            ackReturn(side, n, epoch, stream, next.generation);
-            any = true;
-        }
-    for (Node& n : next.nodes) {
-        if (!n.launchReturned || !inClass(cls, n.live)) continue;
-        n.launchReturned = false;
+    const auto ack = [&](const Node& n) SUPPLE_RT {
         ackReturn(side, n, epoch, stream, next.generation);
         any = true;
-    }
+    };
+    // (The renderer hands on nodes that were the callback's, but it has not run them.)
+    const NodeClass ran = side == Side::Renderer ? NodeClass::Rendered : cls;
+    for (const Node& n : previous->nodes)
+        if (inClass(ran, n.live) && n.launch.now.kind != LaunchState::Kind::Arrangement &&
+            !findNode(next, n.id))
+            ack(n);
+    // Node::reads says what the executor goes on with. What the listener has heard of a launch by
+    // then is another question: it is this queue's, which answers it by where the device is.
+    for (const Node& n : next.nodes)
+        if (n.reads.returned && inClass(cls, n.live)) ack(n);
     if (any) notifyMain();
 }
 

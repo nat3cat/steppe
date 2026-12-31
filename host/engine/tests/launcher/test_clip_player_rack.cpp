@@ -8,6 +8,7 @@
 #include "launcher/clip_player_support.h"
 #include "playback/plan_compile.h"
 #include "playback/playing_rig.h"
+#include "playback/reads_on.h"
 #include "rack/rack_process.h"
 
 using namespace supple;
@@ -268,6 +269,7 @@ TEST_CASE(
     REQUIRE(feed.launch.player == 0);
 
     d::Node& now = rackOf(after);
+    d::decideReads(before, after, NodeClass::All, NodeClass::All, 0);
     d::carryLaunch(old, now);
     const d::LaunchState& carried = now.rack->notes.at(0).launch;
     CHECK(carried.player == 0);

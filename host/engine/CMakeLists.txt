@@ -173,7 +173,7 @@ supple_add_library(engine
     src/playback/buffer_pool.cpp
     src/playback/chase.cpp
     src/playback/engine.cpp
-    src/playback/item_change.cpp
+    src/playback/reads_on.cpp
     src/playback/route_change.cpp
     src/playback/meters.cpp
     src/playback/metronome.cpp

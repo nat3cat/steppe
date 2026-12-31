@@ -445,9 +445,8 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     // The launcher's gates are block state (launchAudio sets them), not the plan's.
     [[maybe_unused]] const auto& [item, take, level, rateState, data, start, length, deviceShift,
                                   offset, end, loop, gateFrom, gateUntil, mode, takeChain, recorded,
-                                  before, after, reader, tookOver, handedOn, seams, printed,
-                                  fromStart, toEnd, fadesIn, fadesOut, gainDb, follows, followed] =
-        c;
+                                  before, after, reader, seams, printed, fromStart, toEnd, fadesIn,
+                                  fadesOut, gainDb, follows, followed] = c;
     d.put(a, "item", c.item);
     d.put(a, "take", c.take);
     d.put(a, "rateState", c.rateState != nullptr);
@@ -607,14 +606,13 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   inputMore, inputMoreDelay, latIn, latChain, timelineShift, sum,
                                   preFx, preFader, post, postKey, preFxMore, rackInput, events,
                                   nextEvent, chase, chasing, ownControls, clips, beside, takeChains,
-                                  players, retiring, launch, launchUndos, launchLead,
-                                  launchReturned, skipLive, launchFadeFrames, arrangementGain,
-                                  arrangementGains, launchBuf, launchReaders, launchSpares,
-                                  launchWarm, clipVoices, clipWindow, postItems, itemShift, items,
-                                  mix, silent, dropItems, heard, chainEnd, inputEnd, printSteps,
-                                  cutsItems, readsAnew, sounding, noteTarget, volumeDb, pan,
-                                  staticGain, panSettings, panCache, type, mute, master,
-                                  decodeInput, phaseInvert, mono, soloSilenced, postKeyed,
+                                  players, retiring, launch, launchUndos, launchLead, skipLive,
+                                  launchFadeFrames, arrangementGain, arrangementGains, launchBuf,
+                                  launchReaders, launchSpares, launchWarm, clipVoices, clipWindow,
+                                  postItems, itemShift, items, mix, silent, dropItems, heard,
+                                  chainEnd, inputEnd, printSteps, cutsItems, reads, noteTarget,
+                                  volumeDb, pan, staticGain, panSettings, panCache, type, mute,
+                                  master, decodeInput, phaseInvert, mono, soloSilenced, postKeyed,
                                   postLinked, stageSlot, decoder, encoder, keyEncoder,
                                   monitorInputs, tapeAuto, midiIn, autoVolume, autoPan, autoMute,
                                   autoWidth, autoPanLeft, autoPanRight, autoPanBoost, holdWidth,
@@ -707,7 +705,8 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     // What an edit takes off here is runtime state; how many there can be isn't.
     d.put(a, "edits",
           std::array<std::uint64_t, 6>{n.gone.size(), n.goneIn.size(), n.chainEnd.size(),
-                                       n.inputEnd.size(), n.printSteps.size(), n.sounding.size()});
+                                       n.inputEnd.size(), n.printSteps.size(),
+                                       n.reads.sounding.size()});
     d.put(a, "recordInputs", n.recordInputs);
     d.put(a, "recordRack", n.recordRack);
     d.put(a, "inputLatency", n.inputLatency);

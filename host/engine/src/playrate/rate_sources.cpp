@@ -9,6 +9,7 @@
 
 #include "launcher/clip_launch.h"
 #include "playback/plan.h"
+#include "playback/plan_carry.h"
 #include "playback/plan_process.h"
 #include "playback/plan_takes.h"
 #include "playrate/rate_sources.h"
@@ -663,37 +664,6 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
 }
 
 namespace {
-// Whether `clip` is what `old` was.
-bool goesOnWith(const Clip& clip, const Clip& old) SUPPLE_RT {
-    return old.item == clip.item && old.take == clip.take && sameAudio(old.data, clip.data) &&
-           old.offset == clip.offset &&
-           old.start - old.deviceShift == clip.start - clip.deviceShift && old.loop == clip.loop;
-}
-
-// Where in the song the audio of `clip` is over, with what lies against it of the same.
-std::int64_t audioUntil(const Clip& clip) SUPPLE_RT {
-    const Clip* last = &clip;
-    while (last->after && sameAudio(last->after->data, clip.data)) last = last->after;
-    return last->start - last->deviceShift + last->length;
-}
-
-// Whether `clip` ends elsewhere than `old`, whose converter has already read on from there, where
-// the song is at `now`: it has heard silence that `clip` fills, or what is silent now. (The
-// converter's place, too, counts on through the passes of a loop.)
-bool readTooFar(const Clip& clip, const Clip& old, const PlayrateTimeline& clock,
-                double now) SUPPLE_RT {
-    const RateClipState& state = *old.reader->rateState;
-    if (!state.preserve || !state.primed) return false;  // (tape reads nothing ahead)
-    const auto [first, last] = std::minmax({audioUntil(clip), audioUntil(old)});
-    if (first == last || (clock.looping() && double(first) >= clock.loopEnd())) return false;
-    const double read = state.stretch->inputPosition();
-    for (auto pass = clock.cycle(now); pass <= clock.cycle(read); ++pass) {
-        const double begun = double(pass) * clock.cycleLength();
-        if (begun + double(first) < read && begun + double(last) > now) return true;
-    }
-    return false;
-}
-
 // The converter of `old` plays on for `clip`, both the readers of their rows. `old`'s plan gets the
 // one that was made for `clip`: these swaps never destroy a converter on an audio executor.
 void handOver(Clip& old, Clip& clip, bool changed) SUPPLE_RT {
@@ -708,54 +678,24 @@ void handOver(Clip& old, Clip& clip, bool changed) SUPPLE_RT {
 }
 }  // namespace
 
-void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop,
-                      std::int64_t pos) SUPPLE_RT {
+void carryRateSources(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
+                      const LoopRange* loop) SUPPLE_RT {
     if (!from.rateEnabled || !to.rateEnabled || to.rateSeekSequence != 0) return;
     const ReadSection reading(to.streams.reader.get());
-    for (auto& oldNode : from.nodes) {
-        if (!inClass(cls, oldNode.live)) continue;
-        Node* const found = findNode(to, oldNode.id);
-        if (!found) continue;
-        Node& node = *found;
-        // Launched audio's stretch converters, as the items'. `loop` is for
-        // this executor's timeline: a node moving across the live region
-        // reads the other one.
+    for (Node& n : to.nodes) {
+        Node* const old = inClass(toClass, n.live) ? findNode(from, n.id) : nullptr;
+        if (!old || !inClass(fromClass, old->live)) continue;
+        // Launched audio's stretch converters, as the items'.
         if (!to.rateControlsChanged)
-            carryLaunchReaders(oldNode, node);
+            carryLaunchReaders(*old, n);
         else
-            carryLaunchAcross(to, oldNode, node, inClass(cls, node.live) ? loop : nullptr);
-        // An edit may part a row of items that share a converter, or join two. The one that is
-        // heard goes on with the item that plays.
-        const PlayrateTimeline& clock = *from.timelines[oldNode.live ? 1 : 0];
-        const auto into = [&](const Clip& clip) SUPPLE_RT {
-            return clock.absolutePosition(pos + node.leadOf(clip)) - clock.origin() -
-                   double(clip.start - clip.deviceShift);
-        };
-        const auto plays = [&](const Clip& clip) SUPPLE_RT {
-            const double k = pos == INT64_MIN ? -1 : into(clip);
-            return k >= 0 && k < double(clip.length);
-        };
-        for (const bool heard : {true, false})
-            for (auto& clip : node.clips) {
-                Clip& reader = *clip.reader;
-                if (reader.tookOver || (heard && !plays(clip))) continue;
-                for (auto& old : oldNode.clips) {
-                    if (!goesOnWith(clip, old) || old.reader->handedOn) continue;
-                    if (!to.rateControlsChanged && old.recorded != clip.recorded) continue;
-                    if (oldNode.leadOf(old) != node.leadOf(clip)) continue;
-                    if (to.rateControlsChanged && !reader.rateState->previous) continue;
-                    if (pos != INT64_MIN &&
-                        readTooFar(clip, old, clock, clock.phase(pos + node.leadOf(clip))))
-                        continue;
-                    handOver(*old.reader, reader, to.rateControlsChanged);
-                    reader.tookOver = old.reader->handedOn = true;
-                    break;
-                }
-            }
-        // Another converter is elsewhere in its waves, though it plays the same.
-        for (const Clip& clip : node.clips)
-            node.readsAnew |= clip.reader->rateState && clip.reader->rateState->preserve &&
-                              !clip.reader->tookOver && plays(clip) && into(clip) >= 1;
+            // (The loop is the executor's own timeline's. What moves across the live region reads
+            // the other one.)
+            carryLaunchAcross(to, *old, n, inClass(fromClass, n.live) ? loop : nullptr);
+        for (std::size_t i = 0; i < n.clips.size(); ++i)
+            if (const std::int32_t was = n.reads.converters[i]; was >= 0)
+                handOver(old->clips[static_cast<std::size_t>(was)], n.clips[i],
+                         to.rateControlsChanged);
     }
 }
 

@@ -216,6 +216,11 @@ struct Automation {
         std::size_t anywhere = 0;
         return valueAt(anywhere, placeAt(device));
     }
+    // And at a place in the song, as it is drawn.
+    double atSong(double song) const SUPPLE_RT {
+        std::size_t anywhere = 0;
+        return valueAt(anywhere, song + double(deviceShift) + (timeline ? timeline->origin() : 0));
+    }
 
   private:
     // Whether the segment that was read last is drawn as in `was`.

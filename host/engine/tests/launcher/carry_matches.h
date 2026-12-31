@@ -96,7 +96,7 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
             }
         }
     }
-    // carryRateSources looks the other way, from `from`.
+    // What the launch queue acknowledges is looked up the other way, from `from`.
     for (const Node& old : from.nodes) {
         const Node* scanned = nullptr;
         for (const Node& n : to.nodes)

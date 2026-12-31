@@ -342,13 +342,14 @@ TEST_CASE("a launch spare is taken only against the adopting executor's own loop
     const LoopRange prepared{0, 60000, true};
     struct Path {
         const char* name;
-        NodeClass cls;
+        NodeClass to, from;
         bool wasLive, live;  // tr_2 in each plan
     };
-    const Path paths[] = {{"callback", NodeClass::All, false, false},
-                          {"renderer", NodeClass::Rendered, false, false},
-                          {"live region", NodeClass::Live, true, true},
-                          {"renderer, into the live region", NodeClass::Rendered, false, true}};
+    const Path paths[] = {
+        {"callback", NodeClass::All, NodeClass::All, false, false},
+        {"renderer", NodeClass::Rendered, NodeClass::Rendered, false, false},
+        {"live region", NodeClass::Live, NodeClass::Live, true, true},
+        {"renderer, into the live region", NodeClass::Live, NodeClass::Rendered, false, true}};
     // What the executor applies (nullopt: it cannot say).
     const std::pair<const char*, std::optional<LoopRange>> applied[] = {
         {"none", LoopRange{}},
@@ -398,7 +399,8 @@ TEST_CASE("a launch spare is taken only against the adopting executor's own loop
             auto coldFrom = planOf(before);
             auto coldTo = planOf(after);
             arrange(coldFrom, coldTo, false);
-            detail::carryRateSources(coldFrom, coldTo, path.cls, &applied[0].second.value());
+            detail::carryRateSources(coldFrom, coldTo, path.to, path.from,
+                                     &applied[0].second.value());
             const detail::PlayerReader& cold = nodeOf(coldTo).launchReaders[0];
             REQUIRE(cold.previousLive);
             REQUIRE(cold.state);
@@ -409,7 +411,7 @@ TEST_CASE("a launch spare is taken only against the adopting executor's own loop
                 auto to = planOf(after);
                 arrange(from, to, true);
                 detail::Node& node = nodeOf(to);
-                detail::carryRateSources(from, to, path.cls, loop ? &*loop : nullptr);
+                detail::carryRateSources(from, to, path.to, path.from, loop ? &*loop : nullptr);
                 const bool took = !node.launchSpares[0]->player;
                 const detail::PlayerReader& r = node.launchReaders[0];
                 CHECK(r.previousLive);
@@ -649,7 +651,7 @@ TEST_CASE("a reading handed on from a tape reader takes its switch's loop cycle"
         reading.anchor = 96000;
         REQUIRE(node.launchReaders[0].state);
         REQUIRE(node.launchReaders[0].state->preserve);
-        detail::carryRateSources(from, to, NodeClass::All);
+        detail::carryRateSources(from, to, NodeClass::All, NodeClass::All);
         CHECK(node.launchReaders[0].previousLive);  // the tape reading, crossfaded from
         CHECK(node.launchReaders[0].launchCycle == 1);
     }
@@ -794,7 +796,7 @@ TEST_CASE("after a seek a warm-up switching after a trajectory change warms on t
     warming.anchor = 96000;
     warming.startQuantum = detail::quantumAt(from, warmSwitch);
     warming.primes = 10;
-    detail::carryRateSources(from, to, NodeClass::All);
+    detail::carryRateSources(from, to, NodeClass::All, NodeClass::All);
     detail::PlayerReader& r = node.launchReaders[2];
     CHECK_FALSE(r.previousLive);  // not the previous plan's reading: it switches after S
     CHECK(r.startQuantum == detail::quantumAt(to, warmSwitch));

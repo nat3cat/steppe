@@ -11,10 +11,10 @@
 #include "launcher/clip_launch.h"
 #include "midi/hardware_midi.h"
 #include "playback/continuity.h"
-#include "playback/item_change.h"
 #include "playback/plan.h"
 #include "playback/plan_carry.h"
 #include "playback/plan_process.h"
+#include "playback/reads_on.h"
 #include "playback/route_change.h"
 #include "playrate/rate_sources.h"
 #include "rack/rack_process.h"
@@ -257,18 +257,20 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
         const LoopRange* loop = nullptr;
         if (args.epoch == next->hand.epoch)
             loop = args.executor == Executor::Renderer ? &x.loop_ : &callback().loopC_;
-        detail::carryRateSources(*previous, *next, cls, loop, x.playing_ ? x.pos_ : INT64_MIN);
+        // (The live region has a place in the song once it plays its first block.)
+        const bool plays = args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_;
         // A node moving into the live region: the callback may continue it
         // from the handoff, where this renderer stopped, with its voices,
         // delay lines, console state and plug-in state (not reset). Its share
         // of `next` is untouched until the handoff is published (adoptSettle).
         const NodeClass into = offers ? NodeClass::All : cls;
+        detail::decideReads(*previous, *next, into, cls, plays ? x.pos_ : INT64_MIN);
+        detail::carryRateSources(*previous, *next, into, cls, loop);
         detail::carryMix(*previous, *next, into, cls);
+        detail::smoothItemChanges(*next, into);
         shared_.launch.joinFeeds(*next, cls, args.epoch, args.handsOff() ? x.stream_ : args.stream,
                                  x.wrappedAt_, args.handsOff() ? Side::Renderer : Side::Callback);
-        // (The live region has a place in the song once it plays its first block.)
-        if (args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_) {
-            detail::smoothItemChanges(*previous, *next, into, cls, x.pos_);
+        if (plays) {
             detail::carryPast(*previous, *next, into, x.pos_);
         }
     }
@@ -313,8 +315,8 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
     }
     // (e) Its acknowledgements: the live region's class moves, judged on its
     // old plan (the nodes it carried are the callback's own), then the
-    // returns; the renderer's before the callback can see the plan. (Only a
-    // carry marks a return, carryLaunch, so a first plan has none.)
+    // returns; the renderer's before the callback can see the plan. (A
+    // first plan has none.)
     if (args.executor == Executor::Live && previous)
         shared_.launch.ackClassMoves(*previous, args.skipped, next, next.hand.launches, args.epoch,
                                      args.stream);

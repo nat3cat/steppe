@@ -424,9 +424,6 @@ struct NodePlan {
     // The most latency among its clips' chains: how early a launch reaches
     // them (NodeLaunch::next).
     std::int64_t launchLead = 0;
-    // carryLaunch returned it to the arrangement at this adoption (its clip
-    // lost): the adopting executor acks it once and clears it.
-    bool launchReturned = false;
     // Callback-only, written when the callback skips this plan (an old-epoch
     // rate handoff): the node is live here or in a handoff skipped before
     // it since the callback's last adoption, so its class move was acked at
@@ -481,9 +478,8 @@ struct NodePlan {
     // Then a cut fades its own items and launched clips before they join
     // (Edge::cutsHere).
     bool cutsItems = false;
-    bool readsAnew = false;              // it plays it through another converter (carryRateSources)
-    std::vector<SoundingItem> sounding;  // room for each of them, there
-    int noteTarget = -1;                 // chain index receiving note events
+    ReadsOn reads;
+    int noteTarget = -1;  // chain index receiving note events
     double volumeDb = 0.0, pan = 0.0;
     double staticGain = 1;
     PanSettings panSettings;  // its pan comes from `pan` or its envelope

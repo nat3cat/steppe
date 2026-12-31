@@ -1282,7 +1282,7 @@ Status prepare(Plan& p, const Session& s) {
     prepareNoteSources(p, s);
     SUPPLE_TRY(prepareRackMidi(p));
     for (Node& node : p.nodes) {
-        node.sounding.resize(node.clips.size() + node.takeChains.size());
+        node.reads.prepare(node.clips.size(), node.takeChains.size());
         std::size_t maxStageEvents = 0;
         forEachStage(node, [&](Stage& st) {
             st.sourceIds.reserve(st.blockEvents.capacity());

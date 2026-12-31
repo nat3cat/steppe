@@ -44,12 +44,12 @@ RateAdoption rateAdoption(const Plan& p, const Plan* previous, std::int64_t stre
                           std::uint64_t epoch, bool playing) SUPPLE_RT;
 
 Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old, std::int64_t device);
-// `loop`: the loop the adopting executor applies to the timeline of class
-// `cls` from its first window (prepareRateWindow), or null when it cannot
-// say; a launch spare is taken only against it (carryLaunchAcross). `pos`: the
-// device frame it takes over at, if it plays.
-void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop = nullptr,
-                      std::int64_t pos = INT64_MIN) SUPPLE_RT;
+// The converters that go on from `from`'s nodes of `fromClass` into `to`'s of `toClass`: the items'
+// as it was decided (Node::reads), the launched clips' with their clips. `loop`: the loop the
+// adopting executor applies to its timeline from its first window (prepareRateWindow), or null when
+// it cannot say; a launch spare is taken only against it (carryLaunchAcross).
+void carryRateSources(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
+                      const LoopRange* loop = nullptr) SUPPLE_RT;
 // The 64-frame rate quantum (from Plan::rateOrigin) that device frame `pos`
 // falls in (rate_sources.cpp).
 std::int64_t quantumAt(const Plan& p, std::int64_t pos) SUPPLE_RT;
