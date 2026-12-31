@@ -307,12 +307,18 @@ TEST_CASE("an item that is made longer or shorter just before its end plays on a
           doctest::description("rt")) {
     // What keeps the pitch has heard the audio some way ahead, so that it knows the old end when
     // the edit comes.
-    const auto tone = [](double at) { return 0.25 * std::sin(400 * std::numbers::pi * at); };
+    const auto tone = [](double at) {  // which ends after 3 s
+        return at < 3 ? 0.25 * std::sin(400 * std::numbers::pi * at) : 0;
+    };
     struct Edit {
         const char* name;
         double length;  // before it, in beats
         const char* args;
         bool monitored = false;  // the callback plays the track
+        // Where it begins and what of the song is silent before the edit, through an item that has
+        // the end of the file, in beats.
+        double begins = 0, silentFrom = 0, silentTo = 0;
+        bool loops = false;  // the song goes back to its start after 1.02 s
     };
     const Edit edits[] = {
         {"longer, 0.4 s before its end", 2.24, R"({"item": "it_1", "length": 8})"},
@@ -321,6 +327,9 @@ TEST_CASE("an item that is made longer or shorter just before its end plays on a
         {"longer, on a monitored track", 2, R"({"item": "it_1", "length": 8})", true},
         {"shorter, and it ends after what is looked at", 8, R"({"item": "it_1", "length": 3})"},
         {"its beginning", 8, R"({"item": "it_1", "position": 0.5, "length": 7.5})"},
+        {"what comes behind it", 2, R"({"take": "tk_2", "start_offset": 1})", false, 0, 2, 8},
+        {"what the song goes back to", 7, R"({"take": "tk_2", "start_offset": 0})", false, 0.6, 0,
+         0.6, true},
     };
     for (const EngineOptions& options : kExecutors)
         for (const Edit& edit : edits) {
@@ -328,15 +337,26 @@ TEST_CASE("an item that is made longer or shorter just before its end plays on a
                  << ", anticipative " << options.anticipative << ", workers " << options.workers);
             Playing f;
             f.run("track.add", "{}");
-            f.add("tr_1", 0, tone, "tone.wav");
+            f.add("tr_1", edit.begins, tone, "tone.wav");
             f.run("item.set", json::Value::object({{"item", "it_1"}, {"length", edit.length}}));
+            f.run("take.set",
+                  json::Value::object({{"take", "tk_1"}, {"start_offset", edit.begins / 2}}));
+            const double silent = edit.silentTo - edit.silentFrom;
+            if (silent > 0) {
+                f.add("tr_1", edit.silentFrom, tone, "tone.wav");
+                f.run("take.set", R"({"take": "tk_2", "start_offset": 4})");
+                f.run("item.set", json::Value::object({{"item", "it_2"}, {"length", silent}}));
+            }
+            if (edit.loops)
+                f.run("transport.loop",
+                      R"({"start_seconds": 0, "end_seconds": 1.02, "enabled": true})");
             f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": true})");
             if (edit.monitored)
                 f.run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1],
                                        "monitor": "on"})");
             f.play(options, 1);
             f.to(kSecond);
-            f.run("item.set", edit.args);
+            f.run(silent > 0 ? "take.set" : "item.set", edit.args);
             f.settle();
             f.to(kSecond * 7 / 4);
             const auto out = f.stop();
@@ -357,9 +377,14 @@ TEST_CASE("an item that is made longer or shorter just before its end plays on a
 
 TEST_CASE("an edit that leaves the audio under the playhead alone is not heard" *
           doctest::description("rt")) {
-    for (const bool plugins : {false, true})
+    const char* const tape = R"({"rate": 0.8, "preserve_pitch": false})";
+    const char* const stretch = R"({"rate": 0.8, "preserve_pitch": true})";
+    const std::pair<bool, const char*> songs[] = {
+        {false, nullptr}, {true, nullptr}, {false, tape}, {false, stretch}, {true, stretch}};
+    for (const auto& [plugins, playrate] : songs)
         for (const EngineOptions& options : kExecutors) {
-            INFO("plug-ins " << plugins << ", anticipative " << options.anticipative << ", workers "
+            INFO("plug-ins " << plugins << ", playrate " << std::string(playrate ? playrate : "1")
+                             << ", anticipative " << options.anticipative << ", workers "
                              << options.workers);
             std::vector<float> heard[2];
             for (const bool edited : {false, true}) {
@@ -369,10 +394,17 @@ TEST_CASE("an edit that leaves the audio under the playhead alone is not heard" 
                 f.add("tr_1", 0.5, other, "other.wav");
                 f.run("take.add", R"({"item": "it_1", "from": "tk_1"})");
                 if (plugins) f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain"})");
+                if (playrate) f.run("transport.playrate.set", playrate);
                 f.play(options);
                 f.to(kSecond / 2);
                 const std::pair<const char*, const char*> edits[] = {
                     {"item.set", R"({"item": "it_1", "name": "Voice"})"},
+                    // Its beginning is cut off.
+                    {"batch", R"({"steps": [
+                        {"command": "item.set",
+                         "args": {"item": "it_1", "position": 0.1, "length": 14.9}},
+                        {"command": "take.set", "args": {"take": "tk_1", "start_offset": 0.05}},
+                        {"command": "take.set", "args": {"take": "tk_3", "start_offset": 0.05}}]})"},
                     {"item.split", R"({"item": "it_1", "at": 6})"},
                     {"item.split", R"({"item": "it_2", "at": 0.9})"},
                     {"history.undo", "{}"},

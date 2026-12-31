@@ -608,7 +608,6 @@ struct TakeChain : TakePlan, TakeRunning {};  // no fields here, as Stage
 struct SoundingItem {
     const Clip* audio = nullptr;  // null: a take of notes, with an instrument of its own
     const std::vector<Stage>* chain = nullptr;  // the take's plug-ins, if it has any
-    double frame = 0;                           // of its audio
     double left = 0, right = 0;                 // its gains
     bool taken = false;                         // the other plan has it too
 };
@@ -619,6 +618,8 @@ struct ReadsOn {
     // clip is gone.
     LaunchState launch;
     bool returned = false;
+    // The song goes on by the last plan's playrate clock, and with it what converters have read.
+    bool clock = false;
     // By clip that has a converter (Clip::reader): the clip of the last plan's node whose converter
     // goes on with it. -1: its own begins.
     std::vector<std::int32_t> converters;
