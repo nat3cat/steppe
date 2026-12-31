@@ -1412,17 +1412,17 @@ Status MediaCache::stretch(Bundle& bundle, double rate, bool streamed,
         std::int64_t done = 0;
         const FrameOutput each = [&](const float* const* run, std::size_t count) -> Status {
             const std::int64_t end = done + static_cast<std::int64_t>(count);
-            std::vector<const float*> from;
+            std::vector<const float*> given;
             for (std::size_t k = 0; k < making; ++k) {
                 const auto& [p, first, length, near] = made[k];
                 const Part& part = parts[p];
                 const std::int64_t begin = std::max(first, done),
                                    until = std::min({first + length, part.frames, end});
                 if (begin >= until) continue;
-                from.assign(run + part.firstChannel,
-                            run + part.firstChannel + part.audio->channels());
-                for (const float*& channel : from) channel += begin - done;
-                SUPPLE_TRY(write(k, from.data(), static_cast<std::size_t>(until - begin)));
+                given.assign(run + part.firstChannel,
+                             run + part.firstChannel + part.audio->channels());
+                for (const float*& channel : given) channel += begin - done;
+                SUPPLE_TRY(write(k, given.data(), static_cast<std::size_t>(until - begin)));
             }
             done = end;
             return okStatus();
@@ -1891,9 +1891,9 @@ class MediaCache::JoinMaker {
             auto& to = rest[before ? 0 : 1];
             const auto meetsToo = [&](const Voice& other) {
                 return std::ranges::any_of(std::span(all).first(meets), [&](const Heard& each) {
-                    const Voice& known = before ? *each.before : *each.after;
-                    return known.from == other.from &&
-                           (known.name == other.name || sameFile(known.source, other.source));
+                    const Voice& own = before ? *each.before : *each.after;
+                    return own.from == other.from &&
+                           (own.name == other.name || sameFile(own.source, other.source));
                 });
             };
             std::vector<Voice> found;
@@ -2670,14 +2670,14 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         // What is printed, and played no more.
         const model::Take& take = *side.plays;
         const File file = fileOf(*s.media.find(*take.source));
-        const auto known = [&]() -> std::optional<Through::In> {
+        const auto look = [&]() -> std::optional<Through::In> {
             for (std::size_t b = 0; b < bundles.size(); ++b)
                 if (const auto input =
                         bundles[b].playsAs(side) ? bundles[b].inputOf(file) : std::nullopt)
                     return Through::In{b, *input};
             return std::nullopt;
         };
-        if (const auto found = known()) return found;
+        if (const auto found = look()) return found;
         model::StretchedRun run;
         run.recording = true;
         for (const auto& with : together.recordedWith(*take.source)) {
@@ -2701,7 +2701,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             shape.duration = shape.frames / rate;
             addBundles(run, shape, {}, true);
         }
-        return known();
+        return look();
     };
     for (const auto& meeting : spliced.stretchedMeetings())
         for (const auto& lane : meeting.lanes)

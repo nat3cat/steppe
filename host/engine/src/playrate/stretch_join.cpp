@@ -327,7 +327,7 @@ Result<Joined> joinStretched(const Join& join, double rate) {
             quiet += meanPower(both, middle - 2 * frames(.01), 2 * frames(.01));
         }
         const auto add = [&](const std::optional<JoinSide>& side, std::int64_t first,
-                             std::int64_t length, Audio& to) -> Status {
+                             std::int64_t length, Audio& into) -> Status {
             Audio audio(1, std::vector<float>(static_cast<std::size_t>(length)));
             if (side) {
                 auto heard = readFrom(side->heard, first, length);
@@ -336,10 +336,10 @@ Result<Joined> joinStretched(const Join& join, double rate) {
             }
             const std::size_t has = audio.size();
             for (std::size_t c = 0; c < count; ++c)
-                to.push_back(c < has    ? audio[c]
-                             : has == 1 ? audio[0]
-                                        : std::vector<float>(audio[0].size()));
-            if (lane.follows) scale(std::span(to).last(count), kFollows);
+                into.push_back(c < has    ? audio[c]
+                               : has == 1 ? audio[0]
+                                          : std::vector<float>(audio[0].size()));
+            if (lane.follows) scale(std::span(into).last(count), kFollows);
             return okStatus();
         };
         SUPPLE_TRY(add(fromOf(lane), back ? 0 : -(before + own), before + own, known));
