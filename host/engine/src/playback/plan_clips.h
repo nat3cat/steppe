@@ -202,6 +202,14 @@ struct PlayerReader : PlayerReading {
     std::unique_ptr<PlayerReader> previous;
     bool previousLive = false;
     bool previousOnly = false;  // no reading of its own for the switch
+    // What becomes of what the reader in its place in the last plan was reading (decideReads).
+    enum class Goes : std::uint8_t {
+        No,  // nothing: this one begins anew
+        On,  // it goes on here, past a change of trajectory (Plan::rateSwitchDevice) on the new one
+        Ends,  // it is heard to its end on the old one: what goes out, or what a launch that warms
+               // up replaces before the change
+        Warms  // it warms up for a switch after the change, and begins that again on the new one
+    } goes = Goes::No;
 };
 // A converter primed on the control thread for the clip a track is predicted
 // to read where a plan takes over: across a trajectory change (taken at
@@ -613,15 +621,20 @@ struct SoundingItem {
     double left = 0, right = 0;                 // its gains
     bool taken = false;                         // the other plan has it too
 };
-// What goes on of what a node reads as its plan takes over from another, decided before anything is
-// carried (decideReads).
-struct ReadsOn {
-    // What it plays of the clip launcher, and whether that is the arrangement again because its
-    // clip is gone.
+// What a node or a rack's Notes feed plays of the clip launcher as its plan takes over from
+// another, and whether that is the arrangement again because its clip is gone.
+struct LaunchReads {
     LaunchState launch;
     bool returned = false;
+};
+// What goes on of what a node reads as its plan takes over from another, decided before anything is
+// carried (decideReads).
+struct ReadsOn : LaunchReads {
     // The song goes on by the last plan's playrate clock, and with it what converters have read.
     bool clock = false;
+    // Where the launch switches that a converter was warming up for (PlayerReader::goes).
+    // INT64_MAX: there is none.
+    std::int64_t warmSwitch = INT64_MAX;
     // By clip that has a converter (Clip::reader): the clip of the last plan's node whose converter
     // goes on with it. -1: its own begins.
     std::vector<std::int32_t> converters;

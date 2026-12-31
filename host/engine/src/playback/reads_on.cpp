@@ -363,8 +363,9 @@ bool printMoves(const Node& old, const Node& n) SUPPLE_RT {
 }  // namespace
 
 void ReadsOn::clear() SUPPLE_RT {
-    launch = {};
-    returned = clock = step = printStep = false;
+    static_cast<LaunchReads&>(*this) = {};
+    clock = step = printStep = false;
+    warmSwitch = INT64_MAX;
     std::fill(converters.begin(), converters.end(), -1);
     std::fill(chainMoved.begin(), chainMoved.end(), false);
 }
@@ -384,8 +385,10 @@ void decideReads(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
         if (n.changesHands) continue;  // another executor ran it
         Node* const old = n.was;
         if (old) {
-            reads.launch = launchIn(from, *old, to, n, reads.returned);
+            static_cast<LaunchReads&>(reads) = launchIn(from, *old, to, n);
+            if (n.rack && old->rack) decideFeeds(*old->rack, *n.rack);
             reads.clock = clock;
+            if (clock) decideLaunchReaders(to, n);
         }
         // (While the song stands nothing is read. Where it plays on, all of this begins anew.)
         if (old && pos != INT64_MIN) {

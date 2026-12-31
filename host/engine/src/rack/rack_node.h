@@ -70,6 +70,9 @@ struct NotesFeed {
     // (LaunchQueue::joinFeeds). Until then `launch` is what the listener heard of the track when
     // the plan was published: since the launch that switched at `heardStream` of `heardEpoch`.
     bool joins = false;
+    // What it plays as its plan takes over from another in which it followed the same track. None:
+    // it didn't, or is new (decideReads).
+    std::optional<LaunchReads> reads;
     std::uint64_t heardEpoch = 0;
     std::int64_t heardStream = INT64_MIN;
 };

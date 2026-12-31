@@ -14,6 +14,7 @@
 namespace supple::engine::detail {
 
 struct NotesFeed;
+struct RackNode;
 
 // --- The clip launcher (clip_player.cpp) ---
 // A channel's `clips` as players, after its timeline events (whose ids its
@@ -57,8 +58,9 @@ void launchRelocated(Node& n) SUPPLE_RT;
 // What `n` of `to` plays of the clip launcher where it takes over from `old` of `from`, by clip id.
 // A clip that the new plan lacks (or a node with no players) returns it to the arrangement, and
 // fades out where the plan keeps it for that (Node::retiring).
-LaunchState launchIn(const Plan& from, const Node& old, const Plan& to, const Node& n,
-                     bool& returned) SUPPLE_RT;
+LaunchReads launchIn(const Plan& from, const Node& old, const Plan& to, const Node& n) SUPPLE_RT;
+// The same for the Notes feeds of a rack (NotesFeed::reads).
+void decideFeeds(const RackNode& old, RackNode& rack) SUPPLE_RT;
 // A plan swap: what the channel plays, as it was decided (Node::reads), and all that waits for it.
 void carryLaunch(const Node& old, Node& n) SUPPLE_RT;
 // Each tempo of `p` that came after what `n` plays, or would again, was launched moves its anchor
@@ -147,15 +149,18 @@ inline SwitchFrames switchFrames(const Node& n, LaunchState::Kind kind, int play
     if (launchWarms(n, kind, player)) f.warm = earlyFrame(at, launchWarmLead(n, kind, player));
     return f;
 }
-// Its readers' converters carried to the new plan's node by clip, when the
-// rate controls did not change (carryRateSources).
-void carryLaunchReaders(Node& old, Node& n) SUPPLE_RT;
+// Whose converters go on with which reader of `n` from those of the node before it (Node::was), and
+// what their readings do (PlayerReader::goes, ReadsOn::warmSwitch).
+void decideLaunchReaders(const Plan& p, Node& n) SUPPLE_RT;
+// They are carried to the new plan's node by clip, when the rate controls
+// did not change (carryRateSources).
+void carryLaunchReaders(Node& n) SUPPLE_RT;
 // The same across a plan that changes the trajectory: each reading goes on as
 // the new reader's previous, on the old trajectory, and the new reader takes
 // the reading the node has at the switch on the new one; a warm-up switching
 // later starts again there (carryRateSources). `loop`: the executor's loop
 // for n's timeline, or null (no spare taken).
-void carryLaunchAcross(const Plan& p, Node& old, Node& n, const LoopRange* loop) SUPPLE_RT;
+void carryLaunchAcross(const Plan& p, Node& n, const LoopRange* loop) SUPPLE_RT;
 // Control thread, after configureRateTransition on an unpublished stretch plan:
 // the node's spare for the reading at the switch, predicted from the track's
 // newest launch. `relocated`: the transport has moved since that launch.

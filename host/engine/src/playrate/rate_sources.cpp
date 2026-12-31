@@ -703,11 +703,11 @@ void carryRateSources(Plan& to, NodeClass toClass, NodeClass fromClass,
         Node* const old = n.was;
         // Launched audio's stretch converters, as the items'.
         if (!to.rateControlsChanged)
-            carryLaunchReaders(*old, n);
+            carryLaunchReaders(n);
         else
             // (The loop is the executor's own timeline's. What moves across the live region reads
             // the other one.)
-            carryLaunchAcross(to, *old, n, inClass(fromClass, n.live) ? loop : nullptr);
+            carryLaunchAcross(to, n, inClass(fromClass, n.live) ? loop : nullptr);
         for (std::size_t i = 0; i < n.clips.size(); ++i)
             if (const std::int32_t was = n.reads.converters[i]; was >= 0)
                 handOver(old->clips[static_cast<std::size_t>(was)], n.clips[i],

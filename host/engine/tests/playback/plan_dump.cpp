@@ -520,7 +520,8 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
                                       block, sortScratch, order, device, ports, sourceDevice,
                                       sourcePorts, fromChannel, toChannel, sourceAuto,
                                       liveGeneration, launch, players, clipEvents, follows,
-                                      releaseHeld, launchFresh, joins, heardEpoch, heardStream] = f;
+                                      releaseHeld, launchFresh, joins, reads, heardEpoch,
+                                      heardStream] = f;
         const auto fa = at(a, "notes", i);
         d.put(fa, "id", f.id);
         d.put(fa, "routes", f.routes);

@@ -677,12 +677,26 @@ void carryLaunchUndos(const Node& old, Node& n) SUPPLE_RT {
 
 }  // namespace
 
-LaunchState launchIn(const Plan& from, const Node& old, const Plan& to, const Node& n,
-                     bool& returned) SUPPLE_RT {
+void decideFeeds(const RackNode& old, RackNode& rack) SUPPLE_RT {
+    for (NotesFeed& feed : rack.notes) {
+        feed.reads.reset();
+        for (const NotesFeed& was : old.notes) {
+            if (was.id != feed.id) continue;
+            if (was.source != feed.source) break;
+            LaunchReads& reads = feed.reads.emplace();
+            reads.launch = was.launch;
+            reads.returned = remapState(was, feed, reads.launch);
+            break;
+        }
+    }
+}
+
+LaunchReads launchIn(const Plan& from, const Node& old, const Plan& to, const Node& n) SUPPLE_RT {
     const LaunchState& was = old.launch.now;
-    LaunchState L = was;
-    returned = remapState(old, n, L);
-    if (returned) {
+    LaunchReads reads{was};
+    LaunchState& L = reads.launch;
+    reads.returned = remapState(old, n, L);
+    if (reads.returned) {
         // The playing audio clip, if the new plan keeps it only to fade out,
         // crossfades into the arrangement.
         const int left = was.kind == LaunchState::Kind::Clip && was.player >= 0
@@ -707,7 +721,7 @@ LaunchState launchIn(const Plan& from, const Node& old, const Plan& to, const No
     // (launchClock): across a change of path it is over.
     if (from.rateEnabled != to.rateEnabled && L.fadeStart != kFadeAtNext)
         L.fade = LaunchState::Fade::None;
-    return L;
+    return reads;
 }
 
 void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
@@ -723,8 +737,8 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
     n.launch.warm.on &= n.launchWarm > 0;
     remapPending(old, n, n.launch);
     carryLaunchUndos(old, n);
-    // A rack's Notes feeds, by module and clip: one whose clip the new plan lacks follows the
-    // arrangement again. One whose source changed joins that track (LaunchQueue::joinFeeds).
+    // A rack's Notes feeds, by module. One whose source changed joins that track
+    // (LaunchQueue::joinFeeds).
     if (!n.rack || !old.rack) return;
     for (NotesFeed& feed : n.rack->notes)
         for (const NotesFeed& was : old.rack->notes) {
@@ -732,11 +746,11 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
             feed.controls = was.controls;
             // A new device: the module has let go of what the last one held.
             if (feed.liveGeneration != was.liveGeneration) feed.controls.hear(false);
-            if (was.source != feed.source) break;
+            if (!feed.reads) break;
             feed.chasing.carry(was.chasing);
-            feed.launch = was.launch;
+            feed.launch = feed.reads->launch;
             feed.joins = false;
-            if (remapState(was, feed, feed.launch)) feed.releaseHeld = feed.chasing.due = true;
+            if (feed.reads->returned) feed.releaseHeld = feed.chasing.due = true;
             break;
         }
 }
