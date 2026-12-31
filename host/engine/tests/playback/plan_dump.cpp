@@ -583,28 +583,28 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   midiEpoch, midiDropped, midiEventRate, midiBurst, midiWindow,
                                   midiReleaseTimeline, midiSends, hardwareMidiSource, past,
                                   pastRoom, postReached, postJoins, id, was, changesHands, gone,
-                                  goneEncoded, goneIn, recordedAs, inBySource, rack, rackOuts,
-                                  rackIns, rackStages, freeze, frozenAudio, auxCount, aux, in,
-                                  sends, out, modIn, mixMods, modVolume, modPan, modWidth, chain,
-                                  inputChain, recordInputs, recordRack, inputLatency, inputBuf,
-                                  inputMore, inputMoreDelay, latIn, latChain, timelineShift, sum,
-                                  preFx, preFader, post, postKey, preFxMore, rackInput, events,
-                                  nextEvent, chase, chasing, held, releaseHeld, releaseLive,
-                                  releaseSong, controls, ownControls, clips, beside, takeChains,
-                                  players, retiring, launch, launchUndos, launchLead,
-                                  launchReturned, skipLive, launchFadeFrames, arrangementGain,
-                                  arrangementGains, launchBuf, launchReaders, launchSpares,
-                                  launchWarm, clipVoices, clipWindow, postItems, itemShift, items,
-                                  mix, silent, dropItems, heard, wasHeard, chainEnd, inputEnd,
-                                  printSteps, cutsItems, itemTails, itemSteps, readsAnew, sounding,
-                                  noteTarget, volumeDb, pan, staticGain, panSettings, panCache,
-                                  type, mute, master, decodeInput, phaseInvert, mono, utility,
-                                  soloSilenced, postKeyed, postLinked, stageSlot, decoder, encoder,
-                                  fader, keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn,
-                                  liveHeld, live, autoVolume, autoPan, autoMute, autoWidth,
-                                  autoPanLeft, autoPanRight, autoPanBoost, holdWidth, holdPanLeft,
-                                  holdPanRight, holdPanBoost, holdVolume, holdPan, vcas, postLink,
-                                  played, meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
+                                  goneEncoded, goneIn, recordedAs, rack, rackOuts, rackIns,
+                                  rackStages, freeze, frozenAudio, auxCount, aux, in, sends, out,
+                                  modIn, mixMods, modVolume, modPan, modWidth, chain, inputChain,
+                                  recordInputs, recordRack, inputLatency, inputBuf, inputMore,
+                                  inputMoreDelay, latIn, latChain, timelineShift, sum, preFx,
+                                  preFader, post, postKey, preFxMore, rackInput, events, nextEvent,
+                                  chase, chasing, held, releaseHeld, releaseLive, releaseSong,
+                                  controls, ownControls, clips, beside, takeChains, players,
+                                  retiring, launch, launchUndos, launchLead, launchReturned,
+                                  skipLive, launchFadeFrames, arrangementGain, arrangementGains,
+                                  launchBuf, launchReaders, launchSpares, launchWarm, clipVoices,
+                                  clipWindow, postItems, itemShift, items, mix, silent, dropItems,
+                                  heard, wasHeard, chainEnd, inputEnd, printSteps, cutsItems,
+                                  itemTails, itemSteps, readsAnew, sounding, noteTarget, volumeDb,
+                                  pan, staticGain, panSettings, panCache, type, mute, master,
+                                  decodeInput, phaseInvert, mono, utility, soloSilenced, postKeyed,
+                                  postLinked, stageSlot, decoder, encoder, fader, keyEncoder,
+                                  keyFader, monitorInputs, tapeAuto, midiIn, liveHeld, live,
+                                  autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
+                                  autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
+                                  holdPanBoost, holdVolume, holdPan, vcas, postLink, played,
+                                  meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);
@@ -655,7 +655,6 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "pastRoom", static_cast<std::uint64_t>(n.pastRoom));
     d.put(a, "midiSends", n.midiSends);
     d.put(a, "hardwareMidiSource", n.hardwareMidiSource);
-    d.put(a, "inBySource", n.inBySource);
     if (n.rack) dumpRack(d, at(a, "rack"), *n.rack);
     d.size(a, "rackOuts", n.rackOuts);
     d.size(a, "rackIns", n.rackIns);

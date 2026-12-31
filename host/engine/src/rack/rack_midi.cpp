@@ -1306,11 +1306,11 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
 }
 
 namespace {
-// The old node a carried node continues (null: none).
 // A track's pool: held voices keep their slots where they still fit. Item
 // notes follow their musical identity, keys their key; routed voices wait
 // for the send that delivered them (carryEdge), else end as orphans.
-void carryPool(Node& node, const Node& old) SUPPLE_RT {
+void carryPool(Node& node) SUPPLE_RT {
+    const Node& old = *node.was;
     node.midiEpoch = old.midiEpoch;
     auto& pool = node.midiHeld;
     auto place = [&](std::size_t from, std::size_t to) {
@@ -1356,25 +1356,21 @@ void carryPool(Node& node, const Node& old) SUPPLE_RT {
     }
 }
 
-// The chain's MIDI bus: a note-output plug-in that continues (the same
-// instance) keeps its held notes and their ids; the post-FX held state and
-// every stage's bus notes follow their ids. A bus note whose id is gone (its
+// The chain's MIDI bus: a note-output plug-in that goes on keeps its held notes and their ids; the
+// post-FX held state and every stage's bus notes follow their ids. A bus note whose id is gone (its
 // plug-in removed or re-created) ends at the next block's start.
-void carryBus(Node& node, const Node& old) SUPPLE_RT {
+void carryBus(Node& node) SUPPLE_RT {
+    const Node& old = *node.was;
     node.midiOldPool = static_cast<std::int32_t>(old.midiHeld.size());
     for (const int index : node.midiBusStages) {
         Stage& st = node.chain[static_cast<std::size_t>(index)];
-        for (const int was : old.midiBusStages) {
-            const Stage& os = old.chain[static_cast<std::size_t>(was)];
-            if (!st.instance || os.instance != st.instance || os.fx != st.fx ||
-                os.busHeld.size() != st.busHeld.size())
-                continue;
-            st.busControllers = os.busControllers;
-            std::copy(os.busHeld.begin(), os.busHeld.end(), st.busHeld.begin());
-            if (node.midiBusRemap.size() < node.midiBusRemap.capacity())
-                node.midiBusRemap.emplace_back(os.busBase, st.busBase);
-            break;
-        }
+        const Stage* const os = st.was;
+        if (!st.instance || st.runs == Stage::Runs::Anew || os->busHeld.size() != st.busHeld.size())
+            continue;
+        st.busControllers = os->busControllers;
+        std::copy(os->busHeld.begin(), os->busHeld.end(), st.busHeld.begin());
+        if (node.midiBusRemap.size() < node.midiBusRemap.capacity())
+            node.midiBusRemap.emplace_back(os->busBase, st.busBase);
     }
     for (std::size_t id = 0; id < old.midiPostHeld.size(); ++id) {
         if (!old.midiPostHeld[id].high) continue;
@@ -1393,47 +1389,9 @@ void carryBus(Node& node, const Node& old) SUPPLE_RT {
         }
 }
 
-// Whether a send goes from where `old` went to where that went, so that what that left its target's
-// controllers at is its own.
-bool sameEnds(const Plan& to, const Edge& edge, const Plan& from, const Edge& old) SUPPLE_RT {
-    if (!edge.midi || !old.midi || edge.midiFrom != old.midiFrom || edge.midiTo != old.midiTo)
-        return false;
-    const auto& source = to.nodes[edge.from];
-    const auto& before = from.nodes[old.from];
-    const auto& target = to.nodes[edge.to];
-    const auto& oldTarget = from.nodes[old.to];
-    if (source.id != before.id || target.id != oldTarget.id ||
-        bool(source.rack) != bool(before.rack))
-        return false;
-    if (source.rack && (edge.rackNotes < 0 || old.rackNotes < 0 ||
-                        source.rack->notesOut[static_cast<std::size_t>(edge.rackNotes)].id !=
-                            before.rack->notesOut[static_cast<std::size_t>(old.rackNotes)].id))
-        return false;
-    if (target.rack && (edge.midiNotes < 0 || old.midiNotes < 0 ||
-                        target.rack->notes[static_cast<std::size_t>(edge.midiNotes)].id !=
-                            oldTarget.rack->notes[static_cast<std::size_t>(old.midiNotes)].id))
-        return false;
-    return true;
-}
-}  // namespace
-
-// A send that continues unchanged (same route, tap, channels, delay and
-// ends): its voices, queue and the target slots they hold.
-bool sameSend(const Plan& to, const Edge& edge, const Plan& from, const Edge& old) SUPPLE_RT {
-    return edge.route == old.route && edge.tap == old.tap &&
-           edge.delay.length == old.delay.length && sameEnds(to, edge, from, old);
-}
-
-std::size_t matchSend(const Plan& to, const Edge& edge, const Plan& from,
-                      const Node& old) SUPPLE_RT {
-    for (const std::uint32_t oi : inEdgesFrom(from, old, edge.fromId))
-        if (sameSend(to, edge, from, from.edges[oi])) return oi;
-    return kNoEdge;
-}
-
-namespace {
-
-void carryEdge(Plan& to, Edge& edge, const Plan& from, const Edge& old) SUPPLE_RT {
+// A send that goes on as it was: its voices, its queue, and the slots they hold at its target.
+void carryEdge(Plan& to, Edge& edge, const Plan& from) SUPPLE_RT {
+    const Edge& old = *edge.was;
     const auto& source = to.nodes[edge.from];
     auto& target = to.nodes[edge.to];
     const auto& oldTarget = from.nodes[old.to];
@@ -1505,10 +1463,10 @@ void carryEdge(Plan& to, Edge& edge, const Plan& from, const Edge& old) SUPPLE_R
     edge.midiRelease = !compatible;
 }
 
-// What the old plan's sends left away from rest at their target goes on with those that are still
-// there, changed or not, or with a new one in the place of an old. Else it is let go of, as is what
-// waits for that already.
-void carryMoved(Plan& to, Node& node, const Plan& from, const Node& old) SUPPLE_RT {
+// What the old plan's sends left away from rest at their target goes on with those that go on, or
+// that have taken their place. Else it is let go of, as is what waits for that already.
+void carryMoved(Plan& to, Node& node, const Plan& from) SUPPLE_RT {
+    const Node& old = *node.was;
     const auto feedOf = [&](const Id& id) SUPPLE_RT -> NotesFeed* {
         if (node.rack)
             for (NotesFeed& feed : node.rack->notes)
@@ -1519,33 +1477,9 @@ void carryMoved(Plan& to, Node& node, const Plan& from, const Node& old) SUPPLE_
     if (old.rack)
         for (const NotesFeed& was : old.rack->notes)
             if (NotesFeed* const feed = feedOf(was.id)) feed->left = was.left;
-    const auto isNew = [&](const Edge& edge) SUPPLE_RT {
-        return std::none_of(old.in.begin(), old.in.end(), [&](std::size_t oi) SUPPLE_RT {
-            return from.edges[oi].midi && from.edges[oi].route == edge.route;
-        });
-    };
     for (const std::size_t oi : old.in) {
         const Edge& was = from.edges[oi];
-        if (!was.midi) continue;
-        const auto on = std::find_if(node.in.begin(), node.in.end(), [&](std::size_t ei) SUPPLE_RT {
-            const Edge& edge = to.edges[ei];
-            return sameEnds(to, edge, from, was) && (edge.route == was.route || isNew(edge));
-        });
-        if (on != node.in.end()) {
-            Edge& edge = to.edges[*on];
-            const auto epochOf = [](const Node& source) SUPPLE_RT {
-                return source.rack ? source.rack->midiEpoch : source.midiEpoch;
-            };
-            const std::uint64_t epoch = epochOf(to.nodes[edge.from]);
-            edge.midiValues = was.midiValues;
-            edge.midiMoved = was.midiMoved;
-            edge.midiPlayed = was.midiPlayed;
-            edge.midiMuted = was.midiMuted;
-            // (Where the source has begun afresh since, the send still has to end what it had.)
-            edge.midiEpoch = was.midiEpoch == epochOf(from.nodes[was.from]) ? epoch : epoch - 1;
-            edge.midiRelease = edge.midiRelease || !sameSend(to, edge, from, was);
-            continue;
-        }
+        if (!was.midi || was.goesOn) continue;
         NotesFeed* const feed =
             old.rack ? feedOf(old.rack->notes[static_cast<std::size_t>(was.midiNotes)].id)
                      : nullptr;
@@ -1556,6 +1490,22 @@ void carryMoved(Plan& to, Node& node, const Plan& from, const Node& old) SUPPLE_
         for (std::size_t c = 0; c < left.size(); ++c)
             left[c] = static_cast<std::uint16_t>(left[c] | was.midiMoved[c]);
     }
+    const auto epochOf = [](const Node& source) SUPPLE_RT {
+        return source.rack ? source.rack->midiEpoch : source.midiEpoch;
+    };
+    for (const std::size_t ei : node.in) {
+        Edge& edge = to.edges[ei];
+        if (!edge.midi || !edge.was) continue;
+        const Edge& was = *edge.was;
+        const std::uint64_t epoch = epochOf(to.nodes[edge.from]);
+        edge.midiValues = was.midiValues;
+        edge.midiMoved = was.midiMoved;
+        edge.midiPlayed = was.midiPlayed;
+        edge.midiMuted = was.midiMuted;
+        // (Where the source has begun afresh since, the send still has to end what it had.)
+        edge.midiEpoch = was.midiEpoch == epochOf(from.nodes[was.from]) ? epoch : epoch - 1;
+        edge.midiRelease = edge.midiRelease || edge.brings != Edge::Brings::Alike;
+    }
 }
 }  // namespace
 
@@ -1563,7 +1513,7 @@ void carryMoved(Plan& to, Node& node, const Plan& from, const Node& old) SUPPLE_
 // send voices), never by the notes in the timeline. A send that changed
 // (route, tap, channels, delay, ends) starts afresh; what the old one
 // delivered ends as orphans downstream, then restarts: release and retrigger.
-void carryRackMidi(Plan& to, Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
+void carryRackMidi(Plan& to, const Plan& from, NodeClass toClass) SUPPLE_RT {
     for (auto& node : to.nodes) {
         if (!inClass(toClass, node.live)) continue;
         node.midiRemap.clear();
@@ -1571,23 +1521,16 @@ void carryRackMidi(Plan& to, Plan& from, NodeClass toClass, NodeClass fromClass)
         node.midiOldPool = 0;
         // A rack's notes are its modules' (pooled, kept across the swap);
         // its plug-in stages are carried with chain stages (carryMix).
-        if (node.rack) continue;
-        if (const Node* old = carriedNode(from, node, fromClass)) {
-            carryPool(node, *old);
-            carryBus(node, *old);
-        }
+        if (node.rack || !node.was) continue;
+        carryPool(node);
+        carryBus(node);
     }
     for (auto& node : to.nodes) {
-        if (!inClass(toClass, node.live)) continue;
-        const Node* old = carriedNode(from, node, fromClass);
-        if (!old) continue;
-        for (std::size_t ei : node.in) {
-            auto& edge = to.edges[ei];
-            if (!edge.midi) continue;
-            if (const std::size_t oi = matchSend(to, edge, from, *old); oi != kNoEdge)
-                carryEdge(to, edge, from, from.edges[oi]);
-        }
-        carryMoved(to, node, from, *old);
+        if (!inClass(toClass, node.live) || !node.was) continue;
+        for (std::size_t ei : node.in)
+            if (Edge& edge = to.edges[ei]; edge.midi && edge.brings == Edge::Brings::Alike)
+                carryEdge(to, edge, from);
+        carryMoved(to, node, from);
     }
 }
 }  // namespace supple::engine::detail

@@ -240,15 +240,6 @@ void indexForCarry(Plan& p) {
     std::stable_sort(
         p.edgesBySource.begin(), p.edgesBySource.end(),
         [&](std::uint32_t a, std::uint32_t b) { return p.edges[a].fromId < p.edges[b].fromId; });
-    for (Node& n : p.nodes) {
-        n.inBySource.clear();
-        n.inBySource.reserve(n.in.size());
-        for (const std::size_t e : n.in) n.inBySource.push_back(static_cast<std::uint32_t>(e));
-        std::stable_sort(n.inBySource.begin(), n.inBySource.end(),
-                         [&](std::uint32_t a, std::uint32_t b) {
-                             return p.edges[a].fromId < p.edges[b].fromId;
-                         });
-    }
 }
 
 const Node* findNode(const Plan& p, Id id) SUPPLE_RT {
@@ -259,20 +250,6 @@ const Node* findNode(const Plan& p, Id id) SUPPLE_RT {
 
 Node* findNode(Plan& p, Id id) SUPPLE_RT {
     return const_cast<Node*>(findNode(std::as_const(p), id));
-}
-
-Node* carriedNode(Plan& from, const Node& node, NodeClass fromClass) SUPPLE_RT {
-    Node* const old = findNode(from, node.id);
-    return old && inClass(fromClass, old->live) ? old : nullptr;
-}
-
-std::span<const std::uint32_t> inEdgesFrom(const Plan& from, const Node& old, Id source) SUPPLE_RT {
-    const auto& index = old.inBySource;
-    const auto first = std::partition_point(
-        index.begin(), index.end(), [&](std::uint32_t e) { return from.edges[e].fromId < source; });
-    const auto last = std::partition_point(
-        first, index.end(), [&](std::uint32_t e) { return from.edges[e].fromId == source; });
-    return {first, last};
 }
 
 void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT {
@@ -701,7 +678,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         carryChainSteps(to, n, from);
         carryTakes(n, to.rate);
     }
-    carryRackMidi(to, from, toClass, fromClass);
+    carryRackMidi(to, from, toClass);
     carryOutputs(to, from, toClass, fromClass);
 }
 

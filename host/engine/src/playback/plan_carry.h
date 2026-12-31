@@ -3,10 +3,7 @@
 // What an executor carries from the plan it leaves into the one it adopts.
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
-#include <limits>
-#include <span>
 
 #include "playback/executors.h"
 #include "playback/plan.h"
@@ -40,15 +37,8 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
 // on have told those that hear them, who hear then what an edit has changed of it
 // (StreamPast::mend).
 void carryPast(Plan& from, Plan& to, NodeClass toClass, std::int64_t device) SUPPLE_RT;
-// The compile indexes a plan last (main thread); on the audio thread
-// matchPlans and the lookups below only read it, whichever earlier plan is
-// `from`.
+// The compile indexes a plan last, on the main thread (Plan::nodeIndex and
+// edgesBySource): matchPlans and findNode read it.
 void indexForCarry(Plan& p);
-// `node`'s counterpart in `from` that carries into it: the same id, of
-// `fromClass` (All: either).
-Node* carriedNode(Plan& from, const Node& node, NodeClass fromClass) SUPPLE_RT;
-// `old`'s in-edges from the node with id `source`, in `old.in` order.
-std::span<const std::uint32_t> inEdgesFrom(const Plan& from, const Node& old, Id source) SUPPLE_RT;
-inline constexpr std::size_t kNoEdge = std::numeric_limits<std::size_t>::max();
 
 }  // namespace supple::engine::detail

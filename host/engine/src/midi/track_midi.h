@@ -37,12 +37,8 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
 // there, in its order, before the send's channels. False: it can't be looked up in the song.
 bool sentPast(const Plan& p, const Node& source, model::Tap tap, std::int64_t at,
               StreamPast& past) SUPPLE_RT;
-void carryRackMidi(Plan& to, Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
-// The MIDI send of `old` (in `from`) that `edge` continues: the first in
-// `old.in` order that sameSend accepts (carryRackMidi). kNoEdge: none.
-std::size_t matchSend(const Plan& to, const Edge& edge, const Plan& from,
-                      const Node& old) SUPPLE_RT;
-bool sameSend(const Plan& to, const Edge& edge, const Plan& from, const Edge& old) SUPPLE_RT;
+// After matchPlans: the pools of held notes, the MIDI buses and the sends.
+void carryRackMidi(Plan& to, const Plan& from, NodeClass toClass) SUPPLE_RT;
 // The FX chain as a MIDI bus, in processNode: beginMidiBus before the note
 // target's releases (which note-output stages run; which plug-ins join the
 // stream, one that `plays` on from before the block; releases of what no

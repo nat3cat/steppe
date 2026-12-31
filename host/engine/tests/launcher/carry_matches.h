@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-// An adoption's match (matchPlans) and the lookups beside it (findNode, matchSend) pair exactly
-// what pairwise scans would. The scans below are the reference.
+// An adoption's match (matchPlans) and findNode pair exactly what pairwise scans would. The scans
+// below are the reference.
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <utility>
 
-#include "midi/track_midi.h"
 #include "playback/plan.h"
 #include "playback/plan_carry.h"
 #include "playback/plan_match.h"
+#include "rack/rack_node.h"
 
 namespace supple::engine::carry_test {
 struct CarryMatches {
@@ -18,6 +19,23 @@ struct CarryMatches {
     std::uint64_t wrong = 0;                                  // lookups that differ
     std::uint64_t otherFx = 0;  // key edges whose route now feeds another FX
 };
+
+// A send that goes on unchanged: the same route, tap, channels, delay and ends.
+inline bool sameSend(const detail::Plan& to, const detail::Edge& edge, const detail::Plan& from,
+                     const detail::Edge& old) {
+    const auto &source = to.nodes[edge.from], &before = from.nodes[old.from];
+    const auto &target = to.nodes[edge.to], &oldTarget = from.nodes[old.to];
+    return edge.midi && old.midi && edge.route == old.route && edge.tap == old.tap &&
+           edge.midiFrom == old.midiFrom && edge.midiTo == old.midiTo &&
+           edge.delay.length == old.delay.length && source.id == before.id &&
+           target.id == oldTarget.id &&
+           (!source.rack ||
+            source.rack->notesOut.at(static_cast<std::size_t>(edge.rackNotes)).id ==
+                before.rack->notesOut.at(static_cast<std::size_t>(old.rackNotes)).id) &&
+           (!target.rack ||
+            target.rack->notes.at(static_cast<std::size_t>(edge.midiNotes)).id ==
+                oldTarget.rack->notes.at(static_cast<std::size_t>(old.midiNotes)).id);
+}
 
 // `from` -> `to` in each executor's classes: the callback's (-1), the
 // renderer's (0), the live region's (1), the renderer's handoff into it
@@ -44,7 +62,8 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
             for (std::size_t ei : n.in) {
                 const Edge& edge = to.edges[ei];
                 const bool goesOn = edge.brings >= Edge::Brings::Otherwise;
-                std::size_t audio = detail::kNoEdge, send = detail::kNoEdge;
+                constexpr auto kNone = std::numeric_limits<std::size_t>::max();
+                std::size_t audio = kNone, send = kNone;
                 for (std::size_t oi : scanned->in) {
                     const Edge& previous = from.edges[oi];
                     if (edge.route != previous.route || edge.tap != previous.tap ||
@@ -60,19 +79,20 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
                     audio = oi;
                     break;
                 }
-                out.edges += audio != detail::kNoEdge;
+                out.edges += audio != kNone;
                 if (!edge.midi) {
-                    out.wrong += goesOn != (audio != detail::kNoEdge) ||
-                                 (goesOn && edge.was != &from.edges[audio]);
+                    out.wrong +=
+                        goesOn != (audio != kNone) || (goesOn && edge.was != &from.edges[audio]);
                     continue;
                 }
                 for (std::size_t oi : scanned->in)
-                    if (detail::sameSend(to, edge, from, from.edges[oi])) {
+                    if (sameSend(to, edge, from, from.edges[oi])) {
                         send = oi;
                         break;
                     }
-                out.wrong += detail::matchSend(to, edge, from, *scanned) != send;
-                out.sends += send != detail::kNoEdge;
+                const bool alike = edge.brings == Edge::Brings::Alike;
+                out.wrong += alike != (send != kNone) || (alike && edge.was != &from.edges[send]);
+                out.sends += send != kNone;
             }
         }
     }

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <span>
 #include <vector>
 
 #include "rack/rack_node.h"
@@ -169,33 +170,86 @@ void matchLinks(Edge& edge) SUPPLE_RT {
     }
 }
 
-// A route brings one signal of its source to one place, and a strip sends one to its parent: so the
-// source and the route tell an audio edge from every other. From another tap it is another signal.
+// Whether a MIDI send goes from where `was` came from to where that went, on the same channels:
+// what that left its target's controllers at is its own then.
+bool sameEnds(const Plan& from, const Plan& to, const Edge& edge, const Edge& was) SUPPLE_RT {
+    const Node &n = to.nodes[edge.to], &source = to.nodes[edge.from];
+    if (n.was != &from.nodes[was.to] || edge.midiFrom != was.midiFrom || edge.midiTo != was.midiTo)
+        return false;
+    const auto notesOut = [](const Node& at, int k) SUPPLE_RT {
+        return k < 0 ? Id{} : at.rack->notesOut[static_cast<std::size_t>(k)].id;
+    };
+    const auto notes = [](const Node& at, int k) SUPPLE_RT {
+        return k < 0 ? Id{} : at.rack->notes[static_cast<std::size_t>(k)].id;
+    };
+    return notesOut(source, edge.rackNotes) == notesOut(from.nodes[was.from], was.rackNotes) &&
+           notes(n, edge.midiNotes) == notes(*n.was, was.midiNotes);
+}
+
+// Calls each(edge, before) for the edges of `to`, `before` being those of `from` out of the same
+// node, as indices.
+template <class Each>
+void eachBySource(const Plan& from, Plan& to, Each&& each) SUPPLE_RT {
+    const auto source = [&](auto it) SUPPLE_RT { return from.edges[*it].fromId; };
+    const auto end = from.edgesBySource.end();
+    auto first = from.edgesBySource.begin(), last = first;
+    for (const std::uint32_t at : to.edgesBySource) {
+        Edge& edge = to.edges[at];
+        while (first != end && source(first) < edge.fromId) last = ++first;
+        while (last != end && source(last) == edge.fromId) ++last;
+        each(edge, std::span(first, last));
+    }
+}
+
+// The edges into the nodes this executor runs, and out of them. A route brings one audio signal of
+// its source to one place, and a strip sends one to its parent, so the source and the route tell an
+// audio edge from every other; from another tap it is another signal. A MIDI route may bring the
+// same to several places.
 void matchEdges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
+    using Brings = Edge::Brings;
     for (Edge& was : from.edges) {
         if (!inClass(fromClass, from.nodes[was.to].live)) continue;
         was.goesOn = false;
         for (Edge::AuxLink& link : was.auxLinks) link.goesOn = false;
     }
-    const auto end = from.edgesBySource.end();
-    auto first = from.edgesBySource.begin();  // of those from the same source
-    for (const std::uint32_t at : to.edgesBySource) {
-        Edge& edge = to.edges[at];
-        while (first != end && from.edges[*first].fromId < edge.fromId) ++first;
+    bool newSends = false;
+    eachBySource(from, to, [&](Edge& edge, std::span<const std::uint32_t> before) SUPPLE_RT {
         const bool ours = inClass(toClass, to.nodes[edge.to].live);
-        if (edge.midi || (!ours && !inClass(toClass, to.nodes[edge.from].live))) continue;
+        if (!ours && (edge.midi || !inClass(toClass, to.nodes[edge.from].live))) return;
         edge.was = nullptr;
-        edge.brings = Edge::Brings::Anew;
-        for (auto it = first; it != end && from.edges[*it].fromId == edge.fromId; ++it) {
-            Edge& was = from.edges[*it];
-            if (was.midi || was.route != edge.route || was.tap != edge.tap) continue;
+        edge.brings = Brings::Anew;
+        for (const std::uint32_t at : before) {
+            Edge& was = from.edges[at];
+            if (was.midi != edge.midi || was.route != edge.route) continue;
+            if (edge.midi) {
+                if (!sameEnds(from, to, edge, was)) continue;
+                edge.brings = was.tap == edge.tap && was.delay.length == edge.delay.length
+                                  ? Brings::Alike
+                                  : Brings::Otherwise;
+            } else {
+                if (was.tap != edge.tap) continue;
+                if (ours) edge.brings = brings(from, to, edge, was, fromClass);
+            }
             edge.was = &was;
-            if (ours) edge.brings = brings(from, to, edge, was, fromClass);
-            if (edge.brings >= Edge::Brings::Otherwise) was.goesOn = true;
+            if (edge.brings >= Brings::Otherwise) was.goesOn = true;
             break;
         }
         matchLinks(edge);
-    }
+        newSends = newSends || (edge.midi && !edge.was);
+    });
+    if (!newSends) return;
+    // A send that is new takes the place of one between the same ends that is gone.
+    eachBySource(from, to, [&](Edge& edge, std::span<const std::uint32_t> before) SUPPLE_RT {
+        if (!edge.midi || edge.was || !inClass(toClass, to.nodes[edge.to].live)) return;
+        for (const std::uint32_t at : before) {
+            Edge& was = from.edges[at];
+            if (!was.midi || was.goesOn || !sameEnds(from, to, edge, was)) continue;
+            edge.was = &was;
+            edge.brings = Brings::Otherwise;
+            was.goesOn = true;
+            break;
+        }
+    });
 }
 
 }  // namespace

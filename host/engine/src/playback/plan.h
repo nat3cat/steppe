@@ -55,7 +55,8 @@ struct RackNode;  // rack_node.h
 
 struct Edge {
     // In an adoption (matchPlans): the edge of the plan before that brought the same signal, by the
-    // same route from the same tap, and what becomes of it where this one goes.
+    // same route from the same tap, and what becomes of it where this one goes. A MIDI send's is
+    // the one between the same ends, by the same route or by one that is gone.
     Edge* was = nullptr;
     enum class Brings : std::uint8_t {
         Anew,       // nothing of it waits in `was`, if there is one
@@ -306,9 +307,6 @@ struct Node {
     std::vector<std::array<FadingStep, 2>> goneIn;
     // What the recording under way calls the track; none if it is another that it means by this id.
     std::optional<Id> recordedAs;
-    // `in` by the source node's id, ties in `in` order (indexForCarry): an
-    // adoption's candidates for an in-edge's predecessor (inEdgesFrom).
-    std::vector<std::uint32_t> inBySource;
     // A rack: its runtime, its Out modules' audio this block and the sends its
     // In modules take. No chain, fader or console stage.
     std::shared_ptr<RackNode> rack;
@@ -636,16 +634,15 @@ struct Plan {
     // The rack cables that reach a plug-in's parameter through its envelope, each with that
     // parameter's slot.
     std::vector<std::pair<Id, int>> cableOffsetOf;
-    // Every node by id, sorted (indexForCarry): an adoption finds a node's
-    // counterpart in log n steps, whichever earlier plan it carries from.
+    // Every node by id, sorted (indexForCarry): what an adoption matches two
+    // plans by, whichever earlier one it carries from.
     // Node ids are unique within a plan (asserted in debug builds).
     struct NodeKey {
         Id id;
         std::uint32_t node = 0;
     };
     std::vector<NodeKey> nodeIndex;
-    // Every edge by its source node's id (indexForCarry), for one that goes
-    // elsewhere in the next plan.
+    // Every edge by its source node's id (indexForCarry).
     std::vector<std::uint32_t> edgesBySource;
     // The project's console stages: every encoder's and decoder's.
     model::ConsoleAlgorithm consoleEncode = model::ConsoleAlgorithm::Console9;
