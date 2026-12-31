@@ -593,6 +593,7 @@ void Instance::forgetRefusal() SUPPLE_RT {
 }
 
 Instance::Hold::Hold(Instance& instance) : instance_(instance) {
+    if (instance.expected_) return;
     for (const void* from :
          {static_cast<const void*>(nullptr), static_cast<const void*>(&kStartRefused)}) {
         const void* expected = from;

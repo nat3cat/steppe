@@ -27,7 +27,9 @@ audio threads takes an instance with `claimOwner()`, one compare-exchange, and
 never by asking for the owner first: two threads could both find it free. The
 main thread takes it the same way (`Instance::Hold`) for what a plug-in allows only
 while nobody processes it: a state, a restart, another rate or key input. Where an
-executor has it already, a new state goes into a fresh instance.
+executor has it already, a new state goes into a fresh instance. So it does for one
+that the renderer has let go of and the callback takes next, once what is rendered ahead
+has played (`setExpected`): it goes on there with what it has.
 
 - **The lifecycle is enforced, not trusted.** A plug-in that refuses to start is
   not processed. Deactivating while it processes is ignored and logged.

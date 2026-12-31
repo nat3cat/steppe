@@ -966,6 +966,53 @@ TEST_CASE("a track that becomes live, or is no longer, goes on without a step" *
         }
 }
 
+// The renderer has let go of the plug-in, and the callback takes it once what is rendered ahead has
+// played: nobody processes it, and yet it is to go on with what it has in its delay line.
+TEST_CASE("a plug-in on its way to who plays through it isn't started again there" *
+          doctest::description("rt")) {
+    const auto delays = [](Playing& f, std::uint8_t frames) {
+        // Mode 49: a delay that says how long it is.
+        const std::vector<std::uint8_t> state{49, frames, 0, 0};
+        const auto hash = "sha256:" + sha256Hex(state);
+        auto txn = f.app->beginTransaction({}, "edge");
+        REQUIRE(txn);
+        f.app->txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{state}));
+        f.app->txn().modify<model::FxInstance>(model::Id::parse("fx_1").value(),
+                                               [&](auto& fx) { fx.state = hash; });
+        REQUIRE(f.app->commitTransaction(*txn));
+    };
+    enum class Edit : std::uint8_t { Rate, State };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit edit : {Edit::Rate, Edit::State}) {
+            INFO("anticipative " << options.anticipative << ", workers " << options.workers
+                                 << ", edit " << int(edit));
+            Playing f;
+            f.run("track.add", "{}");
+            f.run("track.set", R"({"track": "tr_1", "record_input": [1], "monitor": "on"})");
+            f.add("tr_1", 0);
+            f.run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.edge"})");
+            delays(f, 200);
+            f.play(options, 1);
+            f.to(kSecond);
+            engine_fixture::settle(*f.app->engine());
+            f.run("track.set", R"({"track": "tr_1", "armed": true})");
+            f.settle();
+            f.to(kSecond + 4 * kBlock);  // and the renderer goes on, so that the two aren't one
+            engine_fixture::settle(*f.app->engine());
+            if (edit == Edit::Rate)
+                f.run("fx.set", R"({"fx": "fx_1", "oversampling": 2})");
+            else
+                delays(f, 90);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            const auto out = f.stop();
+            float step = 0;
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+            CHECK(step < 0.5 * 1.6 / 144);
+        }
+}
+
 // Nothing of it is rendered ahead, so it doesn't wait until what is has played.
 TEST_CASE("a plug-in that someone plays through is off for a moment when it starts again" *
           doctest::description("rt")) {

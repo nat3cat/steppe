@@ -149,6 +149,7 @@ Status Engine::Impl::loadNow(const model::Session& session,
     takeDevice(control().backend_->status());
     // Instances the compile replaces may still play in plans up to this one.
     plugins_.setGeneration(control().publishedGen_ + 1);
+    expectPlugins();
     const auto build = [&, keepLive = stripsKeptLive(), keepStretch = keepsStretch()] {
         return buildPlan(session, projectDir, keepLive, keepStretch);
     };
@@ -308,15 +309,15 @@ void Engine::Impl::nameRecorded(detail::Plan& plan) const {
 }
 
 bool Engine::Impl::restartChanged(const detail::Plan& plan) {
-    // What an instance is activated with it cannot change while it processes:
-    // it gets a fresh one. That is the rate and the block, which oversampling
-    // multiplies, and a key connected or disconnected, for a VST3 (its
-    // auxiliary bus) and a CLAP plug-in with port activation (ADR-0020). Other
-    // CLAP plug-ins hear the key or silence as is.
+    // What an instance is activated with it cannot change while it processes,
+    // or is about to where it was left off: it gets a fresh one. That is the rate and the block,
+    // which oversampling multiplies, and a key connected or disconnected, for a VST3 (its auxiliary
+    // bus) and a CLAP plug-in with port activation (ADR-0020). Other CLAP plug-ins hear the key or
+    // silence as is.
     bool changed = false;
     for (const detail::Node& n : plan.nodes)
         detail::forEachStage(n, [&](const detail::Stage& st) {
-            if (!st.instance || !st.instance->processing()) return;
+            if (!st.instance || !st.instance->busy()) return;
             const host::Instance& in = *st.instance;
             const auto os = static_cast<std::uint32_t>(st.os);
             if (in.sampleRate() != plan.rate * os || in.maxFrames() < plan.block * os ||
@@ -593,6 +594,23 @@ void Engine::Impl::giveMeterSlots(detail::Plan& p) {
         if (p.nodes[i].meterSlot != MeterBank::kNoSlot) p.rendererMeterNodes.push_back(i);
     for (std::size_t i : p.liveNodes)
         if (p.nodes[i].meterSlot != MeterBank::kNoSlot) p.liveMeterNodes.push_back(i);
+}
+
+void Engine::Impl::expectPlugins() {
+    // Those that a plan on its way gives to the callback: the renderer has let go of them, or does
+    // so soon, and what is rendered ahead plays first.
+    std::vector<const host::Instance*> expected;
+    if (start_.options_.anticipative &&
+        shared_.played.reportedPlaying_.load(std::memory_order_acquire)) {
+        const auto has = shared_.handoff.callbackGen_.load(std::memory_order_acquire);
+        for (const auto& plan : control().plans_)
+            if (plan->generation > has)
+                expected.insert(expected.end(), plan->liveInstances.begin(),
+                                plan->liveInstances.end());
+        std::sort(expected.begin(), expected.end());
+    }
+    for (host::Instance* in : plugins_.instances())
+        in->setExpected(std::binary_search(expected.begin(), expected.end(), in));
 }
 
 std::uint64_t Engine::Impl::oldestInUse() const {

@@ -307,6 +307,11 @@ class Instance {
     // wait for another plan, and says when it may be taken again. No executor starts it meanwhile.
     void leave(bool leaves);
     bool leaving() const SUPPLE_RT { return leaving_.load(std::memory_order_acquire); }
+    // Main thread: whether an executor plays it soon that hasn't taken it yet. It goes on there
+    // with what it has now, so that it is busy as one that plays is, although nobody processes it.
+    void setExpected(bool expected) { expected_ = expected; }
+    bool expected() const { return expected_; }
+    bool busy() const { return processing_ || expected_; }
     // How often it came back.
     std::uint32_t returns() const SUPPLE_RT { return returns_.load(std::memory_order_acquire); }
     // How often it was activated: it played nothing of before since the last time.
@@ -320,7 +325,8 @@ class Instance {
     }
     // Main thread: keeps executors from starting it for as long as this lives, for what a plug-in
     // allows only while nobody processes it (a state, a restart). An executor that comes meanwhile
-    // tries again with its next block. False if one has it already, or is just taking it.
+    // tries again with its next block. False if one has it already, is just taking it, or is to
+    // have it as it is (setExpected).
     class Hold {
       public:
         explicit Hold(Instance& instance);
@@ -536,6 +542,7 @@ class Instance {
     std::atomic<bool> editsQueued_{false};  // setParam() asks to process
     std::atomic<const void*> owner_{nullptr};
     std::atomic<bool> leaving_{false};
+    bool expected_ = false;
     std::atomic<std::uint32_t> returns_{0}, activations_{0}, activeLatency_{0};
     std::atomic<std::uint32_t> resets_{0}, modulationEpoch_{0};
     std::optional<Error> restartError_;

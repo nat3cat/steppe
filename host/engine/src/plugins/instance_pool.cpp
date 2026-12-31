@@ -593,7 +593,8 @@ host::Instance::Notifications InstancePool::service(Id id) {
     // A restart requested while processing happens here once it has stopped.
     entry.instance->serviceMainThread();
     auto notes = entry.instance->takeNotifications();
-    entry.restarting = entry.instance->restartPending();
+    // (One that the callback is still to have restarts from there.)
+    entry.restarting = entry.instance->restartPending() && !entry.instance->expected();
     if (entry.instance->processFault() != host::Instance::ProcessFault::None && !entry.failure)
         entry.failure = instanceFailureError(id, *entry.instance);
     if (entry.instance->active() && !entry.failure) {

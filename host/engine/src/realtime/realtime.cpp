@@ -148,6 +148,7 @@ void Engine::Impl::service(const BackendStatus* device) {
 
 bool Engine::Impl::servicePlugins() {
     if (!control().latest_) return false;
+    expectPlugins();
     bool reload = false;
     const std::int64_t sample = transport().sample;
     std::set<host::Instance*> serviced;

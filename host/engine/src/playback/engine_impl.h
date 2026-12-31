@@ -607,6 +607,7 @@ struct Engine::Impl {
     void seekToRecover();        // from the heard position, with fresh sources
     void compileDeferredEdit();  // once its transition was played
     bool servicePlugins();       // true: what they notified needs a new plan
+    void expectPlugins();        // tells each whether the callback is to have it as it is
     // Has the callback let go of `instance` for a restart, without a plan (releaseLeaving). False:
     // it isn't the callback's to play.
     bool leaveLive(host::Instance& instance);

@@ -238,7 +238,7 @@ Status prepareInstance(Plan& p, Stage& st) {
     const bool wrongSize = in.sampleRate() != p.rate * os || in.maxFrames() < p.block * os;
     std::optional<host::Instance::Hold> hold;  // until it is active again
     if (in.active() && !failed() && (wrongSize || keyChanged)) hold.emplace(in);
-    if (hold && (wrongSize || *hold)) in.deactivate();
+    if (hold && (*hold || (wrongSize && !in.busy()))) in.deactivate();
     if (!in.active() && !failed()) {
         SUPPLE_TRY(in.setSidechainActive(st.keyed));
         // A quarantine landing during activation refuses it: the
