@@ -152,10 +152,11 @@ void smoothRestart(Plan& p, Node& n) SUPPLE_RT {
 void locateNode(Plan& p, Node& n, std::int64_t pos, Goes goes) SUPPLE_RT {
     const bool jumps = goes != Goes::On, afresh = goes == Goes::Afresh;
     const auto restart = [jumps](Automation& a) SUPPLE_RT { a.restart(jumps); };
-    // A delay line of what comes from `from` empties: what waited in it is the
-    // song's, unless someone is heard through both.
+    // What waits in a delay line is what its source has played, and goes on or ends as that does.
+    // (Every source is located before what it plays into.)
+    if (afresh) n.wasHeard = false;
     const auto empties = [&](std::size_t from)
-                             SUPPLE_RT { return afresh || (jumps && !p.nodes[from].ringsOn()); };
+                             SUPPLE_RT { return jumps && !p.nodes[from].ringsOn(); };
     locateTakes(n, jumps);
     const std::int64_t at = p.clockAt(pos, n.timelineShift, n.live);
     if (n.rack)
@@ -211,7 +212,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Goes goes) SUPPLE_RT {
     // Modulation delays, as an edge's, and the mixer targets' interpolation with them (a mixer
     // target kept across a seek would play from the value before it up to the first grid point).
     for (std::size_t mi : n.modIn)
-        if (ModEdge& me = p.modEdges[mi]; empties(me.from)) {
+        if (ModEdge& me = p.modEdges[mi]; afresh || empties(me.from)) {
             me.delay.clear();
             awaitRoute(p, n, me);
         }
@@ -269,7 +270,7 @@ void crossEdges(Plan& p, Node& n, Goes goes, NodeClass cls, const Boundary& at,
         // (What another executor runs goes on there, unless it was run here.)
         const bool goesOn = own ? becomes(at, &before, source) == Goes::On : !ranHere;
         if (joins && goesOn && ran && (own ? ranHere : goes == Goes::Afresh))
-            beginEdge(p, e, true);
+            beginEdge(p, e, n.changesHands);
         else if (!joins && !goesOn && (at.placed || ranHere))
             breakEdge(p, e, at.handedOver);
     }

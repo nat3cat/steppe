@@ -16,6 +16,7 @@
 #include <supple/base/sha256.h>
 #include <supple/engine/offline.h>
 #include <supple/engine/realtime.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <array>
@@ -929,6 +930,97 @@ TEST_CASE("a send made or taken away beside a jump comes and goes with what ring
                                 CHECK(largestStep(x, mark) <= kSmoothStep * level);
                             }
     }
+}
+
+TEST_CASE("what waits on a send goes with it to another buss beside a jump" *
+          doctest::description("rt")) {
+    // An input is heard through two sends. One is to a late buss, for which the other's pair, or
+    // its further channels, waits. As the song jumps, the send goes to a buss that nobody was heard
+    // through so far: that begins afresh, and what rings on in the send is heard there without a
+    // gap.
+    const auto late = [](model::EditTxn& edit) {
+        const std::vector<std::uint8_t> state{49, 512 % 256, 512 / 256, 0};  // as Layout::Late
+        model::FxInstance fx;
+        fx.plugin.id = "com.suppleaudio.test.edge";
+        fx.state = "sha256:" + sha256Hex(state);
+        edit.putBlob(*fx.state, std::make_shared<const model::Blob>(model::Blob{state}));
+        return fx;
+    };
+    const auto song = [&](bool moved, bool links) {
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
+        const Id player = engine_fixture::addChannel(edit);
+        const Id beside = engine_fixture::addChannel(edit, model::StripType::Buss);
+        engine_fixture::addFx(edit, beside, late(edit));
+        const auto listen = [&](Id track, model::Monitor monitor) {
+            model::Route input;
+            input.from.hwChannels = std::vector<int>{1, 2};
+            input.to.track = track;
+            const Id in = edit.create(input);
+            edit.modify<model::Track>(track, [&](model::Track& x) {
+                x.record.input = in;
+                x.record.monitor = monitor;
+                x.record.armed = true;
+            });
+        };
+        const auto send = [&](Id from, Id to, bool further) {
+            model::Route route;
+            route.from.track = from;
+            route.to.track = to;
+            if (further) route.channels = {{1, 2}, {3, 4}};
+            edit.create(route);
+        };
+        listen(player, model::Monitor::On);
+        edit.modify<model::Track>(player, [](model::Track& x) { x.parentSend.enabled = false; });
+        send(player, beside, false);
+        std::vector<Id> targets;
+        for (int k = 0; k < 2; ++k) {
+            const Id to =
+                targets.emplace_back(engine_fixture::addChannel(edit, model::StripType::Buss));
+            if (links) {
+                edit.modify<model::Track>(to, [](model::Track& x) { x.channels = 4; });
+                model::FxInstance down = engine_fixture::fxOf("com.suppleaudio.test.gain");
+                down.pins.in = {3, 4};
+                down.pins.out = {1, 2};
+                engine_fixture::addFx(edit, to, down);
+            }
+            // A track in it records an input that isn't heard: the callback plays both either way.
+            model::Track child;
+            child.parent = to;
+            const Id records = edit.create(child);
+            const Id fx = edit.create(engine_fixture::fxOf("com.suppleaudio.test.gain"));
+            edit.modify<model::Track>(to, [&](model::Track& x) { x.children = {records}; });
+            edit.modify<model::Track>(records, [&](model::Track& x) { x.inputChain = {fx}; });
+            listen(records, model::Monitor::Off);
+        }
+        send(player, targets[moved], links);
+        return requireValue(edit.commit());
+    };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const bool links : {false, true}) {
+            CAPTURE(options.anticipative);
+            CAPTURE(links);
+            Rig rig(smoothing(options, true), song(false, links));
+            rig.play();
+            rig.run(9600);
+            const std::int64_t mark = rig.frame();
+            const auto move = [&] { REQUIRE(rig.engine.load(song(true, links))); };
+            const auto jump = [&] { rig.engine.seek(2); };
+            if (options.anticipative) {
+                rig.meet(move, jump);
+            } else {
+                move();
+                jump();
+            }
+            rig.runInStep(4800);
+            rig.run(4800);
+            CHECK(rig.engine.processErrors() == 0);
+            const auto x = rig.out(0);
+            const double level = double(x[std::size_t(mark - 1)]);
+            CHECK(level > 0.05);
+            CHECK(largestStep(x, mark) <= kSmoothStep * level);
+            CHECK(double(*std::min_element(x.begin() + mark, x.end())) > 0.95 * level);
+            CHECK(double(*std::max_element(x.begin() + mark, x.end())) < 1.05 * level);
+        }
 }
 
 TEST_CASE("an edit that a jump follows at once doesn't let what ends sound twice" *

@@ -201,8 +201,8 @@ void carryRackOuts(Plan& to, Node& n, const Plan& from) SUPPLE_RT {
     }
 }
 
-void beginEdge(Plan& to, Edge& edge, bool matched) SUPPLE_RT {
-    begin(to, edge, matched ? elsewhere(edge) : nullptr);
+void beginEdge(Plan& to, Edge& edge, bool takes) SUPPLE_RT {
+    begin(to, edge, takes ? elsewhere(edge) : nullptr);
 }
 
 void breakEdge(Plan& p, Edge& edge, bool playsOn) SUPPLE_RT {

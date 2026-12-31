@@ -182,6 +182,7 @@ where an offline render begins, and that its plug-ins are reset. `cross()` carri
 the only thing that does. **An edge between two nodes follows from its ends:** it goes on where both do. What comes
 from a source that alone goes on has been playing and is heard at its end for the first time, so the step into it is taken off
 (`beginEdge`). What comes from a source that alone begins afresh fades out from what it brought last (`breakEdge`).
+What waits in its delay is what the source has played, and goes on or ends with that.
 Where two boundaries fall on one frame they are crossed one after the other, each whole: a cut
 that the callback still owes comes before a plan it goes on with.
 
