@@ -6,6 +6,7 @@
 #include <supple/test/result.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -28,11 +29,11 @@ constexpr double kPi = 3.14159265358979323846;
 
 struct Audio {
     std::vector<float> l, r;
-    std::vector<const float*> ptr;
+    std::array<const float*, 2> ptr{};
+    // A signal stays good while the audio does, whatever is asked for after it.
     Signal signal(bool stereo = true) {
-        ptr = stereo ? std::vector<const float*>{l.data(), r.data()}
-                     : std::vector<const float*>{l.data()};
-        return {ptr, static_cast<std::int64_t>(l.size()), kFs,
+        ptr = {l.data(), r.data()};
+        return {std::span(ptr).first(stereo ? 2 : 1), static_cast<std::int64_t>(l.size()), kFs,
                 stereo ? Layout::Stereo : Layout::Mono};
     }
 };
