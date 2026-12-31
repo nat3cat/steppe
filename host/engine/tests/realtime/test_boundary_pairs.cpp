@@ -447,11 +447,9 @@ TEST_CASE("a stop while what an edit took away still fades ends it once" *
     CHECK(clickIn(rig.device.out[0], mark) == -1);
 }
 
-// The live region has begun the start's rise in the strip itself as it lets go of it. The next plan
-// has that go on there (CutTail::move), but the renderer has played the strip from the start,
-// without one: it comes in at its full level.
+// (The live region has begun the start's rise in the strip itself as it lets go of it.)
 TEST_CASE("a track that goes to the renderer in a start's first frames still fades in" *
-          doctest::description("rt") * doctest::should_fail()) {
+          doctest::description("rt")) {
     Matrix matrix;
     const Song song = makeSong(matrix.file, true, true, true);
     Rig rig(true, matrix.media, song);

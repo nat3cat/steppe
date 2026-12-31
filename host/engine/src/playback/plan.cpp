@@ -577,7 +577,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live)) continue;
         if (!n.was) {
-            if (!n.changesHands) carryInEdges(to, n, from, fromClass);
+            if (!n.changesHands) carryInEdges(to, n, from, toClass, fromClass);
             continue;
         }
         // Only what this executor processed (the other one writes the rest).
@@ -592,7 +592,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
             carryRackOuts(to, n, from);
         }
         carryModulation(to, n, from);
-        carryInEdges(to, n, from, fromClass);
+        carryInEdges(to, n, from, toClass, fromClass);
         if (n.cutsItems != old.cutsItems)
             for (CutTail& tail : n.itemTails) {
                 tail.move(false);

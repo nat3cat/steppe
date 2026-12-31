@@ -13,7 +13,7 @@
 namespace supple::engine::detail {
 
 // The edges into `n`, a node of `to`: what waits in their delays, and their steps.
-void carryInEdges(Plan& to, Node& n, Plan& from, NodeClass fromClass) SUPPLE_RT;
+void carryInEdges(Plan& to, Node& n, Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
 // What each Out of a rack plays, by what plays into it now and before.
 void carryRackOuts(Plan& to, Node& n, const Plan& from) SUPPLE_RT;
 // What `edge` brings has been playing, and is heard at its end for the first time. `matched`: in an

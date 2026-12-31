@@ -98,7 +98,7 @@ void carrySteps(Steps& to, const Steps& from) SUPPLE_RT {
 
 }  // namespace
 
-void carryInEdges(Plan& to, Node& n, Plan& from, NodeClass fromClass) SUPPLE_RT {
+void carryInEdges(Plan& to, Node& n, Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
     const Node* const old = n.was;
     const bool ran = old ? from.ran[old->live ? 1 : 0]
                          : (inClass(fromClass, false) && from.ran[0]) ||
@@ -120,6 +120,11 @@ void carryInEdges(Plan& to, Node& n, Plan& from, NodeClass fromClass) SUPPLE_RT 
                                       tail.moveHere(last, FadingStep::framesAt(to.rate));
                                   else
                                       tail.move(!edge.cutsHere && n.heard);
+                                  // (Another executor plays that strip now, without: it rises
+                                  // here.)
+                                  if (!inClass(toClass, to.nodes[edge.from].live) &&
+                                      inClass(fromClass, from.nodes[was.from].live))
+                                      tail.staysHere();
                               };
     for (const std::size_t ei : n.in) {
         Edge& edge = to.edges[ei];
