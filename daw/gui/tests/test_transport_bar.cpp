@@ -327,11 +327,12 @@ TEST_CASE("playrate transport: drag coalesces undo, readback and double-click re
 
 TEST_CASE("transport: a stop leaves the player's track alone, stop and end every sound resets it") {
     RateApp a;
+    gui::test::installScanned(*a.app, {FIXTURE_CLAP_PATH});
     a.exec("track.add", *json::parse(R"({"name": "Guitar"})"));
     a.exec(
         "track.set",
         *json::parse(R"({"track": "tr_1", "armed": true, "monitor": "on", "record_input": [1]})"));
-    a.exec("fx.add", *json::parse(R"({"track": "tr_1", "plugin": "com.suppleaudio.plateau"})"));
+    a.exec("fx.add", *json::parse(R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})"));
     REQUIRE(a.app->head().fx.size() == 1);
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     gui::test::EngineStop stop{*a.app};
