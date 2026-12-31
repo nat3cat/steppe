@@ -201,7 +201,7 @@ It is a form over `render.settings` and `render.dry-run`; what a render does is 
 checks, saves, and then tells the engine what is different. A value out of range changes
 nothing. A setting that the engine refuses is kept, and its row says why.
 
-- A member that is missing has its default, so older files load as they are. One that is
+- A member that is missing has its default. One that is
   wrong has its default too and is named, and the others count.
 - **What an agent sets for a run is not saved.** Recording over an item shows what the
   engine does now (`record.set`).
