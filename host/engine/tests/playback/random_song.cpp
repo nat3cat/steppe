@@ -163,7 +163,31 @@ json::Value Stage::midi(const json::Value& args) {
     return out;
 }
 
+void Stage::onChannel(Id item, std::uint8_t channel) {
+    auto& txn = app_->txn();
+    const Id take = *txn.get<model::Item>(item)->activeTake;
+    const auto played = txn.get<model::Take>(take)->source;
+    const auto* source = played ? txn.get<model::MidiSource>(*played) : nullptr;
+    if (!source) return;
+    auto moved = *source;
+    for (auto& note : moved.sequence.notes) note.channel = channel;
+    for (auto& control : moved.sequence.controls) control.channel = channel;
+    moved.sequence.canonicalize();
+    const Id made = txn.create(moved);
+    txn.modify<model::Take>(take, [&](model::Take& t) { t.source = made; });
+}
+
 std::optional<json::Value> Stage::own(const Row& row, const json::Value& args) {
+    if (row.name == "item.move" && args.find("channel")) {
+        auto move = args;
+        move.asObject().erase("channel");
+        auto txn = app_->beginTransaction(kOrigin, row.name);
+        REQUIRE(txn);
+        const auto ran = bus_.execute({row.name, move, kOrigin});
+        if (ran) onChannel(id(args, "item"), std::uint8_t(args.find("channel")->asInt()));
+        REQUIRE(app_->commitTransaction(*txn));
+        return json::Value::object();
+    }
     const bool notes = row.name == "midi.item" || row.name == "midi.clip" || row.name == "notes";
     if (!notes && row.name != "edge") return std::nullopt;
     auto txn = app_->beginTransaction(kOrigin, row.name);
@@ -360,7 +384,8 @@ json::Value Writer::points(double low, double high, bool switched) {
 }
 
 // Each track has a channel of its own: whose controller an instrument has that two tracks play on
-// one is what came last, and an edit doesn't know what that was.
+// one is what came last, and an edit doesn't know what that was. An item that goes to another track
+// takes its channel.
 std::int64_t Writer::channel(const std::string& track) const {
     return (std::ranges::find(tracks_, track) - tracks_.begin()) % 16;
 }
@@ -701,7 +726,13 @@ void Writer::edit() {
         case 1:
             if (const auto* it = item()) {
                 auto args = json::Value::object({{"item", *it}, {"position", place(5)}});
-                if (r.one(4)) args["track"] = r.of(tracks_);
+                if (r.one(4)) {
+                    const auto& track = r.of(tracks_);
+                    args["track"] = track;
+                    args["channel"] = channel(track);
+                    for (auto& [moved, on] : midiItems_)
+                        if (moved == *it) on = channel(track);
+                }
                 row("item.move", args);
             }
             break;

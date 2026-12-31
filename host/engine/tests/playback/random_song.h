@@ -106,6 +106,8 @@ class Stage {
     std::string file(std::string_view name) const;
     void bind(const std::string& as, const json::Value& result);
     std::optional<json::Value> own(const Row& row, const json::Value& args);
+    // All of a MIDI item plays on this channel.
+    void onChannel(Id item, std::uint8_t channel);
     json::Value midi(const json::Value& args);
     Id id(const json::Value& args, const char* key) const {
         const auto* value = args.find(key);
