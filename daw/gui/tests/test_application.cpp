@@ -715,7 +715,11 @@ TEST_CASE("audio device: the app's wiring says Refresh's refusals in the status 
     const Status held = audio.rescan();
     REQUIRE_FALSE(held);
     CHECK(held.error().code == "audio.capture");
-    CHECK(status().find("off while the launcher captures") != std::string::npos);
+    // What the line shows, and the note behind it, which a hint can cover.
+    const std::string refusal = status();
+    CAPTURE(refusal);
+    CAPTURE(a.note());
+    CHECK(refusal.find("off while the launcher captures") != std::string::npos);
     REQUIRE(a->app->backend() != nullptr);  // nothing was stopped
     REQUIRE(a->shell.capture().set(false));
     CHECK(audio.refreshBlocked().empty());
