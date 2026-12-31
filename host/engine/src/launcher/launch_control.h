@@ -211,6 +211,10 @@ class LaunchControl {
     void voidFrom(std::int64_t stream);
     // Whether `s` was applied ahead in `epoch` and not heard by now.
     bool appliedAhead(const LaunchSlot& s, std::uint64_t epoch, const Plan* plan) const;
+    // An executor has applied what is in the slot, which isn't heard yet, and the log doesn't have
+    // it.
+    bool takenUnlogged(std::size_t slot, std::uint64_t epoch, const Plan* plan) const;
+    static LaunchPending pendingIn(const LaunchSlot& s);
 
     // Whether log entry `i` was heard; absent while its verdict is not in.
     std::optional<bool> heard(std::size_t i) const;

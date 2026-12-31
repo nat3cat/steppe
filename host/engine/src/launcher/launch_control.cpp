@@ -931,19 +931,34 @@ std::vector<LaunchPending> LaunchControl::pending() const {
         // once.)
         if (!LaunchSlot::waiting(s.state.load(std::memory_order_acquire)) && !unheardApplied(s))
             continue;
-        if (replaced(s)) continue;
-        LaunchPending p;
-        p.request = s.request;
-        const auto status = LaunchSlot::status(s.state.load(std::memory_order_acquire));
-        p.placed.placing = status == LaunchSlot::kMissed || status == LaunchSlot::kVoided;
-        p.placed.epoch = s.epoch.load(std::memory_order_relaxed);
-        p.placed.stream = s.target.load(std::memory_order_relaxed);
-        p.placed.anchorSample = s.anchorSample.load(std::memory_order_relaxed);
-        p.placed.anchorBeat = s.anchorBeat.load(std::memory_order_relaxed);
-        p.placed.songFrame = s.song();
-        out.push_back(p);
+        if (!replaced(s)) out.push_back(pendingIn(s));
     }
     return out;
+}
+
+LaunchPending LaunchControl::pendingIn(const LaunchSlot& s) {
+    LaunchPending p;
+    p.request = s.request;
+    const auto status = LaunchSlot::status(s.state.load(std::memory_order_acquire));
+    p.placed.placing = status == LaunchSlot::kMissed || status == LaunchSlot::kVoided;
+    p.placed.epoch = s.epoch.load(std::memory_order_relaxed);
+    p.placed.stream = s.target.load(std::memory_order_relaxed);
+    p.placed.anchorSample = s.anchorSample.load(std::memory_order_relaxed);
+    p.placed.anchorBeat = s.anchorBeat.load(std::memory_order_relaxed);
+    p.placed.songFrame = s.song();
+    return p;
+}
+
+bool LaunchControl::takenUnlogged(std::size_t slot, std::uint64_t epoch, const Plan* plan) const {
+    const LaunchSlot& s = queue_.slots()[slot];
+    const auto st = s.state.load(std::memory_order_acquire);
+    if (LaunchSlot::status(st) != LaunchSlot::kApplied || !appliedAhead(s, epoch, plan))
+        return false;
+    for (std::size_t i = log_.size(); i-- > 0;)
+        if (const LaunchLog::Meta& m = log_.meta(i);
+            m.slot == static_cast<int>(slot) && m.generation == LaunchSlot::generation(st))
+            return false;
+    return !replaced(s);
 }
 
 const LaunchLogEntry* LaunchControl::newestHeard(model::Id track, std::int64_t played,
@@ -1050,7 +1065,11 @@ std::vector<TrackLaunch> LaunchControl::state() const {
     const std::int64_t played = playback_.playedStream(epoch);
     const double rate = playback_.sampleRate();
     const double beat = session->timeMap->beatAt(t.seconds);
-    const auto queued = pending();
+    auto queued = pending();
+    // One that an executor has just taken stays queued until the log has it.
+    for (std::size_t k = 0; k < queue_.slots().size(); ++k)
+        if (takenUnlogged(k, epoch, plan))
+            queued.insert(queued.begin(), pendingIn(queue_.slots()[k]));
     for (const Node& n : plan->nodes) {
         if (n.players.empty()) continue;
         TrackLaunch tl;
