@@ -487,6 +487,60 @@ TEST_CASE("an item made longer when a late plug-in has heard its end already has
     }
 }
 
+TEST_CASE("each of two items of the same audio is played on by its own converter" *
+          doctest::description("rt")) {
+    const auto tone = [](double at) { return 0.25 * std::cos(400 * std::numbers::pi * at); };
+    // The converters that keep the pitch are each elsewhere in the tone's waves.
+    for (const EngineOptions& options : kExecutors)
+        for (const bool first : {true, false}) {
+            INFO(std::string(first ? "the first" : "the second")
+                 << " is silent, anticipative " << options.anticipative << ", workers "
+                 << options.workers);
+            const char *const silent = first ? "it_1" : "it_2", *const heard =
+                                                                    first ? "it_2" : "it_1";
+            enum { Nothing, TakesAway, TakesOver };
+            std::vector<float> outs[3];
+            for (const int edit : {Nothing, TakesAway, TakesOver}) {
+                Playing f;
+                f.run("track.add", "{}");
+                for (const bool begins : {!first, first}) {
+                    f.add("tr_1", begins ? 0 : 1.2, tone, "same.wav");
+                }
+                f.run("take.set", json::Value::object(
+                                      {{"take", first ? "tk_1" : "tk_2"}, {"start_offset", .6}}));
+                f.run("item.set", json::Value::object({{"item", silent}, {"gain_db", -150}}));
+                f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": true})");
+                f.play(options);
+                f.to(kSecond);
+                const auto remove = [](const char* item) {
+                    return json::Value::object({{"command", "item.remove"},
+                                                {"args", json::Value::object({{"item", item}})}});
+                };
+                auto steps = json::Value::array();
+                if (edit == TakesAway) steps.push_back(remove(silent));
+                if (edit == TakesOver) {
+                    steps.push_back(remove(heard));
+                    steps.push_back(json::Value::object(
+                        {{"command", "item.set"},
+                         {"args", json::Value::object({{"item", silent}, {"gain_db", 0}})}}));
+                }
+                if (edit != Nothing) f.run("batch", json::Value::object({{"steps", steps}}));
+                f.settle();
+                f.to(kSecond * 7 / 4);
+                outs[edit] = f.stop();
+            }
+            CHECK((outs[TakesAway] == outs[Nothing]));  // too long to print
+            float step = 0, change = 0;
+            for (std::size_t i = kSecond; i < kSecond * 7 / 4; ++i) {
+                const std::vector<float>& out = outs[TakesOver];
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                change = std::max(change, std::fabs(out[i] - outs[Nothing][i]));
+            }
+            REQUIRE(change > .1);
+            CHECK(step < 0.25 * 400 * std::numbers::pi / double(kSecond) + 0.25 * 2 * 1.6 / 144);
+        }
+}
+
 TEST_CASE("an edit that leaves the audio under the playhead alone is not heard" *
           doctest::description("rt")) {
     const char* const tape = R"({"rate": 0.8, "preserve_pitch": false})";

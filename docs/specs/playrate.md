@@ -121,10 +121,12 @@ that compile then fails, the project keeps the edit, the engine goes on playing 
 `engine.error` says so. What a plug-in asks for meanwhile, such as a new latency, waits as well and is done once, by
 that compile or after it failed.
 
-**Audio that reads on keeps its converter** from plan to plan, with what that has heard: the same audio at the same
-place in the song, whichever item has it now, also after a split or a trim. A converter that keeps the pitch
-reads ahead. So the new plan must have the same from the playhead to there, in all items that go through it and
-in each pass of a loop. If it doesn't, its own converter takes over, and the step between them fades in 3 ms.
+**Audio that reads on keeps its converter** from plan to plan, with what that has heard. An item goes on with the
+one that it had. One that sounds and is left over goes to whichever item has the same audio at the same place in the
+song now, as after a split. A converter that keeps the pitch reads ahead. So the new plan must have the same from the
+playhead to there, in all items that go through it and in each pass of a loop. If it doesn't, its own converter takes
+over. Each of those that keep the pitch is elsewhere in the waves, so a change from one to another is a step, which
+fades in 3 ms.
 
 **When a plan comes too late**, needs a stretch of the timeline that is no longer kept, or was still waiting
 when a pause ended the [epoch](realtime.md#transport) it was made for, the main thread prepares an ordinary seek to

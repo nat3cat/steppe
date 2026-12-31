@@ -1283,6 +1283,8 @@ Status prepare(Plan& p, const Session& s) {
     SUPPLE_TRY(prepareRackMidi(p));
     for (Node& node : p.nodes) {
         node.reads.prepare(node.clips.size(), node.takeChains.size());
+        // Two plans' are gone through side by side (decideReads).
+        assert(std::ranges::is_sorted(node.clips, {}, &Clip::item));
         std::size_t maxStageEvents = 0;
         forEachStage(node, [&](Stage& st) {
             st.sourceIds.reserve(st.blockEvents.capacity());

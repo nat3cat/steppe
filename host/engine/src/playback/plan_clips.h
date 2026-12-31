@@ -628,16 +628,19 @@ struct ReadsOn {
     // There is a step in what its items and its launched clip add to it, or in what its print does.
     bool step = false, printStep = false;
 
-    // Room to decide in: what sounds there, and by clip whether its converter goes on in the plan
-    // that takes over from this one.
+    // Room to decide in: what sounds there. By clip, whether its converter is given to the plan
+    // that takes over from this one, or there is none to give. And the last clip of the other
+    // plan's node that was compared with it in vain. -1: none.
     std::vector<SoundingItem> sounding;
     std::vector<std::uint8_t> handedOn;
+    std::vector<std::int32_t> refused;
 
     void prepare(std::size_t clips, std::size_t chains) {
         converters.assign(clips, -1);
         chainMoved.assign(chains, false);
         sounding.resize(clips + chains);
         handedOn.assign(clips, false);
+        refused.assign(clips, -1);
     }
     void clear() SUPPLE_RT;
 };

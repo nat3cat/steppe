@@ -397,7 +397,7 @@ struct NodePlan {
     ChaseIndex chase;    // over its events
     ChaseState chasing;  // the starts of its stream, the timeline's or a launched clip's
     OwnControllers ownControls;
-    std::vector<Clip> clips;
+    std::vector<Clip> clips;  // by item
     // On a playrate plan, what is read only to go on into: what the items that play a print are
     // prints of, for those beside them, and those beside them once more, for the prints
     // (joinItems).
