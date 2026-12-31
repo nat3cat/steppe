@@ -317,9 +317,9 @@ Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
     return out;
 }
 
-std::vector<ClipPass> clipPasses(const model::ClipWindow& w) {
+std::vector<LaidPass> laidPasses(const model::ClipWindow& w) {
     if (!w.looping || w.begins) return {{0, w.period, 0}};
-    std::vector<ClipPass> out;
+    std::vector<LaidPass> out;
     const double tolerance = 1e-9 * std::max(1.0, w.period);
     for (int k = 0; k <= kMaxLaidPasses && k * w.length < w.period - tolerance; ++k) {
         const double at = k * w.length, rest = w.period - at;
@@ -479,12 +479,12 @@ class PeriodLayer {
           moved_(moved),
           path_(path),
           scaleOf_(scaleOf),
-          passes_(clipPasses(model::clipWindow(s, clip_, active))) {}
+          passes_(laidPasses(model::clipWindow(s, clip_, active))) {}
 
     // `length` of one period from `offset` into the span, in the clip's unit: an item for each pass
     // of its loop that repeats a part of its content, and else one.
     Status period(double offset, double length) {
-        for (const ClipPass& pass : passes_) {
+        for (const LaidPass& pass : passes_) {
             if (pass.at >= length - tolerance_) break;
             if (laid_.size() >= static_cast<std::size_t>(kMaxLaidPasses))
                 return tooManyPasses(name(), path_);
@@ -499,7 +499,7 @@ class PeriodLayer {
     std::vector<ItemOfClip> take() { return std::move(laid_); }
 
   private:
-    Status lay(double offset, double length, const ClipPass& pass) {
+    Status lay(double offset, double length, const LaidPass& pass) {
         const auto& map = s_.timeMap;
         const bool audio = clip_.kind == model::ClipKind::Audio;
         const double beat = audio ? map->beatAt(startSec_ + offset) : startBeat_ + offset;
@@ -578,7 +578,7 @@ class PeriodLayer {
     const std::optional<Id> moved_;
     const std::string& path_;
     const model::ScaleOf& scaleOf_;
-    const std::vector<ClipPass> passes_;
+    const std::vector<LaidPass> passes_;
     std::vector<ItemOfClip> laid_;
 };
 

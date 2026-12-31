@@ -73,7 +73,7 @@ Result<std::vector<model::Id>> copyTakesFor(model::EditTxn& t, const model::Sess
 // The item a clip's `take` makes at `pos` on `track`: its length, loop,
 // gain, mute and colour, with no takes yet. `envelopePos` is set to the
 // take envelope conversion (null for a MIDI clip, whose beats stay). Of a
-// clip that repeats a part of its content it is one of clipPasses.
+// clip that repeats a part of its content it is one of laidPasses.
 struct ClipItem {
     model::Item item;
     std::function<double(double)> envelopePos;
@@ -85,10 +85,10 @@ Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
 // What a clip plays in one of its periods, from `at` on, is its content from `from` on, counted
 // from where its take begins; all in the clip's unit. It is one pass, unless the clip repeats a
 // part of its content: as an item repeats only all of it, each pass is an item then.
-struct ClipPass {
+struct LaidPass {
     double at = 0, length = 0, from = 0;
 };
-std::vector<ClipPass> clipPasses(const model::ClipWindow& window);
+std::vector<LaidPass> laidPasses(const model::ClipWindow& window);
 // `take` begins `from` later in its content, in the unit of a clip or an item.
 void playFrom(model::Take& take, double from);
 // So many items one clip may become at once.
@@ -143,7 +143,7 @@ void nameItemFromClip(model::EditTxn& t, const model::Clip& clip, const model::I
 // A clip laid on `track` over [startBeat, endBeat) of the timeline (scene.insert): a `once` clip
 // lasts its length or the span if shorter; a `loop` clip fills the span, as one looping item when
 // that plays the same (its period is its content, or whole repeats of a loop over it, and it has
-// no fade), else as one item per pass (clipPasses), the last cut at the span's end. Takes are
+// no fade), else as one item per pass (laidPasses), the last cut at the span's end. Takes are
 // copied as for item.add {clip}. The items laid, in order.
 Result<std::vector<ItemOfClip>> layClipOnTimeline(model::EditTxn& t, const model::Session& s,
                                                   model::Id clip, model::Id track, double startBeat,

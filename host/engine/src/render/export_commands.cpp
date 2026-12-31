@@ -162,7 +162,7 @@ class Window final : public FrameSink {
 // as long as all of them.
 Result<AudioExport> planAudio(const EngineApp& app, const model::Session& s, const model::Item& it,
                               const model::Take& take, const std::string& file,
-                              const std::vector<ClipPass>& passes = {}) {
+                              const std::vector<LaidPass>& passes = {}) {
     const model::MediaSource* md = s.media.find(*take.source);
     if (!md)
         return Error("item.export_source", "the take's media is missing from the project", "/item",
@@ -274,7 +274,7 @@ Result<ExportResult> exportMidi(const EngineApp& app, const model::Session& s,
                                 const model::Item& it, const model::Take& take,
                                 const std::string& file,
                                 std::optional<model::Id> itemId = std::nullopt,
-                                const std::vector<ClipPass>& passes = {}) {
+                                const std::vector<LaidPass>& passes = {}) {
     const model::MidiSource* src = s.midi.find(*take.source);
     if (!src)
         return Error("item.export_source", "the take's MIDI is missing from the project", "/item",
@@ -286,7 +286,7 @@ Result<ExportResult> exportMidi(const EngineApp& app, const model::Session& s,
     out.ppq = seq.ppq > 0 ? seq.ppq : 960;
     if (passes.size() > 1) {
         std::vector<detail::PlayedControl> controls;
-        for (const ClipPass& pass : passes) {
+        for (const LaidPass& pass : passes) {
             model::Item part = it;
             model::placeItem(s, part, 0, pass.length);
             detail::heardMidi(s, part, take, seq, pass.at, out, nullptr, &controls);
@@ -367,7 +367,7 @@ Result<ExportResult> itemExport(const ExportArgs& a, cmd::Context& ctx) {
     const model::Session s = app.view();
     const auto id = Id::parse(a.item);
     const auto audio = [&](const model::Item& item, const model::Take& take,
-                           const std::vector<ClipPass>& passes = {}) -> Result<ExportResult> {
+                           const std::vector<LaidPass>& passes = {}) -> Result<ExportResult> {
         auto plan = planAudio(app, s, item, take, a.path, passes);
         if (!plan) return std::move(plan).error();
         return exported(ctx, a.job, [plan = std::move(*plan)](const JobRun& run) {
@@ -377,7 +377,7 @@ Result<ExportResult> itemExport(const ExportArgs& a, cmd::Context& ctx) {
     // MIDI is written at once: its job has only the answer to give.
     const auto midi = [&](const model::Item& item, const model::Take& take,
                           std::optional<Id> itemId = {},
-                          const std::vector<ClipPass>& passes = {}) -> Result<ExportResult> {
+                          const std::vector<LaidPass>& passes = {}) -> Result<ExportResult> {
         auto made = exportMidi(app, s, item, take, a.path, itemId, passes);
         if (!made) return made;
         return exported(ctx, a.job, [made = std::move(*made)](const JobRun&) {
@@ -394,7 +394,7 @@ Result<ExportResult> itemExport(const ExportArgs& a, cmd::Context& ctx) {
                          "pick a take with material (take.activate) or write into the clip");
         auto shaped = itemFromClip(s, *clip, *take, clip->track, 0, "/item", {});
         if (!shaped) return std::move(shaped).error();
-        const auto passes = clipPasses(model::clipWindow(s, *clip, *take));
+        const auto passes = laidPasses(model::clipWindow(s, *clip, *take));
         const double lasts = passes.back().at + passes.back().length;
         if (lasts < clip->length - 1e-9 * std::max(1.0, clip->length))
             return tooManyPasses(a.item, "/item");
