@@ -487,8 +487,7 @@ TEST_CASE("a plug-in that the live region lets go of at a start plays from the f
     CHECK(firstOf(sounds, rig.at(), [&](std::size_t i) { return tape[i] == 0; }) == -1);
 }
 
-// Once as the renderer lets go of it, once as the live region takes it, and once more as that finds
-// its place.
+// Once as the live region takes it, and once more as that finds its place.
 TEST_CASE("arming a track while the song stands resets its plug-ins once" *
           doctest::description("rt") * doctest::should_fail()) {
     Matrix matrix;

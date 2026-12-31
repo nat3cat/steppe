@@ -503,7 +503,7 @@ struct Engine::Impl {
     void startPlay(const CountRequest* count);
     // One executor's share of a plan: stops what it owns that `next` lacks,
     // then starts what `next` has once the other executor has let go.
-    // `handed`: those that are offered to the other executor as they play (Instance::setOffered).
+    // `handed`: those that are offered to the other executor as they play (Instance::letGo).
     // `goesOn`: this one takes what the other offers. One that it takes up without that is reset:
     // marked in `resets`, by its place in `next`, for the cross() that follows, or at once if
     // there is none.

@@ -52,13 +52,10 @@ void Engine::Impl::adoptShare(std::vector<host::Instance*>& owned,
             std::binary_search(next->begin(), next->end(), in)) {
             owned[kept++] = in;
         } else {
-            // Leaving this executor (removed, or moving to the other one):
-            // no voice may hang on, e.g. live MIDI notes when monitoring stops.
-            // One `handed` over continues where this executor left it (the
-            // renderer's, into the live region: it holds no device notes).
-            const bool offered = handed && std::binary_search(handed->begin(), handed->end(), in);
-            if (!offered) in->reset();
-            in->setOffered(offered);
+            // Leaving this executor (removed, or moving to the other one). One `handed` over
+            // continues where this executor left it (the renderer's, into the live region: it
+            // holds no device notes). Whoever claims another resets it.
+            in->letGo(handed && std::binary_search(handed->begin(), handed->end(), in));
             in->stopProcessing();
             in->setOwner(nullptr);
         }
@@ -83,10 +80,11 @@ void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
         if (in->processFault() != host::Instance::ProcessFault::None || in->owner() ||
             in->processing() || in->leaving() || !in->claimOwner(self))
             continue;
-        // What it holds belongs elsewhere in the song where the offer it was left for isn't taken:
-        // another plan came, or a jump. (On a node of this executor's too, which goes on: an effect
-        // moves between them.)
-        const bool forgets = in->takeOffered() && !goesOn;
+        // What it holds belongs elsewhere: no voice may hang on, e.g. live MIDI notes when
+        // monitoring stops. So it does where the offer it was left for isn't taken: another plan
+        // came, or a jump. (On a node of this executor's too, which goes on: an effect moves
+        // between them.)
+        const bool forgets = in->forgetsLeft(goesOn);
         if (!in->startProcessing()) {
             // Refused: its stage passes audio through until a plan retries
             // it. It forgets what it holds here, where this executor has just
