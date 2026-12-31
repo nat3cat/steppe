@@ -314,19 +314,20 @@ Heard Player::play(const How& how) const {
             const auto left = (frame + block - 1) / block - cycle;
             const auto ahead = engine.renderedAhead();
             std::int64_t n = 1;
-            if (how.ahead && ahead == 0 && engine.transport().playing) {
-                // The callback waits for a pre-roll, and the renderer for the callback.
+            // A plug-in that an edit takes from a track that is live to one that isn't is the
+            // renderer's as soon as the callback has let go of it, in the middle of a cycle.
+            const bool passesOn =
+                someoneLive && edited >= 0 && cycle * block < edited * block + kAhead + 2 * block;
+            if (how.ahead && engine.transport().playing && (ahead == 0 || passesOn)) {
+                // One cycle at a time, and the renderer stands still in it, or it is wherever that
+                // is by then. (Without a pre-roll the callback waits for one, and the renderer for
+                // the callback.)
                 engine.holdRenderer(true);
                 while (!engine.awaitRendererHeld()) {
                 }
                 backend.run(1);
                 engine.holdRenderer(false);
             } else {
-                // (A plug-in that an edit takes from a track that is live to one that isn't is the
-                // renderer's as soon as the callback has let go of it: one cycle at a time, or it
-                // is wherever the renderer is by then.)
-                const bool passesOn = someoneLive && edited >= 0 &&
-                                      cycle * block < edited * block + kAhead + 2 * block;
                 n = passesOn ? 1 : std::min(left, std::max<std::int64_t>(1, ahead / block));
                 backend.run(n);
             }
