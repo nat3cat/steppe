@@ -561,35 +561,48 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
     // The renderer still plays the track when the callback cuts, and its playback goes on in the
     // callback, joined to an input there: neither may start or end at once, nor sound twice. The
     // same with an input on another track, before the edit or from it on, and where a plug-in on
-    // the track or behind it still holds what played, or it waits for a late track beside it.
+    // the track or behind it still holds what played, or it waits for a late track beside it. And
+    // where the callback takes another edit with that one, or played the track before it already,
+    // for a recording that nobody hears.
     engine_fixture::ProcessTempDir dir("supple-transitions-", true);
     const fs::path file = dcFile(dir.path, kFile);
     double rate = 1;  // the master's
     bool keepsPitch = false;
     auto late = Layout::Late::None;
-    const auto song = [&](bool own, bool other) {
+    const auto song = [&](bool own, bool other, bool records = false, bool more = false) {
         const model::Session plain = dcSession(file, {.late = late});
         model::EditTxn edit(plain, 1);
         model::Project project = edit.project();
         project.playrate = {rate, keepsPitch};
         edit.setProject(project);
-        const auto listen = [&](Id track) {
+        const auto listen = [&](Id track, model::Monitor monitor = model::Monitor::On) {
             model::Route input;
             input.from.hwChannels = std::vector<int>{1, 2};
             input.to.track = track;
             const Id in = edit.create(input);
             edit.modify<model::Track>(track, [&](model::Track& x) {
                 x.record.input = in;
-                x.record.monitor = model::Monitor::On;
+                x.record.monitor = monitor;
                 x.record.armed = true;
             });
         };
-        model::Track empty;
-        empty.parent = kMaster;
-        const Id beside = edit.create(empty);
-        edit.modify<model::Track>(kMaster, [&](model::Track& x) { x.children.push_back(beside); });
-        if (own) listen(plain.tracks.find(kMaster)->children.front());
+        const auto add = [&] {
+            model::Track empty;
+            empty.parent = kMaster;
+            const Id made = edit.create(empty);
+            edit.modify<model::Track>(kMaster,
+                                      [&](model::Track& x) { x.children.push_back(made); });
+            return made;
+        };
+        const Id beside = add(), play = plain.tracks.find(kMaster)->children.front();
+        if (own) listen(play);
+        if (records) {
+            const Id fx = edit.create(engine_fixture::fxOf("com.suppleaudio.test.gain"));
+            edit.modify<model::Track>(play, [&](model::Track& x) { x.inputChain = {fx}; });
+            listen(play, model::Monitor::Off);
+        }
         if (other) listen(beside);
+        if (more) add();
         return edit.commit().value();
     };
     struct Arms {
@@ -598,7 +611,11 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
         bool late = false;      // the device plays on before the renderer has either
         bool taken = false;     // the renderer has the edit before the jump
         bool meets = false;     // it takes the edit as the jump comes
+        bool twice = false;     // another edit follows it at once
+        bool records = false;   // the track recorded an input before
     };
+    Arms recorded{{false, true}, {true, true}, false, true, true};
+    recorded.records = true;
     const auto silence = [](std::int64_t, std::uint32_t) { return 0.0f; };
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
         for (const Arms& arms : {Arms{{false, true}, {false, false}},
@@ -628,7 +645,11 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
                                  Arms{{false, true}, {true, true}, false, false, false, true},
                                  Arms{{false, false}, {false, true}, false, false, false, true},
                                  Arms{{true, false}, {true, true}, false, false, false, true},
-                                 Arms{{true, false}, {false, false}, false, false, false, true}})
+                                 Arms{{true, false}, {false, false}, false, false, false, true},
+                                 Arms{{false, true}, {true, true}, false, false, true, false, true},
+                                 Arms{{false, true}, {true, true}, false, true, true, false, true},
+                                 Arms{{true, false}, {true, true}, false, true, true, false, true},
+                                 recorded})
             for (const auto& [to, playrate, pitch, holds] :
                  {std::tuple{-1., 1., false, Layout::Late::None},
                   {2., 1., false, Layout::Late::None},
@@ -661,13 +682,21 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
                 CAPTURE(arms.late);
                 CAPTURE(arms.taken);
                 CAPTURE(arms.meets);
+                CAPTURE(arms.twice);
+                CAPTURE(arms.records);
                 CAPTURE(to);
                 const model::Session armed = song(arms.own[1], arms.other[1]);
-                Rig rig(smoothing(options, true), song(arms.own[0], arms.other[0]), silence);
+                Rig rig(smoothing(options, true), song(arms.own[0], arms.other[0], arms.records),
+                        silence);
                 rig.play();
                 rig.run(9600);
                 const std::int64_t mark = rig.frame();
-                const auto arm = [&] { REQUIRE(rig.engine.load(armed)); };
+                const auto arm = [&] {
+                    REQUIRE(rig.engine.load(armed));
+                    if (!arms.twice) return;
+                    rig.rendererRests();
+                    REQUIRE(rig.engine.load(song(arms.own[1], arms.other[1], false, true)));
+                };
                 const auto jump = [&] {
                     if (to < 0)
                         rig.pause();

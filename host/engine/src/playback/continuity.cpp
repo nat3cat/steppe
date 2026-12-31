@@ -253,8 +253,8 @@ Goes becomes(const Boundary& at, const Plan* before, const Node& n) SUPPLE_RT {
 
 // The edges into `n`, which goes on or begins afresh with a plan. An edge goes on where both of its
 // ends do. From a source that alone goes on, what it brings has been playing and is new here; from
-// one that alone begins afresh, what it brought ends. (Where a cut is owed, that has ended what the
-// sources played that this executor didn't run.)
+// one that alone begins afresh, what it brought ends. (Where a cut is owed, that has ended all but
+// what rings on over it.)
 void crossEdges(Plan& p, Node& n, Goes goes, NodeClass cls, const Boundary& at,
                 const Plan& before) SUPPLE_RT {
     const bool ran = p.ran[n.live ? 1 : 0];  // carried over: only what was heard can step
@@ -273,7 +273,7 @@ void crossEdges(Plan& p, Node& n, Goes goes, NodeClass cls, const Boundary& at,
         if (goesOn && begins && ran)
             beginEdge(p, e, n.changesHands);
         else if (!goesOn && goes == Goes::On)
-            breakEdge(p, e, at.handedOver, at.placed || ranHere);
+            breakEdge(p, e, at.handedOver, at.placed || (was && was->ringsOn()));
     }
 }
 
