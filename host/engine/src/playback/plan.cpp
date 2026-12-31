@@ -711,12 +711,19 @@ void carryRack(RackNode& now, RackNode& was, double rate) SUPPLE_RT {
 // The modulation reaching a node: its routes' delays, and its mixer targets'
 // interpolation by object and parameter.
 void carryModulation(Plan& to, Node& n, Plan& from, Node& old) SUPPLE_RT {
+    // How late in the song what a route reaches plays.
+    const auto plays = [](const Plan& p, const ModEdge& me) SUPPLE_RT {
+        return p.nodes[me.from].timelineShift + me.tap + me.delay.length;
+    };
     for (std::size_t mi : n.modIn) {
         ModEdge& me = to.modEdges[mi];
         for (std::size_t oi : old.modIn) {
             ModEdge& was = from.modEdges[oi];
             if (was.route != me.route) continue;
-            if (carryDelay(me.delay, was.delay)) me.preserveDelayOnLocate = true;
+            const std::int64_t later = plays(to, me) - plays(from, was);
+            if (later != 0 || !carryDelay(me.delay, was.delay)) me.delay.takeFrom(was.delay, later);
+            me.delay.last = was.delay.last;
+            me.preserveDelayOnLocate = true;
             break;
         }
     }

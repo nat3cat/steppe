@@ -140,6 +140,7 @@ struct ModDelay {
     std::vector<double> buf;
     std::size_t pos = 0;
     std::int64_t length = 0;
+    double last = 0;  // that it let out
     void init(std::int64_t n) {
         length = n;
         buf.assign(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)), 0.0);
@@ -148,16 +149,32 @@ struct ModDelay {
     void clear() SUPPLE_RT {
         std::fill(buf.begin(), buf.end(), 0.0);
         pos = 0;
+        last = 0;
+    }
+    // What waits in `from` goes on waiting here, for the same frames of the song, which what it is
+    // for now plays `later` frames later. A value stands until the next one that there is.
+    void takeFrom(const ModDelay& from, std::int64_t later) SUPPLE_RT {
+        last = from.last;
+        pos = 0;
+        double value = last;
+        for (std::int64_t i = 0; i < length; ++i) {
+            const std::int64_t at = i - later;
+            if (at >= 0 && at < from.length)
+                value = from.buf[(from.pos + static_cast<std::size_t>(at)) %
+                                 static_cast<std::size_t>(from.length)];
+            buf[static_cast<std::size_t>(i)] = value;
+        }
     }
     // `out[i]` is `in[i]` from `length` frames earlier.
     void process(const double* in, double* out, std::uint32_t frames) SUPPLE_RT {
         if (length == 0) {
             std::copy_n(in, frames, out);
+            if (frames > 0) last = in[frames - 1];
             return;
         }
         const auto n = static_cast<std::size_t>(length);
         for (std::uint32_t i = 0; i < frames; ++i) {
-            const double d = buf[pos];
+            const double d = last = buf[pos];
             buf[pos] = in[i];
             out[i] = d;
             pos = pos + 1 == n ? 0 : pos + 1;

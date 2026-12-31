@@ -25,6 +25,7 @@
 #include "rack/rack_process.h"
 #include "realtime/realtime_common.h"
 #include "supple/audio/audio_file.h"
+#include "supple/base/sha256.h"
 #include "supple/console/console9.h"
 #include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
@@ -2099,6 +2100,86 @@ TEST_CASE("modulation: a route into a take FX moves it from the item's first fra
         CHECK(double(r.left[kOnset + 5000]) == doctest::Approx(0.5 * gainAt(-0.25)).epsilon(1e-4));
         CHECK(r.left == moved.left);
     }
+}
+
+TEST_CASE("modulation: what is moved stays there when an edit has the route wait longer" *
+          doctest::description("rt")) {
+    // The rack has a plug-in with another latency now, so that it runs sooner or later than it
+    // did, and what its Mod Out had ready is for other frames.
+    ConstantFile file;
+    constexpr std::uint32_t kBlock = 128;
+    enum class Moves : std::uint8_t { Take, Fader, Effect };
+    for (const Moves moves : {Moves::Take, Moves::Fader, Moves::Effect})
+        for (const auto& [was, is] : {std::pair{0, 300}, {300, 0}, {100, 700}, {700, 100}})
+            for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+                INFO("moves " << int(moves) << ", latency " << was << " to " << is << ", ahead "
+                              << options.anticipative);
+                const TakeRoute base(file, "playing",
+                                     moves == Moves::Take ? std::optional(-0.25) : std::nullopt);
+                model::EditTxn t(base.s, 1);
+                if (moves == Moves::Fader) modulate(t, base.modOut, base.b, "volume", -6.0);
+                if (moves == Moves::Effect) {
+                    const Id fx = t.create(model::FxInstance(*base.s.fx.find(base.gain)));
+                    t.modify<model::Track>(base.b, [&](model::Track& x) { x.chain = {fx}; });
+                    modulate(t, base.modOut, fx, "gain", -0.25);
+                }
+                const auto sets = [](model::EditTxn& txn, model::FxInstance fx, int latency) {
+                    // Mode 49: a delay that says how long it is.
+                    const std::vector<std::uint8_t> state{49, std::uint8_t(latency % 256),
+                                                          std::uint8_t(latency / 256), 0};
+                    fx.state = "sha256:" + supple::sha256Hex(state);
+                    txn.putBlob(*fx.state, std::make_shared<const model::Blob>(model::Blob{state}));
+                    return fx;
+                };
+                model::FxInstance echo;
+                echo.plugin.id = "com.suppleaudio.test.edge";
+                model::RackModule plugin;
+                plugin.rack = base.rack;
+                plugin.type = std::string(model::kPluginModule);
+                plugin.version = "1.0.0";
+                plugin.fx = t.create(sets(t, echo, was));
+                const Id late = t.create(plugin);
+                cable(t, addModule(t, base.rack, model::kInModule), "l", late, "in_l");
+                model::Route heard;
+                heard.from.module = addModule(t, base.rack, model::kOutModule);
+                heard.to.track = base.a;
+                const Id input = t.create(heard);
+                t.modify<model::Track>(base.a, [&](model::Track& x) { x.record.input = input; });
+                cable(t, late, "out_l", *heard.from.module, "l");
+                const model::Session before = commit(t);
+                model::EditTxn u(before, 2);
+                u.modify<model::FxInstance>(*plugin.fx,
+                                            [&](model::FxInstance& fx) { fx = sets(u, fx, is); });
+                const model::Session after = commit(u);
+
+                auto [pool, media, backend, engine] = ManualRig(
+                    options, {.sampleRate = 48000, .blockSize = kBlock}, {.captureFrames = 96000});
+                REQUIRE(engine.load(before));
+                REQUIRE(engine.awaitPlan());
+                engine.play();
+                const auto run = [&](std::int64_t cycles) {
+                    for (; cycles > 0; cycles -= 10) {
+                        engine.service();  // the plug-in starts anew with its latency
+                        if (options.anticipative)
+                            runAheadOnState(engine, backend, 10, kBlock);
+                        else
+                            backend.run(10);
+                    }
+                };
+                run(200);
+                REQUIRE(engine.load(after));
+                run(200);
+                engine.stop();
+                CHECK(engine.processErrors() == 0);
+                const auto& out = backend.capture().channels[0];
+                const float level = out[190 * kBlock];
+                CHECK(level > 0.01F);
+                std::size_t off = 0;
+                for (std::size_t i = 190 * kBlock; i < 400 * kBlock; ++i)
+                    off += std::abs(out[i] / level - 1) > 1e-4F;
+                CHECK(off == 0);
+                CHECK(engine.outputLatency() == std::max(is, moves == Moves::Fader ? 32 : 0));
+            }
 }
 
 TEST_CASE("modulation: a take chain that runs ahead lines its route up at a later stage" *

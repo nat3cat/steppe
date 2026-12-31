@@ -240,7 +240,8 @@ level. From that follow:
   sample at the target, in the same solve as a sidechain. Mixer targets read one grid step (32 samples) ahead,
   because they interpolate towards it. So a route into the fader of a track without latency adds up to 32
   samples, plus the rack's own latency. When that path is the longest one it adds them to the whole project's
-  output latency.
+  output latency. An edit that makes the signal wait longer or shorter keeps what is on its way, for the
+  same samples of the song. Where that leaves some without a value they hold the one before.
 - **Switching a route off costs the same**, and changes only its contribution. Depth and `enabled` are
   published without a compile; source, target and envelope lane are not.
 
