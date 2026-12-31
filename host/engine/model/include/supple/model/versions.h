@@ -23,6 +23,8 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "supple/json/json.h"
@@ -51,8 +53,11 @@ struct Invocation {
     bool moved = false;
     // On the first invocation of a step that a merge ran, by what each is a copy of: the copies
     // that it made here of what its branch did not have, and as absent() those that it did not.
-    std::map<Id, Id> extra = {};
+    // (In the order of their ids. A std::map may throw as it moves, and a list of these that grows
+    // would copy them.)
+    std::vector<std::pair<Id, Id>> extra = {};
 };
+static_assert(std::is_nothrow_move_constructible_v<Invocation>);
 // A step that pastes items as they were in the version its `version` argument names. A merge that
 // replays the step reads them there again.
 inline constexpr std::string_view kPasteStep = "item.paste.commit";

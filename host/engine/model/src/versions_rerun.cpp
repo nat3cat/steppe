@@ -167,7 +167,8 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
     made.id = id;
     made.txn = v.txn;
     nameEdits(versions_, v, invocations);
-    if (!invocations.empty()) invocations.front().extra = std::move(result.created.of);
+    if (!invocations.empty())
+        invocations.front().extra.assign(result.created.of.begin(), result.created.of.end());
     made.txn.invocations = std::move(invocations);
     made.txn.coalesceKey.clear();  // a later edit never folds into a merged step
     made.squashedSteps = v.squashedSteps;
