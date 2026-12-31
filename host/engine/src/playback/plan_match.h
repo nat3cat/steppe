@@ -16,6 +16,8 @@ namespace supple::engine::detail {
 // Matches the nodes of `to` in `toClass`, which the executor runs from now on, with those of `from`
 // in `fromClass`, which it has run. It walks both plans' indices side by side (indexForCarry): no
 // allocation, and no search however large they are.
+// (A plan that the callback skipped on the way there needs no word: what it takes next is the plan
+// of the jump that made it skip, and nothing of the renderer's is offered with that one.)
 void matchPlans(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
 
 }  // namespace supple::engine::detail

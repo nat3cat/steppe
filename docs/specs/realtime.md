@@ -313,8 +313,8 @@ platforms, only between the executors on each.
 The newest plan is passed by one pointer (`latestPlan_`); one that nobody took is replaced. Every executor adopts through the same
 function, in this order:
 
-1. carry the old plan's running state into the nodes it will run: ramps, held notes, delays, converters,
-   launches;
+1. find what of the nodes it will run [is in the old plan](engine.md#from-one-plan-to-the-next), and carry its
+   running state over: ramps, held notes, delays, converters, launches;
 2. claim the plug-ins and modules it needs, release the others;
 3. switch to the plan, whose nodes cross into it ([what goes on](#what-goes-on-and-what-begins-afresh));
 4. report launches that the new plan ended;

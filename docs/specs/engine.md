@@ -12,7 +12,7 @@ edited while it plays. The other specs of `host/engine` build on this one: [who 
 | latencies, buffers, starting plug-ins | `host/engine/src/playback/plan_prepare.cpp`, `buffer_pool.cpp` |
 | running one block of a node | `host/engine/src/playback/plan_process.cpp`, `plan_stage.cpp`, `plan_events.cpp`, `plan_takes.cpp` |
 | faders, pans and console stages | `host/engine/src/playback/strip.h`, `pan.h` |
-| locating, carrying state into the next plan | `host/engine/src/playback/plan.cpp`, `plan_carry.h` |
+| what goes on in the next plan, and carrying its state there | `host/engine/src/playback/plan_match.cpp`, `plan.cpp`, `route_change.cpp` |
 | edits without a new plan | `host/engine/src/playback/mix_runtime.cpp` |
 | plug-in instances | `host/engine/src/plugins/instance_pool.cpp` |
 
@@ -192,7 +192,15 @@ A new plan is compiled beside the running one, which goes on playing.
 nobody runs any more. Recycled buffers are cleared, so their history can't be heard. An instance stays as long
 as the effect's plug-in and isolation are the same.
 
-**Taken over by each executor as it [adopts](realtime.md#taking-over-a-plan) the plan**, matched by id:
+**What of the new plan is what of the old** is found once in each [adoption](realtime.md#taking-over-a-plan), before
+anything is carried (`matchPlans`), and every step reads it from the part itself (`Node::was`, `Edge::was`,
+`Stage::was`): a track by its id, a plug-in by its instance, an audio signal by its source, its route and its tap, a MIDI
+send by its ends as well. It also says how each goes on: as it was, or with a step to take off, and whether a plug-in
+still holds what is on its way through it or has started again.
+
+**Taken over by the executor:** what a strip, a send, an effect and a take's chain came to while they ran goes over
+as one piece each (`NodeRunning`, `EdgeRunning`, `StageRunning`, `TakeRunning`), so state that is added there goes
+along by itself. That and what has to be adapted are
 
 - ramps of faders, wet levels, bypasses and console stages, and what a knob or an envelope sent last;
 - held notes and voices, by source;
