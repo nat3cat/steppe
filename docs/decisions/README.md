@@ -36,6 +36,7 @@ mention it. Numbers are never used again. `tools/docs-check` fails if a page is 
 - [0107](0107-executors.md) One set of rules for every thread that plays
 - [0162](0162-engine-behind-its-header.md) The engine is one-shot, behind its header, and made of classes by subject
 - [0163](0163-audio-from-the-disk.md) Long audio plays from the disk, and time waits for it
+- [0164](0164-one-continuity-decision.md) Whether a sound goes on is decided once
 
 ## Recording, tempo and other machines
 
