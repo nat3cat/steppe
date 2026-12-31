@@ -19,7 +19,7 @@ struct CarryMatches {
     std::uint64_t wrong = 0;                                  // lookups that differ
     std::uint64_t otherFx = 0;   // key edges whose route now feeds another FX
     std::uint64_t replaced = 0;  // sends that take the place of one that is gone
-    std::uint64_t takes = 0, movedTakes = 0, modulations = 0;
+    std::uint64_t takes = 0, movedFx = 0, modulations = 0;
 };
 
 // Whether both are sends from one place to one place, on the same channels.
@@ -43,26 +43,32 @@ inline bool sameSend(const detail::Plan& to, const detail::Edge& edge, const det
            edge.delay.length == old.delay.length;
 }
 
-// A take goes on in its node. One that moved finds its plug-ins where they were.
-inline void checkTakes(const detail::Plan& from, const detail::Node& n, int fromClass,
-                       CarryMatches& out) {
+// A take goes on in its node.
+inline void checkTakes(const detail::Node& n, CarryMatches& out) {
     for (const detail::TakeChain& tc : n.takeChains) {
-        const detail::TakeChain *here = nullptr, *there = nullptr;
-        for (const detail::Node& old : from.nodes)
-            for (const detail::TakeChain& was : old.takeChains)
-                if (was.take == tc.take && (fromClass < 0 || old.live == (fromClass == 1)))
-                    (&old == n.was ? here : there) = &was;
-        out.wrong += tc.was != here;
-        out.takes += here != nullptr;
-        out.movedTakes += there != nullptr;
-        for (const detail::Stage& st : tc.chain) {
-            const detail::Stage* moved = nullptr;
-            if (there)
-                for (const detail::Stage& was : there->chain)
-                    if (st.instance && was.instance == st.instance) moved = &was;
-            out.wrong += st.elsewhere != moved || (moved && st.was);
-        }
+        const detail::TakeChain* scanned = nullptr;
+        for (const detail::TakeChain& was : n.was->takeChains)
+            if (was.take == tc.take) scanned = &was;
+        out.wrong += tc.was != scanned;
+        out.takes += scanned != nullptr;
     }
+}
+
+// A plug-in that was in another chain is found there, on whichever node of the class.
+inline void checkMoved(const detail::Plan& from, const detail::Node& n, int fromClass,
+                       CarryMatches& out) {
+    detail::forEachStage(n, [&](const detail::Stage& st) {
+        const detail::Stage* scanned = nullptr;
+        const bool stayed = n.was && st.was && st.was->instance == st.instance;
+        if (st.instance && !stayed)
+            for (const detail::Node& old : from.nodes)
+                if (fromClass < 0 || old.live == (fromClass == 1))
+                    detail::forEachStage(old, [&](const detail::Stage& was) {
+                        if (was.instance == st.instance) scanned = &was;
+                    });
+        out.wrong += st.elsewhere != scanned;
+        out.movedFx += scanned != nullptr;
+    });
 }
 
 // A new send takes the place of one between the same ends that is gone, each of another, as long as
@@ -118,10 +124,11 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
                     break;
                 }
             out.wrong += n.was != scanned;
+            checkMoved(from, n, fromClass, out);
             if (!scanned) continue;
             ++out.nodes;
             out.live += n.live && (toClass == 1 || toClass != fromClass);
-            checkTakes(from, n, fromClass, out);
+            checkTakes(n, out);
             checkSends(from, to, n, out);
             checkModulation(from, to, n, out);
             for (std::size_t ei : n.in) {

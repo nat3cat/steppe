@@ -666,6 +666,14 @@ struct Plan {
         Id key() const SUPPLE_RT { return take; }
     };
     std::vector<TakeKey> takeIndex;
+    // The plug-ins in any chain. An instance stands in one place of a plan.
+    struct StageKey {
+        host::Instance* instance = nullptr;
+        std::uint32_t node = 0;
+        Stage* stage = nullptr;
+        host::Instance* key() const SUPPLE_RT { return instance; }
+    };
+    std::vector<StageKey> stageIndex;
     // The edges that bring audio. A route brings one signal of its source to one place, and a
     // strip sends one to its parent (without a route), wherever that is.
     struct EdgeKey {

@@ -268,11 +268,10 @@ A plug-in may keep an offset across a reset, so the plan remembers what it sent 
   restart there and delays are empty, so what follows is what a render from there gives, except in a strip
   someone [is heard through](realtime.md#cuts-and-monitoring). A loop's wrap is no such place: racks and delays
   run on over it.
-- **A new plan goes on.** The memory moves with the plug-in. A parameter that lost its last route is sent one
-  0. A route added while playing first sends on the grid.
+- **A new plan goes on.** The memory moves with the plug-in, to another track too. A parameter that lost its last
+  route is sent one 0. A route added while playing first sends on the grid.
 - The memory is void when the plug-in was activated, reset or given a patch or state
-  (`host::Instance::modulationEpoch`). It does not follow an FX to another track: if the same edit removed a
-  route, that parameter keeps its last offset until the plug-in's next reset.
+  (`host::Instance::modulationEpoch`).
 
 ### FX of a take
 

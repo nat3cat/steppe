@@ -37,10 +37,7 @@ Stage::Runs runs(const Stage& st, const Stage& was) SUPPLE_RT {
 // A plug-in is its instance. An effect without one, or with another, stands where the same effect
 // stood.
 void matchChain(std::span<Stage> chain, std::span<Stage> before) SUPPLE_RT {
-    for (Stage& st : chain) {
-        st.was = nullptr;
-        st.elsewhere = nullptr;
-    }
+    for (Stage& st : chain) st.was = nullptr;
     for (Stage& was : before) {
         Stage* next = nullptr;
         for (Stage& st : chain) {
@@ -53,15 +50,6 @@ void matchChain(std::span<Stage> chain, std::span<Stage> before) SUPPLE_RT {
         if (next) next->was = &was;
     }
     for (Stage& st : chain) st.runs = st.was ? runs(st, *st.was) : Stage::Runs::Anew;
-}
-
-// The plug-ins of `chain` that came from another one.
-void matchMoved(std::span<Stage> chain, std::span<const Stage> other) SUPPLE_RT {
-    for (Stage& st : chain) {
-        if (st.runs != Stage::Runs::Anew || !st.instance) continue;
-        for (const Stage& was : other)
-            if (was.instance == st.instance) st.elsewhere = &was;
-    }
 }
 
 void matchNodes(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
@@ -77,8 +65,6 @@ void matchNodes(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SU
         matchChain(n.rackStages, n.was->rackStages);
         matchChain(n.inputChain, n.was->inputChain);
         matchChain(n.chain, n.was->chain);
-        matchMoved(n.inputChain, n.was->chain);
-        matchMoved(n.chain, n.was->inputChain);
         for (Node::MixMod& mod : n.mixMods) {
             mod.was = nullptr;
             for (Node::MixMod& was : n.was->mixMods)
@@ -87,20 +73,28 @@ void matchNodes(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SU
     });
 }
 
-// A take goes on where its node still plays it. Come from another track, its plug-ins are the ones
-// that were there.
-void matchTakes(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
+// A take goes on where its node still plays it.
+void matchTakes(Plan& from, Plan& to, NodeClass toClass) SUPPLE_RT {
     using Key = Plan::TakeKey;
     alongside(to.takeIndex, from.takeIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
         Node& n = to.nodes[key.node];
         if (!inClass(toClass, n.live) || !n.was) return;
         TakeChain& tc = n.takeChains[key.chain];
-        Node* const old = before ? &from.nodes[before->node] : nullptr;
-        TakeChain* const was =
-            old && inClass(fromClass, old->live) ? &old->takeChains[before->chain] : nullptr;
-        tc.was = old == n.was ? was : nullptr;
-        matchChain(tc.chain, tc.was ? std::span(tc.was->chain) : std::span<Stage>());
-        if (was && !tc.was) matchMoved(tc.chain, was->chain);
+        const bool stays = before && &from.nodes[before->node] == n.was;
+        tc.was = stays ? &n.was->takeChains[before->chain] : nullptr;
+        matchChain(tc.chain, stays ? std::span(tc.was->chain) : std::span<Stage>());
+    });
+}
+
+// The plug-ins that came from another chain, of whichever node.
+void matchMoved(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
+    using Key = Plan::StageKey;
+    alongside(to.stageIndex, from.stageIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
+        const Node& n = to.nodes[key.node];
+        if (!inClass(toClass, n.live)) return;
+        const bool moved = before && (!n.was || key.stage->runs == Stage::Runs::Anew) &&
+                           inClass(fromClass, from.nodes[before->node].live);
+        key.stage->elsewhere = moved ? before->stage : nullptr;
     });
 }
 
@@ -228,7 +222,8 @@ void matchPlans(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SU
     for (Edge& was : from.edges)
         if (inClass(fromClass, from.nodes[was.to].live)) was.goesOn = false;
     matchNodes(from, to, toClass, fromClass);
-    matchTakes(from, to, toClass, fromClass);
+    matchTakes(from, to, toClass);
+    matchMoved(from, to, toClass, fromClass);
     matchModulation(from, to, toClass);
     matchEdges(from, to, toClass, fromClass);
     matchSends(from, to, toClass);

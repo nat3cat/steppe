@@ -3526,7 +3526,7 @@ TEST_CASE(
     CHECK(matches.sends > 0);
     CHECK(matches.replaced > 0);
     CHECK(matches.takes > 0);
-    CHECK(matches.movedTakes > 0);
+    CHECK(matches.movedFx > 0);
     CHECK(matches.modulations > 0);
     CHECK(matches.live > 0);
     CHECK(matches.edges > matches.sends);

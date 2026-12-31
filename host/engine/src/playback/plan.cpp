@@ -253,11 +253,15 @@ Plan::SendKey sendKey(const Plan& p, std::uint32_t edge) {
 void indexForCarry(Plan& p) {
     p.nodeIndex.clear();
     p.takeIndex.clear();
+    p.stageIndex.clear();
     p.edgeIndex.clear();
     p.sendIndex.clear();
     for (std::uint32_t i = 0; i < p.nodes.size(); ++i) {
-        const Node& n = p.nodes[i];
+        Node& n = p.nodes[i];
         p.nodeIndex.push_back({n.id, i});
+        forEachStage(n, [&](Stage& st) {
+            if (st.instance) p.stageIndex.push_back({st.instance, i, &st});
+        });
         for (std::uint32_t k = 0; k < n.takeChains.size(); ++k)
             p.takeIndex.push_back({n.takeChains[k].take, i, k});
     }
@@ -270,6 +274,7 @@ void indexForCarry(Plan& p) {
     }
     sortIndex(p.nodeIndex);
     sortIndex(p.takeIndex);
+    sortIndex(p.stageIndex);
     sortIndex(p.edgeIndex);
     sortIndex(p.sendIndex);
 }
@@ -494,12 +499,9 @@ void carryResamplers(std::vector<OversampledChannel>& to,
     }
 }
 
-// Each stage of `chain` from the one that ran its plug-in. One that ran in another chain starts
-// afresh: only what it was sent goes along, so that a route removed with the move still sends its
-// 0.
+// Each stage of `chain` from the one that ran its plug-in there.
 void carryStages(std::vector<Stage>& chain) SUPPLE_RT {
     for (Stage& st : chain) {
-        if (st.elsewhere) carrySent(st, *st.elsewhere);
         if (st.runs == Stage::Runs::Anew) continue;
         Stage* const os = st.was;
         static_cast<StageRunning&>(st) = *os;
@@ -570,10 +572,7 @@ void carryTake(const Node& n, TakeChain& tc, double rate) SUPPLE_RT {
 
 void carryTakes(Node& n, double rate) SUPPLE_RT {
     for (TakeChain& tc : n.takeChains)
-        if (tc.was)
-            carryTake(n, tc, rate);
-        else
-            carryStages(tc.chain);
+        if (tc.was) carryTake(n, tc, rate);
 }
 
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
@@ -593,6 +592,11 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         }
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live)) continue;
+        // A plug-in that ran in another chain starts afresh. Only what it was sent goes along, so
+        // that a route removed with the move still sends its 0.
+        forEachStage(n, [](Stage& st) SUPPLE_RT {
+            if (st.elsewhere) carrySent(st, *st.elsewhere);
+        });
         if (!n.was) {
             if (!n.changesHands) carryInEdges(to, n, from, toClass, fromClass);
             continue;

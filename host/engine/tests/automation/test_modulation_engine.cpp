@@ -1518,6 +1518,57 @@ TEST_CASE("modulation: a handover that also changes the routes sends the new off
     }
 }
 
+TEST_CASE("modulation: a plug-in moved to another track with its route removed is sent the 0" *
+          doctest::description("rt")) {
+    // One edit takes the gain from B, with what B hears, and removes its route. The track it goes
+    // to was there before or is new, and B was the renderer's or, armed, the callback's.
+    for (const bool armed : {false, true})
+        for (const bool fresh : {false, true})
+            for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+                INFO("armed " << armed << ", new track " << fresh << ", anticipative "
+                              << options.anticipative);
+                const Emit on("playing", 0.1);
+                model::EditTxn t(on.s, 2);
+                Id to = addChannel(t);
+                t.modify<model::Track>(on.b, [&](model::Track& tr) { tr.record.armed = armed; });
+                const model::Session before = commit(t);
+                model::EditTxn e(before, 3);
+                if (fresh) to = addChannel(e);
+                const Id heard = *before.tracks.find(on.b)->record.input;
+                e.modify<model::Track>(on.b, [](model::Track& tr) {
+                    tr.chain.clear();
+                    tr.record.input.reset();
+                    tr.record.armed = false;
+                });
+                e.modify<model::Track>(to, [&](model::Track& tr) {
+                    tr.chain = {on.gain};
+                    tr.record.input = heard;
+                });
+                e.modify<model::Route>(heard, [&](model::Route& r) { r.to.track = to; });
+                e.remove<model::Modulation>(on.route);
+                const model::Session moved = commit(e);
+
+                auto [pool, media, backend, engine] = ManualRig(
+                    options, {.sampleRate = 48000, .blockSize = 96}, {.captureFrames = 48000});
+                const auto run = [&](std::int64_t blocks) {
+                    if (options.anticipative)
+                        runAheadOnState(engine, backend, blocks, 96);
+                    else
+                        backend.run(blocks);
+                };
+                REQUIRE(engine.load(before));
+                engine.play();
+                run(100);
+                REQUIRE(engine.load(moved));
+                run(200);
+                engine.stop();
+                CHECK(engine.processErrors() == 0);
+                const auto& cap = backend.capture().channels[0];
+                CHECK(double(cap[9000]) == doctest::Approx(gainAt(0.1)).epsilon(1e-4));
+                CHECK(double(cap[28000]) == doctest::Approx(gainAt(0)).epsilon(1e-4));
+            }
+}
+
 TEST_CASE("modulation: an event that finds no room waits for the next grid point, counted") {
     // Events dropped for capacity are counted and reported. The emitter keeps
     // a value that does not fit and sends the then-current one at a later grid

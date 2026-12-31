@@ -913,10 +913,10 @@ std::string dumpPlan(const Plan& p) {
     [[maybe_unused]] const auto& [sourceNotes, pool, buffers, sessionVersion, generation, nodes,
                                   mainMaster, outputs, outputSteps, side, monitoredOutputs, edges,
                                   modEdges, modOffsets, modOffsetOf, cableOffsetOf, nodeIndex,
-                                  takeIndex, edgeIndex, sendIndex, consoleEncode, consoleDecode,
-                                  masterPlayrate, rateEnvelope, rateEnabled, rateStretch,
-                                  rateGlides, readsRecorded, recordedSpeeds, syncRate, timelines,
-                                  previousTimelines, rateControl, preparedRateBoundary,
+                                  takeIndex, stageIndex, edgeIndex, sendIndex, consoleEncode,
+                                  consoleDecode, masterPlayrate, rateEnvelope, rateEnabled,
+                                  rateStretch, rateGlides, readsRecorded, recordedSpeeds, syncRate,
+                                  timelines, previousTimelines, rateControl, preparedRateBoundary,
                                   rateHandDevice, rateSeekSequence, rateFromGeneration,
                                   seekSequence, retimes, rateFromUnity, ratePrepared, rateOrigin,
                                   rateDeviceMargin, rateBackendLatency, rateSourceAhead,
@@ -1008,6 +1008,11 @@ std::string dumpPlan(const Plan& p) {
         index.push_back(k.take.str() + "=" + std::to_string(k.node) + "/" +
                         std::to_string(k.chain));
     d.put(a, "takeIndex", index);
+    index.clear();
+    for (const Plan::StageKey& k : p.stageIndex)
+        index.push_back(k.stage->fx.str() + "=" + std::to_string(k.node));
+    std::sort(index.begin(), index.end());  // it is by address
+    d.put(a, "stageIndex", index);
     index.clear();
     for (const Plan::EdgeKey& k : p.edgeIndex) index.push_back(std::to_string(k.edge));
     d.put(a, "edgeIndex", index);

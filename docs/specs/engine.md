@@ -197,7 +197,7 @@ anything is carried (`matchPlans`), and every step reads it from the part itself
 `Stage::was`): a track by its id, a plug-in by its instance, an audio signal by its source, its route and its tap, a MIDI
 send by its ends as well. It also says how each goes on: as it was, or with a step to take off, and whether a plug-in
 still holds what is on its way through it or has started again. Every plan is indexed by these keys as it is compiled
-(`indexForCarry`), so the match goes through both once, however many tracks, takes and routes there are.
+(`indexForCarry`), so the match goes through both once, however many tracks, takes, plug-ins and routes there are.
 
 **Taken over by the executor:** what a strip, a send, an effect and a take's chain came to while they ran goes over
 as one piece each (`NodeRunning`, `EdgeRunning` or `SendRunning`, `StageRunning`, `TakeRunning`), so state that is
