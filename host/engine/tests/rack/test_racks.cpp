@@ -3382,7 +3382,8 @@ TEST_CASE("MIDI sends: a delayed send plays on after a loop wrap" * doctest::des
 }
 
 TEST_CASE(
-    "carries pair what the pairwise scans paired: MIDI sends, a live region, reordered nodes") {
+    "carries pair what the pairwise scans paired: MIDI sends, a live region, takes, reordered "
+    "nodes") {
     // The soak's sequences (test_plan_soak.cpp) have no MIDI send and no live
     // region. Here: MIDI sends from one source into two channels, two of them
     // into one (two candidates, matched in order), an audio send into a
@@ -3390,8 +3391,10 @@ TEST_CASE(
     // node's index, change a tap, drop a send, empty and refill the live
     // region, and retarget a key route to another FX on the same channel
     // (the route keeps its id: the old key edge must not carry into the new
-    // FX's key input). Each plan is compared from the one before and the one
-    // before that (an executor that skipped a plan).
+    // FX's key input). Two of a's takes have an effect, one of them modulated,
+    // and move to other tracks; sends between the same ends are replaced. Each
+    // plan is compared from the one before and the one before that (an executor
+    // that skipped a plan).
     namespace d = supple::engine::detail;
     auto midiRoute = [](model::EditTxn& t, Id from, Id to, int channel = 0) {
         model::Route r;
@@ -3430,7 +3433,31 @@ TEST_CASE(
     send.from.track = a;
     send.to.track = x;
     const Id ax = t.create(send);
-    midiRoute(t, m, b);
+    const Id mb = midiRoute(t, m, b);
+    std::vector<Id> items;
+    std::vector<Id> modulated{a};
+    for (int k = 0; k < 3; ++k) {
+        model::Take take;
+        take.chain = {t.create(engine_fixture::fxOf("com.suppleaudio.test.gain"))};
+        if (k == 0) modulated.push_back(take.chain.front());
+        model::Item item;
+        item.track = a;
+        item.position = k;
+        item.length = 1;
+        item.activeTake = t.create(take);
+        item.takes = {*item.activeTake};
+        items.push_back(t.create(item));
+    }
+    const Id modulator = t.create(model::Rack{addChannel(t), ""});
+    const Id modOut = engine_fixture::addModule(t, modulator, model::kModOutModule);
+    std::vector<Id> modulations;
+    for (const Id target : modulated) {
+        model::Modulation route;
+        route.source = {modOut, "in_1"};
+        route.target = {target, target == a ? "volume" : "gain"};
+        route.depth = .5;
+        modulations.push_back(t.create(route));
+    }
     model::Route input;
     input.from.hwChannels = std::vector<int>{1, 2};
     input.to.track = m;
@@ -3459,6 +3486,17 @@ TEST_CASE(
     edit([&](model::EditTxn& e) {
         e.modify<model::Route>(bc, [&](model::Route& r) { r.to.fx = rekeyed; });
     });
+    edit([&](model::EditTxn& e) {  // a take each to a track that stays and to another
+        e.modify<model::Item>(items[0], [&](model::Item& i) { i.track = b; });
+        e.modify<model::Item>(items[1], [&](model::Item& i) { i.track = c; });
+    });
+    edit([&](model::EditTxn& e) {
+        e.remove<model::Route>(mb);
+        midiRoute(e, m, b);
+        midiRoute(e, m, b);
+        e.remove<model::Modulation>(modulations[0]);
+        e.modify<model::Item>(items[0], [&](model::Item& i) { i.track = a; });
+    });
     edit([&](model::EditTxn& e) { monitor(e, m, false); });
     edit([&](model::EditTxn& e) {  // live again, and c ahead of a
         monitor(e, m, true);
@@ -3486,6 +3524,10 @@ TEST_CASE(
     CHECK(matches.wrong == 0);
     CHECK(matches.otherFx > 0);
     CHECK(matches.sends > 0);
+    CHECK(matches.replaced > 0);
+    CHECK(matches.takes > 0);
+    CHECK(matches.movedTakes > 0);
+    CHECK(matches.modulations > 0);
     CHECK(matches.live > 0);
     CHECK(matches.edges > matches.sends);
 }

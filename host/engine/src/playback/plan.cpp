@@ -223,24 +223,55 @@ std::int64_t passOn(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint3
     return next;
 }
 
+namespace {
+template <class Key>
+void sortIndex(std::vector<Key>& index) {
+    std::sort(index.begin(), index.end(),
+              [](const Key& a, const Key& b) { return a.key() < b.key(); });
+    assert(std::adjacent_find(index.begin(), index.end(), [](const Key& a, const Key& b) {
+               return a.key() == b.key();
+           }) == index.end());
+}
+
+Plan::SendKey sendKey(const Plan& p, std::uint32_t edge) {
+    const Edge& e = p.edges[edge];
+    const Node &from = p.nodes[e.from], &to = p.nodes[e.to];
+    Plan::SendKey key;
+    key.from = from.id;
+    key.to = to.id;
+    if (e.rackNotes >= 0)
+        key.notesOut = from.rack->notesOut[static_cast<std::size_t>(e.rackNotes)].id;
+    if (e.midiNotes >= 0) key.notes = to.rack->notes[static_cast<std::size_t>(e.midiNotes)].id;
+    key.fromChannel = e.midiFrom;
+    key.toChannel = e.midiTo;
+    key.route = *e.route;
+    key.edge = edge;
+    return key;
+}
+}  // namespace
+
 void indexForCarry(Plan& p) {
     p.nodeIndex.clear();
-    p.nodeIndex.reserve(p.nodes.size());
-    for (std::size_t i = 0; i < p.nodes.size(); ++i)
-        p.nodeIndex.push_back({p.nodes[i].id, static_cast<std::uint32_t>(i)});
-    std::sort(p.nodeIndex.begin(), p.nodeIndex.end(),
-              [](const Plan::NodeKey& a, const Plan::NodeKey& b) { return a.id < b.id; });
-    // The lookups binary-search these ids: a plan has one node per id.
-    assert(std::adjacent_find(p.nodeIndex.begin(), p.nodeIndex.end(),
-                              [](const Plan::NodeKey& a, const Plan::NodeKey& b) {
-                                  return a.id == b.id;
-                              }) == p.nodeIndex.end());
-    for (Edge& e : p.edges) e.fromId = p.nodes[e.from].id;
-    p.edgesBySource.resize(p.edges.size());
-    std::iota(p.edgesBySource.begin(), p.edgesBySource.end(), 0u);
-    std::stable_sort(
-        p.edgesBySource.begin(), p.edgesBySource.end(),
-        [&](std::uint32_t a, std::uint32_t b) { return p.edges[a].fromId < p.edges[b].fromId; });
+    p.takeIndex.clear();
+    p.edgeIndex.clear();
+    p.sendIndex.clear();
+    for (std::uint32_t i = 0; i < p.nodes.size(); ++i) {
+        const Node& n = p.nodes[i];
+        p.nodeIndex.push_back({n.id, i});
+        for (std::uint32_t k = 0; k < n.takeChains.size(); ++k)
+            p.takeIndex.push_back({n.takeChains[k].take, i, k});
+    }
+    for (std::uint32_t i = 0; i < p.edges.size(); ++i) {
+        const Edge& e = p.edges[i];
+        if (e.midi)
+            p.sendIndex.push_back(sendKey(p, i));
+        else
+            p.edgeIndex.push_back({p.nodes[e.from].id, e.route.value_or(Id{}), i});
+    }
+    sortIndex(p.nodeIndex);
+    sortIndex(p.takeIndex);
+    sortIndex(p.edgeIndex);
+    sortIndex(p.sendIndex);
 }
 
 const Node* findNode(const Plan& p, Id id) SUPPLE_RT {
@@ -920,6 +951,7 @@ void dropClipChains(Plan& p) {
     }
     for (Node& n : p.nodes)
         std::erase_if(n.takeChains, [](const TakeChain& tc) { return tc.clipChain; });
+    indexForCarry(p);
     p.instances.clear();
     for (const Node& n : p.nodes)
         forEachStage(n, [&](const Stage& st) {

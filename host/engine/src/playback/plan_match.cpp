@@ -4,8 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
-#include <iterator>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -13,6 +12,20 @@
 
 namespace supple::engine::detail {
 namespace {
+
+// Calls each(item, before) for all of `to`, `before` being the one of `from` with the same key, or
+// null. Both are sorted by it, and have each once.
+template <class Items, class KeyOf, class Each>
+void alongside(Items& to, Items& from, KeyOf keyOf, Each&& each) SUPPLE_RT {
+    auto before = from.begin();
+    for (auto& item : to) {
+        while (before != from.end() && std::invoke(keyOf, *before) < std::invoke(keyOf, item))
+            ++before;
+        const bool same =
+            before != from.end() && std::invoke(keyOf, *before) == std::invoke(keyOf, item);
+        each(item, same ? &*before : nullptr);
+    }
+}
 
 Stage::Runs runs(const Stage& st, const Stage& was) SUPPLE_RT {
     using Runs = Stage::Runs;
@@ -23,7 +36,7 @@ Stage::Runs runs(const Stage& st, const Stage& was) SUPPLE_RT {
 
 // A plug-in is its instance. An effect without one, or with another, stands where the same effect
 // stood.
-void matchChain(std::vector<Stage>& chain, std::vector<Stage>& before) SUPPLE_RT {
+void matchChain(std::span<Stage> chain, std::span<Stage> before) SUPPLE_RT {
     for (Stage& st : chain) {
         st.was = nullptr;
         st.elsewhere = nullptr;
@@ -43,7 +56,7 @@ void matchChain(std::vector<Stage>& chain, std::vector<Stage>& before) SUPPLE_RT
 }
 
 // The plug-ins of `chain` that came from another one.
-void matchMoved(std::vector<Stage>& chain, const std::vector<Stage>& other) SUPPLE_RT {
+void matchMoved(std::span<Stage> chain, std::span<const Stage> other) SUPPLE_RT {
     for (Stage& st : chain) {
         if (st.runs != Stage::Runs::Anew || !st.instance) continue;
         for (const Stage& was : other)
@@ -51,69 +64,53 @@ void matchMoved(std::vector<Stage>& chain, const std::vector<Stage>& other) SUPP
     }
 }
 
-TakeChain* chainOf(Node& node, const TakeChain& tc) SUPPLE_RT {
-    const auto it = std::find_if(node.takeChains.begin(), node.takeChains.end(),
-                                 [&](const TakeChain& x) SUPPLE_RT { return x.take == tc.take; });
-    return it == node.takeChains.end() ? nullptr : &*it;
-}
-
-void matchTakes(Plan& from, Node& n, NodeClass fromClass) SUPPLE_RT {
-    for (TakeChain& tc : n.takeChains) {
-        tc.was = chainOf(*n.was, tc);
-        if (tc.was) {
-            matchChain(tc.chain, tc.was->chain);
-            continue;
-        }
-        for (Stage& st : tc.chain) {
-            st.was = nullptr;
-            st.elsewhere = nullptr;
-            st.runs = Stage::Runs::Anew;
-        }
-        // Moved here from another track. Only modulated chains look, so the search stays short.
-        if (std::none_of(tc.chain.begin(), tc.chain.end(),
-                         [](const Stage& st) SUPPLE_RT { return !st.mods.empty(); }))
-            continue;
-        for (Node& other : from.nodes)
-            if (inClass(fromClass, other.live))
-                if (TakeChain* const was = chainOf(other, tc)) matchMoved(tc.chain, was->chain);
-    }
-}
-
-// What modulates a node, and what of its mixer is modulated.
-void matchModulation(Plan& from, Plan& to, Node& n) SUPPLE_RT {
-    for (const std::size_t mi : n.modIn) {
-        ModEdge& edge = to.modEdges[mi];
-        edge.was = nullptr;
-        for (const std::size_t oi : n.was->modIn)
-            if (from.modEdges[oi].route == edge.route) edge.was = &from.modEdges[oi];
-    }
-    for (Node::MixMod& mod : n.mixMods) {
-        mod.was = nullptr;
-        for (Node::MixMod& was : n.was->mixMods)
-            if (was.object == mod.object && was.param == mod.param) mod.was = &was;
-    }
-}
-
 void matchNodes(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
-    auto before = from.nodeIndex.begin();
-    for (const Plan::NodeKey& key : to.nodeIndex) {
-        while (before != from.nodeIndex.end() && before->id < key.id) ++before;
+    using Key = Plan::NodeKey;
+    alongside(to.nodeIndex, from.nodeIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
         Node& n = to.nodes[key.node];
-        if (!inClass(toClass, n.live)) continue;
-        n.was = before != from.nodeIndex.end() && before->id == key.id ? &from.nodes[before->node]
-                                                                       : nullptr;
+        if (!inClass(toClass, n.live)) return;
+        n.was = before ? &from.nodes[before->node] : nullptr;
         n.changesHands = n.was && !inClass(fromClass, n.was->live);
         if (n.changesHands) n.was = nullptr;
-        if (!n.was) continue;
+        if (!n.was) return;
         n.deviceGoesOn = n.midiIn && n.was->midiIn && n.midiIn->hearsAs(*n.was->midiIn);
         matchChain(n.rackStages, n.was->rackStages);
         matchChain(n.inputChain, n.was->inputChain);
         matchChain(n.chain, n.was->chain);
         matchMoved(n.inputChain, n.was->chain);
         matchMoved(n.chain, n.was->inputChain);
-        matchTakes(from, n, fromClass);
-        matchModulation(from, to, n);
-    }
+        for (Node::MixMod& mod : n.mixMods) {
+            mod.was = nullptr;
+            for (Node::MixMod& was : n.was->mixMods)
+                if (was.object == mod.object && was.param == mod.param) mod.was = &was;
+        }
+    });
+}
+
+// A take goes on where its node still plays it. Come from another track, its plug-ins are the ones
+// that were there.
+void matchTakes(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
+    using Key = Plan::TakeKey;
+    alongside(to.takeIndex, from.takeIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
+        Node& n = to.nodes[key.node];
+        if (!inClass(toClass, n.live) || !n.was) return;
+        TakeChain& tc = n.takeChains[key.chain];
+        Node* const old = before ? &from.nodes[before->node] : nullptr;
+        TakeChain* const was =
+            old && inClass(fromClass, old->live) ? &old->takeChains[before->chain] : nullptr;
+        tc.was = old == n.was ? was : nullptr;
+        matchChain(tc.chain, tc.was ? std::span(tc.was->chain) : std::span<Stage>());
+        if (was && !tc.was) matchMoved(tc.chain, was->chain);
+    });
+}
+
+void matchModulation(Plan& from, Plan& to, NodeClass toClass) SUPPLE_RT {
+    alongside(to.modEdges, from.modEdges, &ModEdge::route,
+              [&](ModEdge& edge, ModEdge* before) SUPPLE_RT {
+                  const Node& n = to.nodes[edge.to];
+                  if (!inClass(toClass, n.live)) return;
+                  edge.was = before && n.was == &from.nodes[before->to] ? before : nullptr;
+              });
 }
 
 // Whether both bring the same signal to the same place of `n` and the node it goes on from.
@@ -161,83 +158,59 @@ void matchLinks(Edge& edge) SUPPLE_RT {
             }
 }
 
-// Whether a MIDI send goes from where `was` came from to where that went, on the same channels:
-// what that left its target's controllers at is its own then.
-bool sameEnds(const Plan& from, const Plan& to, const Edge& edge, const Edge& was) SUPPLE_RT {
-    const Node &n = to.nodes[edge.to], &source = to.nodes[edge.from];
-    if (n.was != &from.nodes[was.to] || edge.midiFrom != was.midiFrom || edge.midiTo != was.midiTo)
-        return false;
-    const auto notesOut = [](const Node& at, int k) SUPPLE_RT {
-        return k < 0 ? Id{} : at.rack->notesOut[static_cast<std::size_t>(k)].id;
-    };
-    const auto notes = [](const Node& at, int k) SUPPLE_RT {
-        return k < 0 ? Id{} : at.rack->notes[static_cast<std::size_t>(k)].id;
-    };
-    return notesOut(source, edge.rackNotes) == notesOut(from.nodes[was.from], was.rackNotes) &&
-           notes(n, edge.midiNotes) == notes(*n.was, was.midiNotes);
-}
-
-// Calls each(edge, before) for the edges of `to`, `before` being those of `from` out of the same
-// node, as indices.
-template <class Each>
-void eachBySource(const Plan& from, Plan& to, Each&& each) SUPPLE_RT {
-    const auto source = [&](auto it) SUPPLE_RT { return from.edges[*it].fromId; };
-    const auto end = from.edgesBySource.end();
-    auto first = from.edgesBySource.begin(), last = first;
-    for (const std::uint32_t at : to.edgesBySource) {
-        Edge& edge = to.edges[at];
-        while (first != end && source(first) < edge.fromId) last = ++first;
-        while (last != end && source(last) == edge.fromId) ++last;
-        each(edge, std::span(first, last));
-    }
-}
-
-// The edges into the nodes this executor runs, and out of them. A route brings one audio signal of
-// its source to one place, and a strip sends one to its parent, so the source and the route tell an
-// audio edge from every other; from another tap it is another signal. A MIDI route may bring the
-// same to several places.
+// The audio into the nodes this executor runs, and out of them. From another tap a route brings
+// another signal.
 void matchEdges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
-    using Brings = Edge::Brings;
-    for (Edge& was : from.edges)
-        if (inClass(fromClass, from.nodes[was.to].live)) was.goesOn = false;
-    bool newSends = false;
-    eachBySource(from, to, [&](Edge& edge, std::span<const std::uint32_t> before) SUPPLE_RT {
+    using Key = Plan::EdgeKey;
+    alongside(to.edgeIndex, from.edgeIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
+        Edge& edge = to.edges[key.edge];
         const bool ours = inClass(toClass, to.nodes[edge.to].live);
-        if (!ours && (edge.midi || !inClass(toClass, to.nodes[edge.from].live))) return;
-        edge.was = nullptr;
-        edge.brings = Brings::Anew;
-        for (const std::uint32_t at : before) {
-            Edge& was = from.edges[at];
-            if (was.midi != edge.midi || was.route != edge.route) continue;
-            if (edge.midi) {
-                if (!sameEnds(from, to, edge, was)) continue;
-                edge.brings = was.tap == edge.tap && was.delay.length == edge.delay.length
-                                  ? Brings::Alike
-                                  : Brings::Otherwise;
-            } else {
-                if (was.tap != edge.tap) continue;
-                if (ours) edge.brings = brings(from, to, edge, was, fromClass);
-            }
-            edge.was = &was;
-            if (edge.brings >= Brings::Otherwise) was.goesOn = true;
-            break;
-        }
+        if (!ours && !inClass(toClass, to.nodes[edge.from].live)) return;
+        Edge* const was = before ? &from.edges[before->edge] : nullptr;
+        edge.was = was && was->tap == edge.tap ? was : nullptr;
+        edge.brings =
+            edge.was && ours ? brings(from, to, edge, *was, fromClass) : Edge::Brings::Anew;
+        if (edge.brings >= Edge::Brings::Otherwise) was->goesOn = true;
         matchLinks(edge);
-        newSends = newSends || (edge.midi && !edge.was);
+    });
+}
+
+// The MIDI into the nodes this executor runs. What a send left the controllers of its target at is
+// its own as long as it goes between the same ends.
+void matchSends(Plan& from, Plan& to, NodeClass toClass) SUPPLE_RT {
+    using Brings = Edge::Brings;
+    using Key = Plan::SendKey;
+    bool newSends = false;
+    alongside(to.sendIndex, from.sendIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
+        Edge& edge = to.edges[key.edge];
+        const Node& n = to.nodes[edge.to];
+        if (!inClass(toClass, n.live)) return;
+        edge.was = before && n.was ? &from.edges[before->edge] : nullptr;
+        edge.brings = Brings::Anew;
+        newSends = newSends || !edge.was;
+        if (!edge.was) return;
+        const Edge& was = *edge.was;
+        edge.brings = was.tap == edge.tap && was.delay.length == edge.delay.length
+                          ? Brings::Alike
+                          : Brings::Otherwise;
+        edge.was->goesOn = true;
     });
     if (!newSends) return;
-    // A send that is new takes the place of one between the same ends that is gone.
-    eachBySource(from, to, [&](Edge& edge, std::span<const std::uint32_t> before) SUPPLE_RT {
-        if (!edge.midi || edge.was || !inClass(toClass, to.nodes[edge.to].live)) return;
-        for (const std::uint32_t at : before) {
-            Edge& was = from.edges[at];
-            if (!was.midi || was.goesOn || !sameEnds(from, to, edge, was)) continue;
-            edge.was = &was;
-            edge.brings = Brings::Otherwise;
-            was.goesOn = true;
-            break;
-        }
-    });
+    // One that is new takes the place of one between the same ends that is gone.
+    auto gone = from.sendIndex.begin();
+    for (const Key& key : to.sendIndex) {
+        Edge& edge = to.edges[key.edge];
+        const Node& n = to.nodes[edge.to];
+        if (!inClass(toClass, n.live) || !n.was || edge.was) continue;
+        while (gone != from.sendIndex.end() &&
+               (gone->ends() < key.ends() ||
+                (gone->ends() == key.ends() && from.edges[gone->edge].goesOn)))
+            ++gone;
+        if (gone == from.sendIndex.end() || gone->ends() != key.ends()) continue;
+        edge.was = &from.edges[gone->edge];
+        edge.brings = Brings::Otherwise;
+        edge.was->goesOn = true;
+    }
 }
 
 }  // namespace
@@ -252,8 +225,13 @@ bool heardAlike(const Stage& st) SUPPLE_RT {
 }
 
 void matchPlans(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
+    for (Edge& was : from.edges)
+        if (inClass(fromClass, from.nodes[was.to].live)) was.goesOn = false;
     matchNodes(from, to, toClass, fromClass);
+    matchTakes(from, to, toClass, fromClass);
+    matchModulation(from, to, toClass);
     matchEdges(from, to, toClass, fromClass);
+    matchSends(from, to, toClass);
 }
 
 }  // namespace supple::engine::detail

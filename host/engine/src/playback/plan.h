@@ -69,7 +69,6 @@ struct EdgePlan {
     bool goesOn = false;      // the next plan brings it to the same place
     std::size_t from = 0;     // node index
     std::size_t to = 0;       // node index of the destination
-    Id fromId{};              // the source node's id (indexForCarry)
     std::optional<Id> route;  // empty for parent sends
     // A key route: the destination chain stage whose sidechain input this
     // feeds (-1: the node's input sum).
@@ -652,16 +651,43 @@ struct Plan {
     // The rack cables that reach a plug-in's parameter through its envelope, each with that
     // parameter's slot.
     std::vector<std::pair<Id, int>> cableOffsetOf;
-    // Every node by id, sorted (indexForCarry): what an adoption matches two
-    // plans by, whichever earlier one it carries from.
-    // Node ids are unique within a plan (asserted in debug builds).
+    // What an adoption matches two plans by, whichever earlier one it carries from (matchPlans):
+    // each sorted, and each key once in a plan (indexForCarry asserts both in debug builds).
     struct NodeKey {
         Id id;
         std::uint32_t node = 0;
+        Id key() const SUPPLE_RT { return id; }
     };
     std::vector<NodeKey> nodeIndex;
-    // Every edge by its source node's id (indexForCarry).
-    std::vector<std::uint32_t> edgesBySource;
+    // The takes with a chain of their own (Node::takeChains).
+    struct TakeKey {
+        Id take;
+        std::uint32_t node = 0, chain = 0;
+        Id key() const SUPPLE_RT { return take; }
+    };
+    std::vector<TakeKey> takeIndex;
+    // The edges that bring audio. A route brings one signal of its source to one place, and a
+    // strip sends one to its parent (without a route), wherever that is.
+    struct EdgeKey {
+        Id from, route{};
+        std::uint32_t edge = 0;
+        auto key() const SUPPLE_RT { return std::tie(from, route); }
+    };
+    std::vector<EdgeKey> edgeIndex;
+    // The MIDI sends. A route may bring the same to several places. Those between the same ends
+    // stand together: from a track or a rack's Note Out, to a track or a rack's Notes module, on
+    // the same channels.
+    struct SendKey {
+        Id from, notesOut{}, to, notes{};
+        int fromChannel = 0, toChannel = 0;
+        Id route;
+        std::uint32_t edge = 0;
+        auto ends() const SUPPLE_RT {
+            return std::tie(from, notesOut, to, notes, fromChannel, toChannel);
+        }
+        auto key() const SUPPLE_RT { return std::tuple_cat(ends(), std::tie(route)); }
+    };
+    std::vector<SendKey> sendIndex;
     // The project's console stages: every encoder's and decoder's.
     model::ConsoleAlgorithm consoleEncode = model::ConsoleAlgorithm::Console9;
     model::ConsoleAlgorithm consoleDecode = model::ConsoleAlgorithm::Console9;

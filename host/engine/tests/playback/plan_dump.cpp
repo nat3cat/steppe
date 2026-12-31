@@ -800,10 +800,10 @@ void dumpModEdge(Dump& d, std::string_view a, const ModEdge& e) {
 
 void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
     static_assert(OnlyBases<Edge, EdgePlan, EdgeRunning, SendRunning>);
-    [[maybe_unused]] const auto& [was, brings, goesOn, from, to, fromId, route, stage, tap, midi,
-                                  encode, muted, auxOnly, mono, invert, volumeDb, pan, staticGain,
-                                  source, panCache, mapped, map, autoVolume, autoPan, autoMute,
-                                  vcas, stripWidth, stripPanLeft, stripPanRight, stripPanBoost,
+    [[maybe_unused]] const auto& [was, brings, goesOn, from, to, route, stage, tap, midi, encode,
+                                  muted, auxOnly, mono, invert, volumeDb, pan, staticGain, source,
+                                  panCache, mapped, map, autoVolume, autoPan, autoMute, vcas,
+                                  stripWidth, stripPanLeft, stripPanRight, stripPanBoost,
                                   stripVolume, stripPan, stripMute, followPan, holdVolume, holdPan,
                                   holdStripVolume, holdStripPan, holdStripWidth, holdStripPanLeft,
                                   holdStripPanRight, holdStripPanBoost, encoder, fader, encoded,
@@ -820,7 +820,6 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
         static_cast<const SendRunning&>(e);
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
-    d.put(a, "fromId", e.fromId);
     d.put(a, "route", e.route);
     d.put(a, "stage", e.stage);
     d.put(a, "tap", e.tap);
@@ -914,21 +913,21 @@ std::string dumpPlan(const Plan& p) {
     [[maybe_unused]] const auto& [sourceNotes, pool, buffers, sessionVersion, generation, nodes,
                                   mainMaster, outputs, outputSteps, side, monitoredOutputs, edges,
                                   modEdges, modOffsets, modOffsetOf, cableOffsetOf, nodeIndex,
-                                  edgesBySource, consoleEncode, consoleDecode, masterPlayrate,
-                                  rateEnvelope, rateEnabled, rateStretch, rateGlides, readsRecorded,
-                                  recordedSpeeds, syncRate, timelines, previousTimelines,
-                                  rateControl, preparedRateBoundary, rateHandDevice,
-                                  rateSeekSequence, rateFromGeneration, seekSequence, retimes,
-                                  rateFromUnity, ratePrepared, rateOrigin, rateDeviceMargin,
-                                  rateBackendLatency, rateSourceAhead, rateSourceBehind,
-                                  rateSwitchDevice, rateSafeDevice, rateHorizon, rateCrossHorizon,
-                                  rateControlsChanged, scalarPublication, scalarHistory,
-                                  requestedScalar, folds, passShifts, rate, smoothFrames, mix,
-                                  startSeconds, silenced, stood, ran, placing, outputLatency,
-                                  latest, loopReach, block, timeMap, warnings, clipPlayers, follow,
-                                  gestureHolds, projectDir, preparedSources, awaitsMedia, media,
-                                  streams, diskMiss, instances, graph, anyLive, heldLive,
-                                  rendererNodes, liveNodes, rendererGraph, liveGraph,
+                                  takeIndex, edgeIndex, sendIndex, consoleEncode, consoleDecode,
+                                  masterPlayrate, rateEnvelope, rateEnabled, rateStretch,
+                                  rateGlides, readsRecorded, recordedSpeeds, syncRate, timelines,
+                                  previousTimelines, rateControl, preparedRateBoundary,
+                                  rateHandDevice, rateSeekSequence, rateFromGeneration,
+                                  seekSequence, retimes, rateFromUnity, ratePrepared, rateOrigin,
+                                  rateDeviceMargin, rateBackendLatency, rateSourceAhead,
+                                  rateSourceBehind, rateSwitchDevice, rateSafeDevice, rateHorizon,
+                                  rateCrossHorizon, rateControlsChanged, scalarPublication,
+                                  scalarHistory, requestedScalar, folds, passShifts, rate,
+                                  smoothFrames, mix, startSeconds, silenced, stood, ran, placing,
+                                  outputLatency, latest, loopReach, block, timeMap, warnings,
+                                  clipPlayers, follow, gestureHolds, projectDir, preparedSources,
+                                  awaitsMedia, media, streams, diskMiss, instances, graph, anyLive,
+                                  heldLive, rendererNodes, liveNodes, rendererGraph, liveGraph,
                                   rendererInstances, liveInstances, modules, rendererModules,
                                   liveModules, rendererMeterNodes, liveMeterNodes, meterNodes,
                                   frontier, rateOutput, frontierRings, recordTaps, recordRings,
@@ -1004,7 +1003,17 @@ std::string dumpPlan(const Plan& p) {
     for (const Plan::NodeKey& k : p.nodeIndex)
         index.push_back(k.id.str() + "=" + std::to_string(k.node));
     d.put(a, "nodeIndex", index);
-    d.put(a, "edgesBySource", p.edgesBySource);
+    index.clear();
+    for (const Plan::TakeKey& k : p.takeIndex)
+        index.push_back(k.take.str() + "=" + std::to_string(k.node) + "/" +
+                        std::to_string(k.chain));
+    d.put(a, "takeIndex", index);
+    index.clear();
+    for (const Plan::EdgeKey& k : p.edgeIndex) index.push_back(std::to_string(k.edge));
+    d.put(a, "edgeIndex", index);
+    index.clear();
+    for (const Plan::SendKey& k : p.sendIndex) index.push_back(std::to_string(k.edge));
+    d.put(a, "sendIndex", index);
     // The executors' shares and their task graphs.
     d.put(a, "live", std::array{p.anyLive, p.heldLive, p.split});
     d.put(a, "rendererNodes", p.rendererNodes);

@@ -22,8 +22,8 @@ const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t
 // applies to its timeline from its first window, or null when it cannot say (carryRateSources).
 void carryPlan(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
                std::int64_t pos = INT64_MIN, const LoopRange* loop = nullptr) SUPPLE_RT;
-// The compile indexes a plan last, on the main thread (Plan::nodeIndex and
-// edgesBySource): matchPlans and findNode read it.
+// The compile indexes a plan last, on the main thread (Plan::nodeIndex and what follows it):
+// matchPlans and findNode read it.
 void indexForCarry(Plan& p);
 
 }  // namespace supple::engine::detail

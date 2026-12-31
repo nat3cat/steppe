@@ -17,24 +17,86 @@ namespace supple::engine::carry_test {
 struct CarryMatches {
     std::uint64_t nodes = 0, edges = 0, sends = 0, live = 0;  // pairs found
     std::uint64_t wrong = 0;                                  // lookups that differ
-    std::uint64_t otherFx = 0;  // key edges whose route now feeds another FX
+    std::uint64_t otherFx = 0;   // key edges whose route now feeds another FX
+    std::uint64_t replaced = 0;  // sends that take the place of one that is gone
+    std::uint64_t takes = 0, movedTakes = 0, modulations = 0;
 };
 
-// A send that goes on unchanged: the same route, tap, channels, delay and ends.
-inline bool sameSend(const detail::Plan& to, const detail::Edge& edge, const detail::Plan& from,
+// Whether both are sends from one place to one place, on the same channels.
+inline bool sameEnds(const detail::Plan& to, const detail::Edge& edge, const detail::Plan& from,
                      const detail::Edge& old) {
     const auto &source = to.nodes[edge.from], &before = from.nodes[old.from];
     const auto &target = to.nodes[edge.to], &oldTarget = from.nodes[old.to];
-    return edge.midi && old.midi && edge.route == old.route && edge.tap == old.tap &&
-           edge.midiFrom == old.midiFrom && edge.midiTo == old.midiTo &&
-           edge.delay.length == old.delay.length && source.id == before.id &&
-           target.id == oldTarget.id &&
+    return edge.midi && old.midi && edge.midiFrom == old.midiFrom && edge.midiTo == old.midiTo &&
+           source.id == before.id && target.id == oldTarget.id &&
            (!source.rack ||
             source.rack->notesOut.at(static_cast<std::size_t>(edge.rackNotes)).id ==
                 before.rack->notesOut.at(static_cast<std::size_t>(old.rackNotes)).id) &&
            (!target.rack ||
             target.rack->notes.at(static_cast<std::size_t>(edge.midiNotes)).id ==
                 oldTarget.rack->notes.at(static_cast<std::size_t>(old.midiNotes)).id);
+}
+// A send that goes on unchanged: with the same route, tap and delay too.
+inline bool sameSend(const detail::Plan& to, const detail::Edge& edge, const detail::Plan& from,
+                     const detail::Edge& old) {
+    return sameEnds(to, edge, from, old) && edge.route == old.route && edge.tap == old.tap &&
+           edge.delay.length == old.delay.length;
+}
+
+// A take goes on in its node. One that moved finds its plug-ins where they were.
+inline void checkTakes(const detail::Plan& from, const detail::Node& n, int fromClass,
+                       CarryMatches& out) {
+    for (const detail::TakeChain& tc : n.takeChains) {
+        const detail::TakeChain *here = nullptr, *there = nullptr;
+        for (const detail::Node& old : from.nodes)
+            for (const detail::TakeChain& was : old.takeChains)
+                if (was.take == tc.take && (fromClass < 0 || old.live == (fromClass == 1)))
+                    (&old == n.was ? here : there) = &was;
+        out.wrong += tc.was != here;
+        out.takes += here != nullptr;
+        out.movedTakes += there != nullptr;
+        for (const detail::Stage& st : tc.chain) {
+            const detail::Stage* moved = nullptr;
+            if (there)
+                for (const detail::Stage& was : there->chain)
+                    if (st.instance && was.instance == st.instance) moved = &was;
+            out.wrong += st.elsewhere != moved || (moved && st.was);
+        }
+    }
+}
+
+// A new send takes the place of one between the same ends that is gone, each of another, as long as
+// there are any.
+inline void checkSends(const detail::Plan& from, const detail::Plan& to, const detail::Node& n,
+                       CarryMatches& out) {
+    for (const std::size_t ei : n.in) {
+        const detail::Edge& edge = to.edges[ei];
+        if (!edge.midi) continue;
+        std::size_t now = 0, before = 0, went = 0, claims = 0;
+        for (const std::size_t other : n.in) {
+            const detail::Edge& e = to.edges[other];
+            now += sameEnds(to, e, to, edge) && e.was;
+            claims += e.midi && edge.was && e.was == edge.was;
+        }
+        for (const std::size_t oi : n.was->in) {
+            before += sameEnds(to, edge, from, from.edges[oi]);
+            went += sameEnds(to, edge, from, from.edges[oi]) && !from.edges[oi].goesOn;
+        }
+        out.wrong += edge.was ? !sameEnds(to, edge, from, *edge.was) || claims != 1 : went != 0;
+        out.wrong += now + went != before;
+        out.replaced += edge.was && edge.was->route != edge.route;
+    }
+}
+
+inline void checkModulation(const detail::Plan& from, const detail::Plan& to, const detail::Node& n,
+                            CarryMatches& out) {
+    for (const std::size_t mi : n.modIn) {
+        const detail::ModEdge* scanned = nullptr;
+        for (const std::size_t oi : n.was->modIn)
+            if (from.modEdges[oi].route == to.modEdges[mi].route) scanned = &from.modEdges[oi];
+        out.wrong += to.modEdges[mi].was != scanned;
+        out.modulations += scanned != nullptr;
+    }
 }
 
 // `from` -> `to` in each executor's classes: the callback's (-1), the
@@ -59,6 +121,9 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
             if (!scanned) continue;
             ++out.nodes;
             out.live += n.live && (toClass == 1 || toClass != fromClass);
+            checkTakes(from, n, fromClass, out);
+            checkSends(from, to, n, out);
+            checkModulation(from, to, n, out);
             for (std::size_t ei : n.in) {
                 const Edge& edge = to.edges[ei];
                 const bool goesOn = edge.brings >= Edge::Brings::Otherwise;
