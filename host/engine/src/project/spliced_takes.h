@@ -38,6 +38,21 @@ std::int64_t firstFrameBehind(const model::Take& take, double late, double rate)
 // well.
 double secondsLeftOut(double from, double loop, double playrate, double rate);
 
+// An edit may have moved the markers of one take a little on the last digit, which must not make
+// something else of the same.
+double rounded(double seconds);
+// Where the item of a warped take lies on the project's frames, counted from the one
+// its first marker is on.
+struct WarpedSpan {
+    std::int64_t first, end;
+};
+// (`loop`: what an item that loops goes round, which may begin in a later pass.)
+WarpedSpan warpedSpan(const model::ItemSpan& item, const model::Take& take, double rate,
+                      double loop = 0);
+// `take`, which has no markers, with those that say the same: they begin where the `seconds` of its
+// audio do, `from` of which lie before its item.
+model::Take marked(const model::Take& take, double seconds, double from);
+
 class SplicedTakes {
   public:
     SplicedTakes(const model::Session& session, const model::TakeOwners& owners, double rate);
@@ -104,7 +119,7 @@ class SplicedTakes {
     // whole, or it has none.
     static std::int64_t passOf(const model::Session& session, const model::Take& take, double rate);
     // Whether the audio of a take begins with the `length` frames that it plays from `first` on,
-    // and whether it ends with them, to a frame. What is warped has no such place.
+    // and whether it ends with them, to a frame. (`take` begins with them if it is warped.)
     static std::pair<bool, bool> playsEnds(const model::Session& session, const model::Take& take,
                                            bool loop, std::int64_t first, std::int64_t length,
                                            double rate);
@@ -120,9 +135,9 @@ class SplicedTakes {
     static std::optional<std::int64_t> hearsNextPeriod(const model::Session& session,
                                                        const model::Clip& clip, double rate);
 
-    // Items that meet of which one is stretched as it is, without markers, and comes to the end of
-    // its file there or begins with it, as the other does with its own, which isn't warped and goes
-    // round neither. A stretcher then has to hear them both (joinStretched).
+    // Items that meet of which one is stretched and comes to the end of its file there or begins
+    // with it, as the other does with its own: also in the last or the first pass of a loop. A
+    // stretcher then has to hear them both (joinStretched).
     //
     // What went through one stretcher is in phase, and stays so if all of it is joined as one: so
     // these are all the items that meet there and play files of one recording before it, or behind
@@ -139,7 +154,14 @@ class SplicedTakes {
             };
             std::vector<Part> parts;             // the one that meets the other is first
             const model::Take* plays = nullptr;  // of that
-            std::int64_t join = 0;               // the frame of its audio where they meet
+            // How that is prepared: from end to end at one speed, as a pass that goes round, or
+            // from the first marker of `map` on, with all its passes.
+            enum class As { File, Pass, Map } as = As::File;
+            model::Take map{};
+            double loop = 0;         // the seconds of a pass of that; 0: it has none
+            bool stretched = false;  // it goes through a stretcher
+            std::int64_t join = 0;   // the frame of its audio where they meet
+            std::int64_t lasts = 0;  // how many its file, or that pass, has; 0: not told
         };
         struct Lane {
             std::optional<Side> before, after;

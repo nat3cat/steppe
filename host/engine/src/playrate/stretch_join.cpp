@@ -16,12 +16,24 @@
 namespace supple::engine::detail {
 namespace {
 // In seconds.
-constexpr double kBlock = .12;  // of the stretcher (presetDefault): it hears half to either side
-constexpr double kOwn = .2;     // of what is stretched and goes on to the join by its own phase
-constexpr double kTurn = .3;    // over as long the phase of the other one turns to that,
-constexpr double kLeastTurn = .18;  // or as long at least
-constexpr std::int64_t kHops = 4;   // of a block, while it turns
-constexpr double kBefore = .25;     // that is read before all that
+constexpr double kBlock = .12;   // of the stretcher (presetDefault): it hears half to either side
+constexpr double kTurn = .3;     // over as long the phase of one turns to that of the other at most
+constexpr double kBefore = .25;  // that is read before all that
+constexpr std::int64_t kSettles = 512;  // frames next to a join that make up for a part of one
+constexpr std::int64_t kHops = 4;       // of a block, while it turns
+// How much of either side sounds otherwise. What is short makes do with less: its partials turn
+// faster and are told apart less well, which is heard far less than the click would be.
+struct Shape {
+    double own;     // of what is stretched and goes on to the join by its own phase
+    double beyond;  // that on the other side has the same phase: at least half a block of it
+    double turn;    // over as long that one's phase turns to it at least
+    double block;   // of what turns, or a little longer, and at most half of the turn
+};
+constexpr std::array<Shape, 3> kShapes{{
+    {.2, .12, .18, .05},
+    {.08, .06, 0, .025},
+    {.08, .06, 0, .0125},
+}};
 // The loudest channel leads the others, so one that follows goes through this much lower: a power
 // of two, which costs it nothing. (Much lower still, the stretcher would take it for silence, which
 // it turns by nothing.)
@@ -261,12 +273,17 @@ Result<Joined> joinStretched(const Join& join, double rate) {
         });
     };
     const bool stretches = stretched(fromOf);
-    const std::int64_t own = stretches ? frames(kOwn) : 0, beyond = frames(kBlock);
-    const auto block =
-        static_cast<std::int64_t>(std::bit_ceil(static_cast<std::uint64_t>(rate * .05)));
-    std::int64_t turning = std::min(frames(kTurn), to.room - beyond);
-    if (from.room < own || turning < std::max(frames(kLeastTurn), 2 * block) || !stretched(toOf))
-        return Joined{};
+    if (!stretched(toOf)) return Joined{};
+    std::int64_t own = 0, beyond = 0, block = 0, turning = 0;
+    const bool fits = std::ranges::any_of(kShapes, [&](const Shape& shape) {
+        own = stretches ? frames(shape.own) : 0;
+        beyond = frames(shape.beyond);
+        block = static_cast<std::int64_t>(
+            std::bit_ceil(static_cast<std::uint64_t>(rate * shape.block)));
+        turning = std::min(frames(kTurn), to.room - beyond);
+        return from.room >= own && turning >= std::max(frames(shape.turn), 2 * block);
+    });
+    if (!fits) return Joined{};
     turning -= turning % (block / kHops);
     const std::int64_t before = frames(kBefore), all = own + beyond + turning + block / 2;
 
@@ -289,7 +306,7 @@ Result<Joined> joinStretched(const Join& join, double rate) {
                                     : seconds * rate * read.speed;
         return static_cast<std::int64_t>(std::ceil(far)) + 64;
     };
-    const std::int64_t ofFrom = reach(from, back, kOwn + kBlock),
+    const std::int64_t ofFrom = reach(from, back, kShapes[0].own + kBlock),
                        ofTo = reach(to, !back, kBlock + kTurn + 2 * kBlock);
     const std::int64_t middle = back ? ofTo : ofFrom;  // where the join is in `raw`
     const auto scale = [](std::span<std::vector<float>> audio, float by) {
@@ -351,15 +368,16 @@ Result<Joined> joinStretched(const Join& join, double rate) {
         if (read.map && back) side.map = [map = read.map](double off) { return -map(-off); };
         return side;
     };
-    auto made = stretchOn({.known = ownAudio,
-                           .raw = rawAudio,
-                           .from = before,
-                           .turns = own - frames(stretches ? kBlock : kBlock / 2),
-                           .join = static_cast<double>(ofFrom) - .5,
-                           .meets = static_cast<double>(own) - .5,
-                           .before = readOf(from),
-                           .after = readOf(to)},
-                          all);
+    auto made = stretchOn(
+        {.known = ownAudio,
+         .raw = rawAudio,
+         .from = before,
+         .turns = stretches ? std::max<std::int64_t>(own - frames(kBlock), 0) : -frames(kBlock / 2),
+         .join = static_cast<double>(ofFrom) - .5,
+         .meets = static_cast<double>(own) - .5,
+         .before = readOf(from),
+         .after = readOf(to)},
+        all);
     if (!made) return made.error();
     Audio& audio = made->channels;
     Audio tail(channels), between;
@@ -395,6 +413,63 @@ Result<Joined> joinStretched(const Join& join, double rate) {
         if (length > end && lanes[i].second)
             lane.start = Seam{part(end, length, lanes[i].second->heard.channels), 0, length - end};
     }
+    return out;
+}
+
+Result<Seam> joinTape(const JoinLane& lane, bool first, const std::function<double(double)>& map,
+                      double rate) {
+    const double sign = first ? -1 : 1, speed = std::max(std::abs(map(sign)), .01);
+    const JoinSide& own = first ? *lane.first : *lane.second;
+    // It hears so far in audio that a resampler gave, which heard as far.
+    const auto heard = static_cast<double>(
+        kTapeHears +
+        dsp::WindowedResampler::tapsFor(own.file->sampleRate / rate) * rate / own.file->sampleRate);
+    const std::int64_t length =
+        std::max(static_cast<std::int64_t>(std::ceil(heard / std::min(speed, 1.))) + 1, kSettles);
+    const std::int64_t from = first ? -length : 0;
+    // The items meet on a frame, the file ends or begins beside it, and the other one's own frames
+    // lie on that. So those next to it come gradually closer to there.
+    const double off = map(0);
+    const auto readAt = [&](std::int64_t n) {
+        const double near = 1 - static_cast<double>(std::abs(n)) / static_cast<double>(length);
+        return map(static_cast<double>(n)) - off * std::max(near, 0.);
+    };
+    double fastest = 1, reach = 0;
+    for (std::int64_t n = from; n <= from + length; ++n) {
+        const double at = readAt(n);
+        fastest = std::max(fastest, readAt(n + 1) - at);
+        reach = std::max(reach, std::abs(at));
+    }
+    const auto side = static_cast<std::int64_t>(
+                          std::ceil(reach + 2 * static_cast<double>(kTapeHears) * fastest)) +
+                      64;
+    const auto a = rawOf(lane.first, true, side, rate);
+    if (!a) return a.error();
+    const auto b = rawOf(lane.second, false, side, rate);
+    if (!b) return b.error();
+    const std::size_t channels = own.file->channels;
+    const Audio both = spliced(*a, *b, -side, 2 * side, channels);
+    const FrameInput input{
+        rate, channels, 2 * side,
+        [&](std::int64_t at, std::size_t count, float* const* to) -> Status {
+            for (std::size_t c = 0; c < channels; ++c)
+                for (std::size_t n = 0; n < count; ++n) {
+                    const std::int64_t k = at + static_cast<std::int64_t>(n);
+                    to[c][n] = k < 0 || k >= 2 * side ? 0 : both[c][static_cast<std::size_t>(k)];
+                }
+            return okStatus();
+        }};
+    Seam out;
+    out.audio.sampleRate = rate;
+    out.audio.channels.assign(channels, {});
+    (first ? out.before : out.after) = length;
+    SUPPLE_TRY(readTape(
+        input, length, [&](std::int64_t n) { return readAt(from + n) + static_cast<double>(side); },
+        [&](const float* const* run, std::size_t count) {
+            for (std::size_t c = 0; c < channels; ++c)
+                out.audio.channels[c].insert(out.audio.channels[c].end(), run[c], run[c] + count);
+            return okStatus();
+        }));
     return out;
 }
 

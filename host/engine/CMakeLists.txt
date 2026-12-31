@@ -501,6 +501,7 @@ set(_engine_test_sources
   tests/playback/test_loop_seam.cpp
   tests/playback/test_file_joins.cpp
   tests/playback/test_recorded_joins.cpp
+  tests/playback/test_warped_joins.cpp
   tests/playback/test_random_rows.cpp
   tests/playback/test_source_key.cpp
   tests/playback/test_meters.cpp

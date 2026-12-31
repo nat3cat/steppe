@@ -41,6 +41,7 @@ struct RecordedReading {
     // which of its frames that is; null: nothing else.
     std::shared_ptr<const Seams> seams = {};
     std::int64_t from = 0, to = 0;
+    bool begins = false, ends = false;  // whether its audio does there, and doesn't go on
     friend bool operator==(const RecordedReading& a, const RecordedReading& b) {
         const auto same = [](const std::shared_ptr<const Seams>& x,
                              const std::shared_ptr<const Seams>& y) {
@@ -49,7 +50,7 @@ struct RecordedReading {
         };
         return a.audio == b.audio && a.offset == b.offset && a.speed == b.speed &&
                a.endsWithin == b.endsWithin && a.from == b.from && a.to == b.to &&
-               same(a.seams, b.seams);
+               a.begins == b.begins && a.ends == b.ends && same(a.seams, b.seams);
     }
     // Frame `at` of it, in the first pass of the item's loop or in the last one, as the item plays
     // it.

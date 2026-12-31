@@ -10,57 +10,14 @@
 #include <thread>
 
 #include "launcher/clip_player_support.h"
+#include "playback/join_sounds.h"
 
 using namespace supple;
 using namespace supple::engine;
 using namespace clip_player_test;
+using namespace join_sounds;
 
 namespace {
-constexpr double kRate = 48000;
-using Samples = std::vector<float>;
-using Sound = std::function<double(double)>;  // at a time in seconds
-
-double sine(double t) { return .4 * std::sin(2 * std::numbers::pi * 220.3 * t + .7); }
-double chord(double t) {
-    double y = 0;
-    for (const double hz : {196., 246.94, 293.66, 392.1, 587.3, 1174.7})
-        y += .1 * std::sin(2 * std::numbers::pi * hz * t + hz);
-    return y;
-}
-double bass(double t) {
-    double y = 0;
-    for (int k = 1; k < 14; ++k)
-        y += .3 / k * std::sin(2 * std::numbers::pi * 55.7 * k * t + k * k);
-    return y;
-}
-// Pulses of a voice whose pitch sways, through three formants.
-double voice(double t) {
-    const double turns = 130 * t + 130 * .02 / 5 * std::sin(5 * t);
-    double y = 0;
-    for (int k = 1; k < 40; ++k) {
-        double level = 0;
-        for (const auto& [hz, wide] :
-             {std::pair(600., 110.), std::pair(1100., 140.), std::pair(2600., 200.)})
-            level += 1 / (1 + std::pow((k * 130 - hz) / wide, 2));
-        y += .12 * level * std::sin(2 * std::numbers::pi * k * turns + .3 * k);
-    }
-    return y;
-}
-// Hits every .37 s that ring on, and a cymbal.
-double drums(double t) {
-    double y = 0;
-    const auto hit = static_cast<int>(std::floor(t / .37));
-    for (int h = std::max(0, hit - 4); h <= hit; ++h) {
-        const double in = t - h * .37;
-        y += .4 * std::exp(-in * 7) *
-             std::sin(2 * std::numbers::pi * (90 + 60 * std::exp(-in * 30)) * in);
-        for (int k = 0; k < 12; ++k)
-            y += .012 * std::exp(-in * 3) *
-                 std::sin(2 * std::numbers::pi * (3100. + 613.7 * k + 37 * (h % 5)) * in + k * k);
-    }
-    return y;
-}
-
 struct Mic {
     double level = 1, late = 0;  // seconds
     double own = 0;              // of a noise that no other one hears
@@ -145,37 +102,6 @@ struct Band : Project {
     }
 };
 
-double rms(const Samples& y, std::int64_t from, std::int64_t to) {
-    double sum = 0;
-    for (std::int64_t k = from; k < to; ++k)
-        sum += double(y[std::size_t(k)]) * double(y[std::size_t(k)]);
-    return std::sqrt(sum / double(to - from));
-}
-std::int64_t frames(double seconds) { return std::llround(seconds * kRate); }
-double dB(double x) { return 20 * std::log10(std::max(x, 1e-9)); }
-
-// The peak of what is above 5 kHz within 5 ms of `at`, to the level around it.
-double click(const Samples& y, std::int64_t at) {
-    constexpr int kSide = 200;
-    static const std::vector<double> taps = [] {
-        std::vector<double> h(2 * kSide + 1);
-        for (int k = -kSide; k <= kSide; ++k) {
-            const double x = std::numbers::pi * k, c = 5000 / (kRate / 2);
-            const double window = .5 + .5 * std::cos(std::numbers::pi * k / (kSide + 1));
-            h[std::size_t(k + kSide)] =
-                ((k == 0 ? 1 : 0) - (k == 0 ? c : std::sin(c * x) / x)) * window;
-        }
-        return h;
-    }();
-    double most = 0;
-    for (std::int64_t k = at - 240; k < at + 240; ++k) {
-        double sum = 0;
-        for (int i = -kSide; i <= kSide; ++i)
-            sum += taps[std::size_t(i + kSide)] * double(y[std::size_t(k + i)]);
-        most = std::max(most, std::abs(sum));
-    }
-    return dB(most / rms(y, at - 4800, at + 4800));
-}
 // How far two microphones that hear the same are apart, at most in 10 ms of [from, to): `late`
 // frames and `level` times, to the level there.
 double apart(const Samples& a, const Samples& b, std::int64_t late, double level, std::int64_t from,
@@ -239,6 +165,34 @@ TEST_CASE("several recordings in a row stay in phase, whatever their files are")
                 CHECK(click(c[m], join) < std::max(click(w[m], join) + 4, -55.));
                 if (m) CHECK(apart(c[0], c[m], 0, mics[m].level, join - near, join + near) < -30);
             }
+    }
+}
+
+TEST_CASE("microphones that are warped stay in phase where the next recording begins") {
+    const std::vector<Mic> mics{{}, {.level = .7, .late = 48 / kRate}, {.level = -.5}};
+    const std::vector<double> cuts{0, 1.3, 2.7};
+    for (const Sound& sound : {Sound(sine), Sound(chord), Sound(bass)}) {
+        Band p(mics, cuts, 1, sound);
+        auto txn = requireValue(p.app->beginTransaction(kOrigin, "Warp"));
+        for (std::size_t part = 0; part < 2; ++part)
+            for (std::size_t m = 0; m < mics.size(); ++m) {
+                const auto take = id(("tk_" + std::to_string(part * mics.size() + m + 1)).c_str());
+                p.app->txn().modify<model::Take>(take, [&](model::Take& t) {
+                    const double all = cuts[part + 1] - cuts[part];
+                    t.preservePitch = true;
+                    t.stretchMarkers = {{0, 0, 0}, {.5, .6, 0}, {all, all, 0}};
+                });
+            }
+        REQUIRE(p.app->commitTransaction(txn));
+        const auto y = p.tracks();
+        const auto join = p.frameOf(1.3), near = frames(.45);
+        for (std::size_t m = 0; m < mics.size(); ++m) {
+            CAPTURE(m);
+            CHECK(click(y[m], join) < -34);
+            if (m)
+                CHECK(apart(y[0], y[m], frames(mics[m].late), mics[m].level, join - near,
+                            join + near) < -30);
+        }
     }
 }
 

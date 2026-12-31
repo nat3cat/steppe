@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Random rows of audio items and launched audio clips: files of any rate at any speed, looped,
-// split, faded, under a tempo that changes and a master playrate. However they come to be heard,
-// played live, rendered whole or from the middle, from audio that was prepared before an edit,
-// committed from a performance or printed, it is the same, and so is all beside what is printed.
-// What fails is made as simple as it can be and written out.
+// warped, split, faded, under a tempo that changes and a master playrate. However they come to be
+// heard, played live, rendered whole or from the middle, from audio that was prepared before an
+// edit, committed from a performance or printed, it is the same, and so is all beside what is
+// printed. What fails is made as simple as it can be and written out.
 //
 // SUPPLE_RANDOM_ROWS=<seed>:<count> runs these, and SUPPLE_RANDOM_ROWS=<seed> one.
 #include <supple/base/files.h>
@@ -44,7 +44,8 @@ struct Sound {
     bool keep = false, loop = false;
     double offset = 0;  // seconds of the file
     double fadeIn = 0, fadeOut = 0;
-    double pass() const { return kFiles[std::size_t(file)].seconds / speed; }
+    double warp = 0;  // by its markers the first .4 of the file last that much longer
+    double pass() const { return kFiles[std::size_t(file)].seconds / speed * (1 + .4 * warp); }
 };
 struct Row {
     Sound sound{};
@@ -89,6 +90,7 @@ std::string written(const Song& s) {
         out << "file " << x.file << " (" << f.rate << " Hz, " << f.seconds << " s) speed "
             << x.speed << (x.keep ? " keeps the pitch" : "") << (x.loop ? " loops" : "")
             << " offset " << x.offset << " fades " << x.fadeIn << "/" << x.fadeOut;
+        if (x.warp != 0) out << " warp " << x.warp;
     };
     out << s.rate << " Hz, played at " << s.device << " Hz, bpm " << s.bpm;
     if (s.then > 0) out << ", " << s.then << " from beat " << s.thenAt;
@@ -250,6 +252,31 @@ Song songOf(std::uint64_t seed) {
                 if (d.one(4)) r.missing = 1 << d.below(s.mics);
         }
     }
+    // Or loops, warped takes and short ones, each from the start of its file to its end.
+    if (!s.rows.empty() && d.one(4)) {
+        const int count = 2 + d.below(3);
+        const double speed = d.of({.8, .918, 1.25});
+        s.rows.clear();
+        for (int i = 0; i < count; ++i) {
+            Row r;
+            r.sound.file = d.of({0, 1, 2, 3, 6, 7, 8, 9, 10});
+            r.sound.keep = !d.one(5);
+            r.sound.speed = d.one(4) ? 1 : speed;
+            r.sound.loop = d.one(2);
+            if (d.one(2)) r.sound.warp = d.of({.3, -.25, .1});
+            if (i > 0 && d.one(4)) r.sound = s.rows.back().sound;
+            if (d.one(10)) r.sound.fadeOut = .01;
+            r.gap = i == 0 || d.one(8) ? .1 : 0;
+            r.length = r.sound.pass() * (r.sound.loop ? 1 + d.below(3) : 1) * s.bpm / 60;
+            r.mute = d.one(12);
+            if (d.one(4)) r.splits.push_back(d.real(.02, .98));
+            s.rows.push_back(r);
+        }
+        s.mics = d.one(3) ? 2 + d.below(kMostMics - 1) : 1;
+        s.hears = d.below(s.mics);
+        for (Row& r : s.rows)
+            if (s.mics > 1 && d.one(5)) r.missing = 1 << d.below(s.mics);
+    }
     return s;
 }
 
@@ -302,6 +329,12 @@ model::Id takeOf(model::EditTxn& t, const Sound& s, std::vector<model::Id>& medi
     take.startOffset = s.offset;
     take.playrate = s.speed;
     take.preservePitch = s.keep;
+    if (s.warp != 0) {
+        const double all = kFiles[std::size_t(s.file)].seconds, part = .4 * all;
+        take.stretchMarkers = {{0, 0, 0},
+                               {part, part / s.speed * (1 + s.warp), 0},
+                               {all, part / s.speed * (1 + s.warp) + (all - part) / s.speed, 0}};
+    }
     return t.create(take);
 }
 
@@ -732,10 +765,10 @@ std::string commitsAsHeard(const Song& s) {
     const auto last = std::int64_t(double(frames - switchedBy(s.rate)) / s.master);
     // Away from the switches to the bit, and else to rounding. (What is resampled and cut near
     // another doesn't hear it any more.)
-    const bool converts =
-        rated || std::ranges::any_of(s.rows, [&](const Row& r) {
-            return r.sound.speed != 1 || kFiles[std::size_t(r.sound.file)].rate != s.rate;
-        });
+    const bool converts = rated || std::ranges::any_of(s.rows, [&](const Row& r) {
+                              return r.sound.speed != 1 || r.sound.warp != 0 ||
+                                     kFiles[std::size_t(r.sound.file)].rate != s.rate;
+                          });
     const auto beside = [&](std::int64_t at) {
         return converts && std::ranges::any_of(edges, [&](const auto& edge) {
                    return edge.second * s.rate > double(at - hears(s)) &&
@@ -1172,6 +1205,7 @@ std::vector<Song> simpler(const Song& s) {
         with([&](Song& x) { of(x).speed = .8; });
         with([&](Song& x) { of(x).keep = false; });
         with([&](Song& x) { of(x).loop = false; });
+        with([&](Song& x) { of(x).warp = 0; });
         with([&](Song& x) { of(x).file = 0; });
         if (of(s).file > 1) with([&](Song& x) { of(x).file = 1; });
         with([&](Song& x) { of(x).offset = std::round(of(x).offset * 100) / 100; });
@@ -1469,6 +1503,30 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
           .clips = {{.sound = {.file = 2, .speed = .8}, .length = .16, .loopFor = .16}},
           .launches = {{15322, -1}, {168, -2}},
           .bpm = 97}},
+        // Given back as it was recorded, from one part of a loop to the next in the midst of its
+        // file.
+        {"splits",
+         {.rows = {{.sound = {.file = 1, .speed = .8, .loop = true, .offset = .040470309587692169},
+                    .length = 7.25,
+                    .splits = {.63980740591519003}}},
+          .master = 1.25,
+          .part = .5}},
+        // Warped, each part from markers of its own, before another file.
+        {"splits",
+         {.rows = {row(.54, {.file = 3, .keep = true, .warp = -.25}),
+                   row(1.875, {.file = 9, .speed = .8, .keep = true})},
+          .part = .51049059316168099,
+          .rate = 44100}},
+        // One microphone of a take that others turn to, printed.
+        {"prints as heard",
+         {.rows = {{.sound = {.file = 3, .speed = .8, .keep = true, .loop = true, .warp = -.25},
+                    .length = .675,
+                    .missing = 1},
+                   {.sound = {.file = 10, .keep = true, .warp = .3}, .length = 1.568}},
+          .chosen = 2,
+          .way = 20,
+          .rate = 44100,
+          .mics = 2}},
         // A pass within the period of a clip, a part of a frame longer than what is left of the
         // file.
         {"commits",

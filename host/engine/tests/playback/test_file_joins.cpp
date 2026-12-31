@@ -524,8 +524,9 @@ TEST_CASE("only what is near where stretched items meet is another sound than al
         {"a fade-out", with([](Part& p) { p.fadeOut = .01; }), slow},
         {"a fade-in", slow, with([](Part& p) { p.fadeIn = .01; })},
         {"a hit", with([](Part& p) { p.level = .02; }), slow},
-        {"no room", with([](Part& p) { p.seconds = .2; }), slow},
-        {"a loop", slow, with([](Part& p) { p.passes = 2; })},
+        {"no room", with([](Part& p) { p.seconds = .1; }), slow},
+        {"short", with([](Part& p) { p.seconds = .2; }), slow, true},
+        {"a loop", slow, with([](Part& p) { p.passes = 2; }), true},
         {"with others", slow, slow, true, true},
     };
     for (const auto& [name, first, second, joined, together] : cases) {

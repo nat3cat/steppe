@@ -71,4 +71,11 @@ inline std::int64_t joinReach(double rate) {
 // it was, and it covers what breaks off.
 Result<Joined> joinStretched(const Join& join, double rate);
 
+// A take that is warped without keeping its pitch is read as a tape, which hears silence behind its
+// file too. This is what it plays by the join if it hears the other one there. `map`: where in its
+// file it is at an output frame, in frames of the project's rate, both from the join. Both sides
+// are there, and that one's file; `first`: it is that one.
+Result<Seam> joinTape(const JoinLane& lane, bool first, const std::function<double(double)>& map,
+                      double rate);
+
 }  // namespace supple::engine::detail

@@ -225,7 +225,7 @@ Status renderStretch(Stretch& stretch, const FrameInput& in, std::int64_t frames
 // frequency and under -100 dB from there on.
 class Kernel {
   public:
-    static constexpr int kSide = 64;
+    static constexpr int kSide = kTapeHears;
     Kernel() : table_(kSide * kSteps + 2) {
         constexpr double kCutoff = .945, kBeta = 10.5;
         for (std::size_t i = 0; i < table_.size(); ++i) {
@@ -434,6 +434,12 @@ Result<audio::AudioData> stretchOn(const StretchOn& in, std::int64_t frames) {
         }
     }
     return out;
+}
+
+Status readTape(const FrameInput& in, std::int64_t frames,
+                const std::function<double(std::int64_t)>& sourceAt, const FrameOutput& out) {
+    dsp::DenormalGuard denormals;
+    return renderTape(in, frames, sourceAt, out, {});
 }
 
 Status warpFrames(const FrameInput& in, const model::Take& mapping, std::int64_t frames,

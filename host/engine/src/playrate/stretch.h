@@ -57,6 +57,12 @@ struct StretchOn {
 };
 Result<audio::AudioData> stretchOn(const StretchOn& in, std::int64_t frames);
 
+// `frames` of a tape whose frame n is heard `sourceAt(n)` frames into `in`, and may lie between
+// two of them. It reads this many to either side of that, or more where it runs faster than 1.
+constexpr std::int64_t kTapeHears = 64;
+Status readTape(const FrameInput& in, std::int64_t frames,
+                const std::function<double(std::int64_t)>& sourceAt, const FrameOutput& out);
+
 // Offline preparation only. All bundle channels share one synthesis state. A loop
 // is stretched on over its seam, so no pass begins with a phase of its own. A take that
 // doesn't keep its pitch is read as a tape.

@@ -79,6 +79,8 @@ struct PreparedSource {
     // What is heard of that where the item meets others, from and up to these frames of it.
     std::shared_ptr<const detail::Seams> recordedSeams;
     std::int64_t recordedFrom = 0, recordedTo = 0;
+    // Whether its audio begins and ends there. Else it goes on from the one beside it, or into it.
+    bool recordedBegins = false, recordedEnds = false;
     // What is heard where `data` is resampled and goes on from another place of it; null: nothing.
     std::shared_ptr<const detail::Seams> seams;
     // From this frame of `data` on nothing is heard of it: an item that doesn't loop has come to
@@ -278,9 +280,11 @@ class MediaCache {
     // The same where items that are stretched meet those of other files. By what each lies in: a
     // take, or the part of a print (SplicedTakes::Printed::at), which `to` gets no place for.
     using PartSeams = std::map<std::size_t, detail::Seams>;
+    struct Through;  // which bundle gives what goes round, or by its markers, where files meet
     Result<PartSeams> addJoins(PreparedSources& to, const detail::SplicedTakes& spliced,
                                const std::set<model::Id>& needed, std::vector<Bundle>& bundles,
-                               HeardFiles& heard, const std::function<bool()>& cancelled);
+                               const Through& through, HeardFiles& heard,
+                               const std::function<bool()>& cancelled);
     class JoinMaker;
 
     MediaCacheOptions options_;

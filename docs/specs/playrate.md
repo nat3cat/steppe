@@ -194,8 +194,15 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
     for all of them: they stay in phase with each other over the join as they are elsewhere. The files of both recordings
     that don't meet there have their say as well, so nothing changes for the others if one of them is muted, deleted,
     printed or frozen. A microphone that breaks off there, or begins, turns with the others and has no say.
-  - There is no such join for what loops or goes round, is warped with markers, or lasts less than half a second, or
-    three quarters of one if it follows on an item that isn't stretched.
+  - A loop whose last pass ends with the file, or whose first begins with it, is joined there as well, and so is a take
+    that is warped with markers: the short stretch reads through its map. A warp that doesn't keep the pitch isn't turned.
+    It hears the other file where it would hear silence, as a resampled file does (`joinTape`), and what meets it hears
+    that.
+  - A file has two ends, and each has a part of it: six tenths for the join it ends with, four for the one it begins with.
+    Where that is too short for the frames above, .08 s of the one that goes on is enough and the other turns faster
+    (`kShapes`). Its partials are told apart less well then, but that is far closer to the uncut recording than the click.
+    Below about a fifth of a second, or a quarter behind an item that isn't stretched, there is no room for that either,
+    and each ends as it does alone. How long the file or a pass of the loop is counts, not how much of it the item plays.
 - **An item that is longer than its file by less than a frame isn't silent at its end where something follows
   directly.** A beat at 130 bpm that is printed to a file, and repeated along the grid, lasts a frame more in some places
   than the file does, as its ends are rounded. A silent frame there would be a click.

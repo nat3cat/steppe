@@ -391,14 +391,19 @@ Session OfflineRender::sources(const Session& view) const {
     std::set<Id> takes;
     for (const auto& entry : view.items)
         if (entry.value->activeTake) takes.insert(*entry.value->activeTake);
-    std::set<Id> with = model::StretchedTogether(session_).with(takes);
+    const model::StretchedTogether together(session_);
+    std::set<Id> with = together.with(takes), files;
+    for (const Id take : takes)
+        if (const auto* played = session_.takes.find(take); played && played->source)
+            files.insert(*played->source);
     // From item to item: only what is left out by name lies beside what is heard, and what was
-    // recorded with that meets others with it.
+    // recorded with that meets others with it, also what is a print of that now.
     std::set<Id> met;
-    if (!opt_.leftOut.empty() || with.size() > takes.size()) {
+    if (!opt_.leftOut.empty() || with.size() > takes.size() ||
+        together.files(takes).size() > files.size()) {
         const model::TakeOwners owners(session_);
         met = detail::SplicedTakes(session_, owners, session_.project->sampleRate).rowsOf(takes);
-        with.merge(model::StretchedTogether(session_).with(met));
+        with.merge(together.with(met));
     }
     takes = std::move(with);
     const auto plays = [&](const auto& entry) {

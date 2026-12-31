@@ -943,7 +943,9 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                             ends < static_cast<double>(data.recorded->frames()) + 1 - 1e-6,
                         data.recordedSeams,
                         data.recordedFrom,
-                        data.recordedTo};
+                        data.recordedTo,
+                        data.recordedBegins,
+                        data.recordedEnds};
                 }
             }
             c.mode = take->channelMode;

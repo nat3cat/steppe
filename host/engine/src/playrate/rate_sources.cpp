@@ -50,10 +50,9 @@ struct Source {
             out.first = before <= double(clip.offset);
             out.last = before + pass >= double(clip.offset + clip.length);
         }
-        const Seams* const seams = recorded->seams.get();
-        const std::int64_t begin = seams && seams->start && out.first ? recorded->from : 0,
-                           last = (seams && seams->end && out.last ? recorded->to
-                                                                   : recorded->audio->frames()) -
+        const std::int64_t begin = recorded->begins && out.first ? recorded->from : 0,
+                           last = (recorded->ends && out.last ? recorded->to
+                                                              : recorded->audio->frames()) -
                                   1;
         out.frame = frame;
         if (pass > 0) {
