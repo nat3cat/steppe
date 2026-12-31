@@ -179,12 +179,14 @@ in one place, `becomes()` in `playback/continuity.h`, for every executor alike (
 | a cut | | what someone has been heard through | the others |
 
 *Rings on* means that the song's part ends and what sounds plays on. *Afresh* means that the node holds nothing any more, as
-where an offline render begins, and that its plug-ins are reset. `cross()` carries that out for the executor's nodes, and is
-the only thing that does. **An edge between two nodes follows from its ends:** it goes on where both do. What comes
+where an offline render begins, and that its plug-ins are reset. `cross()` carries that out for the executor's nodes. A
+plug-in can also come to a node that goes on: whoever claims one that another executor left behind resets it
+(`Instance::forgetsLeft`), and so does a chain that it comes to while it may hold another one's notes (`beginsToHear`).
+**An edge between two nodes follows from its ends:** it goes on where both do. What comes
 from a source that alone goes on has been playing and is heard at its end for the first time, so the step into it is taken off
 (`beginEdge`). What comes from a source that alone begins afresh fades out from what it brought last (`breakEdge`).
 What waits in its delay is what the source has played, and goes on or ends with that.
-Where two boundaries fall on one frame they are crossed one after the other, each whole. A cut comes before the plans
+Where two boundaries fall on one frame they are crossed one after the other. A cut comes before the plans
 that follow it, also where the callback has yet to learn where the song goes on.
 
 ### Cuts and monitoring

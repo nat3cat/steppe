@@ -590,8 +590,9 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         }
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live)) continue;
-        // A plug-in that ran in another chain starts afresh. Only what it was sent goes along, so
-        // that a route removed with the move still sends its 0.
+        // The stage of a plug-in that ran in another chain starts afresh (beginsToHear says when
+        // the plug-in does). Only what it was sent goes along, so that a route removed with the
+        // move still sends its 0.
         forEachStage(n, [](Stage& st) SUPPLE_RT {
             if (st.elsewhere) carrySent(st, *st.elsewhere);
         });

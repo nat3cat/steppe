@@ -11,7 +11,7 @@ afresh. That is decided in one place, from facts that no step on the way there c
 
 - **What becomes of a node** is one pure function of a few facts (`playback/continuity.h`): it goes on, it
   rings on (someone is heard through it, and only the song's part ends), or it begins afresh. All executors ask
-  it, for a plan, a cut and a start alike. Boundaries on one frame are crossed one after the other, each whole.
+  it, for a plan, a cut and a start alike. Boundaries on one frame are crossed one after the other.
   An executor crosses a cut as it learns of it, even if it has yet to find out where the song goes on. There its nodes
   are located once more.
 - **What of the new plan is what of the old** is one match of nodes, edges, plug-ins, takes and what they
@@ -20,9 +20,12 @@ afresh. That is decided in one place, from facts that no step on the way there c
 - **What crosses from the renderer to the callback** is an offer, `Handover`: the state as of one frame of one
   epoch. The callback accepts it whole, on exactly that frame, or takes nothing from it.
 
-The rest carries that out. Carrying, locating, resetting plug-ins and smoothing read the decision and make none
-of their own. No step leaves a mark for a later one to guess from. What a node, an edge or a stage keeps while it
-runs is moved as one piece, so that new state goes along by itself.
+The rest carries that out. Carrying, locating and smoothing read the decision and make none of their own. What a
+node, an edge or a stage keeps while it runs is moved as one piece, so that new state goes along by itself.
+
+A plug-in exists once for all executors and can come to a node that goes on, so what becomes of it is asked where it
+arrives. Whoever claims one that was left behind resets it, and leaves alone one that was offered and is taken on
+that frame. In another chain of the same executor it keeps its tail, and is reset only if it may hold that chain's notes.
 
 What the listener has heard of a launch is another question, and stays with the launch queue. That a node's
 state went over says nothing about it.
