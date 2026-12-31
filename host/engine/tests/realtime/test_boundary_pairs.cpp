@@ -93,23 +93,11 @@ struct Rules {
                 unheard = false;
                 changes += 2;
             }
-            // (In a song that plays on, a track that is armed or disarmed keeps what it holds.)
-            if (moves(kind) || (arms && (moves(p.first) || moves(p.second)))) ++resets;
+            // (In a song that plays on, a track that is armed or disarmed keeps what it holds.
+            // Otherwise whoever takes it resets it.)
+            if (moves(kind) || (arms && (moves(p.first) || moves(p.second) || p.startsStopped())))
+                ++resets;
         }
-    }
-};
-
-// What the engine is known to get wrong in a pair. Each has a test of its own at the end, as the
-// smallest case of it; here all else is checked.
-struct Known {
-    bool clicks = false, resets = false;
-
-    explicit Known(const Pair& p) {
-        const bool atOnce = p.ahead ? p.when.how == When::Together : p.when.frames == 0;
-        clicks = (p.late && p.first == Kind::Effect && p.second == Kind::Effect && atOnce) ||
-                 (p.late && p.armed && p.speaks && p.first == Kind::Disarm &&
-                  p.second == Kind::Start && p.when.first == When::Within);
-        resets = p.ahead && p.has(Kind::Arm) && (p.startsStopped() || p.first == Kind::Stop);
     }
 };
 
@@ -242,7 +230,6 @@ std::int64_t clickIn(const std::vector<float>& x, std::int64_t from) {
 
 void Matrix::check(const Pair& p) {
     const Rules rules(p);
-    const Known known(p);
     Rig rig(p.ahead, media, *song(p, 0));
     Engine& engine = rig.engine;
     const auto &tape = rig.device.out[0], &right = rig.device.out[1], &notes = rig.device.out[2],
@@ -271,7 +258,7 @@ void Matrix::check(const Pair& p) {
     // Each plug-in is run by one executor, and has begun again no more than it had to.
     for (const host::Instance* in : rig.pool.instances()) {
         if (!in->owner() || !in->processing()) faults += "\n  a plug-in that nobody runs";
-        if (const auto n = in->resets() - resets[in]; n > rules.resets + known.resets)
+        if (const auto n = in->resets() - resets[in]; n > rules.resets)
             faults += "\n  a plug-in reset " + std::to_string(n) + " times";
     }
 
@@ -308,7 +295,7 @@ void Matrix::check(const Pair& p) {
     };
     std::int64_t from = rules.unheard ? mark : over;
     // (Tape tells where the song is, but not in a hole, nor when it stands.)
-    if (!rules.unheard && playing && !p.has(Kind::Cut) && !known.clicks) {
+    if (!rules.unheard && playing && !p.has(Kind::Cut)) {
         from = second + latency;
         for (std::int64_t same = 0; from < over && same < kSame; ++from)
             same = isTape(std::size_t(from)) ? same + 1 : 0;
@@ -357,12 +344,9 @@ void Matrix::check(const Pair& p) {
     // From the first boundary to the end: no click, and nothing louder than the song.
     const double loudest =
         levelAt((p.has(Kind::Seek) ? kTo[0] : kFrom) + rig.at()) + double(kVoice);
-    if (!known.clicks) {
-        fault("a click", clickIn(tape, mark));
-        fault("too loud", firstOf(mark, rig.at(), [&](std::size_t i) {
-                  return std::fabs(double(tape[i])) > loudest;
-              }));
-    }
+    fault("a click", clickIn(tape, mark));
+    fault("too loud", firstOf(mark, rig.at(),
+                              [&](std::size_t i) { return std::fabs(double(tape[i])) > loudest; }));
     // (What ends at the device in 3 ms does so beside the attack of what begins.)
     std::int64_t louder = 0;
     fault("Keys too loud", firstOf(mark, rig.at(), [&](std::size_t i) {
