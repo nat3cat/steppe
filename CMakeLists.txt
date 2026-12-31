@@ -92,6 +92,9 @@ if(SUPPLE_BUILD_TESTS)
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/license-check/check.py --root ${CMAKE_SOURCE_DIR})
   add_test(NAME license-check.tests
            COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/license-check)
+  # Two types of one name are one to the linker, which no compiler or sanitizer reports.
+  add_test(NAME one-definition
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/ci/one_definition.py ${CMAKE_SOURCE_DIR})
   if(EXISTS "${CMAKE_SOURCE_DIR}/.git")  # it checks the files Git knows
     add_test(NAME docs-check COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/docs-check/check.py)
   endif()
