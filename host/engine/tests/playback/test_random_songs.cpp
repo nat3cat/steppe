@@ -852,7 +852,11 @@ Failure Player::steps(const How& how, const Heard& heard) const {
     for (const auto& channel : heard.out)
         if (std::ranges::any_of(channel, [](float x) { return std::fabs(x) > 4; })) return {};
     // By how much a latency may move what is heard, or the block a start waits for the renderer.
-    std::int64_t near = std::max<std::int64_t>(400, block + 1);
+    // (Behind a disarm it waits for the callback too, where what played fades for a block before
+    // that lets go of the track.)
+    const bool disarms =
+        std::ranges::any_of(song.heads, live) && !std::ranges::all_of(song.heads, live);
+    std::int64_t near = std::max<std::int64_t>(400, (disarms ? 2 : 1) * block + 1);
     for (const Stretch& played : heard.songs) near = std::max(near, played.late + 400);
     // The song glides to another playrate, and until it is there no render is at the same place.
     const auto rate = [](const model::Session& head) {
@@ -967,17 +971,31 @@ Failure Player::steps(const How& how, const Heard& heard) const {
                 if (!gliding) continue;
                 const auto louder = render(*gliding, *played, std::min(count, lead + near), 512);
                 if (!louder) return {"render", louder.error().message};
-                std::vector<double> steps(std::size_t(count), 0.0);
+                std::vector<double> steps(std::size_t(count), 0.0), peaks(std::size_t(count), 0.0);
                 for (const auto& c : louder->audio.channels)
-                    for (std::size_t k = 1; k < std::min(c.size(), steps.size()); ++k)
+                    for (std::size_t k = 1; k < std::min(c.size(), steps.size()); ++k) {
                         steps[k] = std::max(steps[k], std::fabs(double(c[k]) - double(c[k - 1])));
+                        peaks[k] = std::max(peaks[k], std::fabs(double(c[k])));
+                    }
                 allow(steps, from.from, clocked ? 2 : 1);
+                allow(peaks, from.from, kFade);
             }
             // The filters of an effect that runs faster ring at a sound's first frame.
             allow(peak, from.from, kFade + (runsFaster(song.heads[from.head]) ? 0.01 : 0));
-            if (clocked && song.heads[from.head].project->playrate.preservePitch)
+            if (clocked && song.heads[from.head].project->playrate.preservePitch) {
                 allow(std::vector<double>(peak.size(), *std::ranges::max_element(peak)), from.from,
                       kWindow);
+                // How it rings where a file ends depends on where it began, which after an edit is
+                // elsewhere in the render.
+                const double loudest = *std::ranges::max_element(peak);
+                std::vector<double> ends(step.size(), 0.0);
+                for (std::size_t k = 0; k < step.size(); ++k)
+                    if (step[k] > kWindow * loudest)
+                        for (std::int64_t n = -near; n <= 0; ++n)
+                            if (const auto at = std::int64_t(k) + n; at >= 0)
+                                ends[k] = std::max(ends[k], peak[std::size_t(at)]);
+                allow(ends, from.from, 1);
+            }
             // The test's gain turns at once, as no plug-in should, from what it played before to
             // what it does now.
             std::vector<double> turning(std::size_t(count), 0.0);
