@@ -574,6 +574,7 @@ set(_engine_test_sources
   tests/rack/test_rack_start.cpp
   tests/rack/test_rack_voices.cpp
   tests/rack/test_racks.cpp
+  tests/realtime/test_boundary_pairs.cpp
   tests/realtime/test_idle_hold.cpp
   tests/realtime/test_live_workers.cpp
   tests/realtime/test_page_faults.cpp
@@ -679,7 +680,7 @@ target_compile_definitions(engine.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE
                            SUPPLE_EDITORS=$<BOOL:${SUPPLE_BUILD_GUI}>)
 # These take minutes under TSan or on a Windows runner, past the presets' 600 s on a busy
 # machine. Clang's presets run them; the GCC preset need only compile them.
-foreach(_long clip_player_rate clip_player_rate_chain clip_player_rate_fades clip_player_rate_presses
+foreach(_long boundary_pairs clip_player_rate clip_player_rate_chain clip_player_rate_fades clip_player_rate_presses
         clip_player_rate_retry clip_player_rate_stretch clip_player_rate_stretch_chain
         clip_player_rate_trajectory clip_player_rate_trajectory_queued clip_player_rate_wrap
         compensated_loop device_transitions edited_controllers launch_capture_stretch

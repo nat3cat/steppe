@@ -139,6 +139,19 @@ struct EngineTestAccess {
         e.impl_->launcher_.slotWritten = {hook, context};
     }
     static void wakeRenderer(Engine& e) { e.impl_->wakeRenderer(); }
+    // How often the renderer was woken; and how often it had been as it began its last pass that
+    // waited for room or for something to do.
+    static std::uint32_t rendererEvent(const Engine& e) {
+        return e.impl_->shared_.rendered.rendererEvent_.load();
+    }
+    static std::uint32_t rendererHeldAt(const Engine& e) {
+        return e.impl_->shared_.rendered.rendererHeldAtEvent_.load();
+    }
+    // It waits for what the live region has yet to let go of in the callback's next cycle.
+    static bool rendererWaitsForLive(const Engine& e) {
+        return e.impl_->shared_.rendered.rendererOwnerHeld_.load() ==
+               static_cast<std::int64_t>(e.impl_->shared_.played.cycles_.load());
+    }
     // The next `attempts` prepareRatePlan attempts count as late: each
     // prepares again with the hand later, so S later; three fail, and the
     // recovery seek prepares the plan once more.
