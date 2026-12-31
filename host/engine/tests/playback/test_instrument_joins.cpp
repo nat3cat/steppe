@@ -5,6 +5,8 @@
 // bypassed, one that a new send reaches. From where it takes over it sounds as an offline render
 // of the song does there. The state instrument sounds what it was told and still holds, so any
 // note or controller it missed is heard.
+#include <atomic>
+
 #include "playback/chase_fixture.h"
 
 namespace {
@@ -311,6 +313,54 @@ TEST_CASE("an instrument that is made ready anew on its way to the callback has 
         const std::int64_t from = 2 * kAt;
         CHECK(offline.audio.channels[0][std::size_t(from)] != 0);
         live.heard(live.engine.outputLatency() + from, offline, kAt / 2, from);
+    }
+}
+
+TEST_CASE("a send that goes while the song jumps leaves no pedal down") {
+    // Two sends bring one pedal. The renderer has gone to where it is still up, and played nothing
+    // there yet, when it gets the plan without one of them.
+    Song down{.where = Where::Sent};
+    down.controls = {{960, midi::ControlKind::CC, 0, 64, 127}};
+    const auto one = songSession(down);
+    model::EditTxn t(one, one.version + 1);
+    t.create(model::Route(*one.routes.begin()->value));
+    const auto two = requireValue(t.commit());
+    for (const auto& options : {kInCallback, EngineOptions{.renderBlock = 64, .workers = 0}}) {
+        INFO(std::string(nameOf(options)));
+        // The pass that goes there has begun, and the next is about to.
+        struct Meets {
+            std::atomic<bool> armed{false}, goes{false}, there{false}, loaded{false};
+        } meets;
+        Playing live(two, options, 64, 96000);
+        using PassStep = EngineTestAccess::PassStep;
+        EngineTestAccess::whileItMoves(
+            live.engine,
+            [](void* context, PassStep at) {
+                auto& m = *static_cast<Meets*>(context);
+                if (at == PassStep::Picked && m.armed.exchange(false)) m.goes.store(true);
+                if (at != PassStep::Begins || !m.goes.exchange(false)) return;
+                m.there.store(true);
+                m.there.notify_one();
+                m.loaded.wait(false);
+            },
+            nullptr, &meets);
+        live.engine.play();
+        live.run(48000);
+        const auto& controllers = live.backend.capture().channels[1];
+        CHECK(controllers[47000] != 0);
+        engine_fixture::settle(live.engine);
+        meets.armed = options.anticipative;
+        live.engine.seek(0.1);
+        if (options.anticipative) meets.there.wait(false);
+        const auto loaded = live.engine.load(one);
+        meets.loaded.store(true);
+        meets.loaded.notify_one();
+        REQUIRE(loaded);
+        REQUIRE(live.engine.awaitPlan());
+        live.run(9600);
+        CHECK(controllers[std::size_t(live.asked) - 1] == 0);
+        CHECK(live.engine.processErrors() == 0);
+        live.engine.stop();
     }
 }
 

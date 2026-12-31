@@ -1533,12 +1533,16 @@ void carryMoved(Plan& to, Node& node, const Plan& from, const Node& old) SUPPLE_
         });
         if (on != node.in.end()) {
             Edge& edge = to.edges[*on];
-            const Node& source = to.nodes[edge.from];
+            const auto epochOf = [](const Node& source) SUPPLE_RT {
+                return source.rack ? source.rack->midiEpoch : source.midiEpoch;
+            };
+            const std::uint64_t epoch = epochOf(to.nodes[edge.from]);
             edge.midiValues = was.midiValues;
             edge.midiMoved = was.midiMoved;
             edge.midiPlayed = was.midiPlayed;
             edge.midiMuted = was.midiMuted;
-            edge.midiEpoch = source.rack ? source.rack->midiEpoch : source.midiEpoch;
+            // (Where the source has begun afresh since, the send still has to end what it had.)
+            edge.midiEpoch = was.midiEpoch == epochOf(from.nodes[was.from]) ? epoch : epoch - 1;
             edge.midiRelease = edge.midiRelease || !sameSend(to, edge, from, was);
             continue;
         }
