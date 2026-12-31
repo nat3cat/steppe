@@ -999,6 +999,9 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
         // state is the callback's here (adopt()). It was offered with the epoch placed, and a cut
         // that the region still owes there comes before the plan.
         const bool handedOver = playing && hand->hand.goesOnAt(e, here);
+        // (Only plans of an epoch before are skipped. The next one is the jump's own then, with which
+        // nothing is offered, so what the renderer offers goes on from the region's own plan.)
+        assert(!handedOver || !callback().classBase_);
         if (handedOver && !lx.ready_) {
             callback().placed_ = shared_.rendered.epochDone_.load(std::memory_order_acquire);
             (void)placeLive();

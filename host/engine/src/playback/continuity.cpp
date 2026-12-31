@@ -242,48 +242,36 @@ void endSong(Plan& p, NodeClass cls) SUPPLE_RT {
 }
 
 namespace {
-// A plan as an executor crosses into it: who ran what until here.
-struct Crossing {
-    const Boundary& at;
-    NodeClass cls;
-    Plan* before;  // the plan until here; null: none
-    // Whether the executor had live nodes of its own in `before`, or rendered ones.
-    bool regionRan;
-
-    Goes of(const Node& n) const SUPPLE_RT {
-        bool elsewhere = false;
-        if (at.kind == Boundary::Kind::Plan) {
-            const Node* const old = before ? findNode(*before, n.id) : nullptr;
-            // (The first plan's instances and modules come from the pool, with what they held.)
-            elsewhere = !before || (old && !ranHere(*old));
-        }
-        return becomes(at, elsewhere, n.live, n.heard, n.ringsOn());
-    }
-    bool ranHere(const Node& old) const SUPPLE_RT {
-        return inClass(cls, old.live) && (cls != NodeClass::Live || regionRan);
-    }
-};
+// What becomes of `n`, which the executor that crosses runs. Where that is into a plan, who ran it
+// until here was found as the plan was taken over (matchPlans).
+Goes becomes(const Boundary& at, const Plan* before, const Node& n) SUPPLE_RT {
+    // (The first plan's instances and modules come from the pool, with what they held.)
+    const bool elsewhere = at.kind == Boundary::Kind::Plan && (!before || n.changesHands);
+    return becomes(at, elsewhere, n.live, n.heard, n.ringsOn());
+}
 
 // The edges into `n`, which goes on or begins afresh with a plan. An edge goes on where both of its
 // ends do. From a source that alone goes on, what it brings has been playing and is new here; from
 // one that alone begins afresh, what it brought ends. (But for what the cut has ended that is owed
 // yet: that of the sources which this executor didn't run.)
-void crossEdges(Plan& p, Node& n, Goes goes, const Crossing& c) SUPPLE_RT {
-    const Node* const was = findNode(*c.before, n.id);
-    const bool joins = goes == Goes::Afresh || (was && !c.ranHere(*was));
+void crossEdges(Plan& p, Node& n, Goes goes, NodeClass cls, const Boundary& at,
+                const Plan& before) SUPPLE_RT {
+    const bool joins = goes == Goes::Afresh || n.changesHands;
     const bool ran = p.ran[n.live ? 1 : 0];  // carried over: only what was heard can step
     for (const std::size_t ei : n.in) {
         Edge& e = p.edges[ei];
+        if (e.midi) continue;
         const Node& source = p.nodes[e.from];
-        const Node* const old = e.midi ? nullptr : findNode(*c.before, source.id);
-        if (!old) continue;  // a new one begins with its edges (carryInEdges)
+        const bool own = inClass(cls, source.live);  // or another executor's, found by that one
+        const Node* const was = own ? source.was : findNode(before, source.id);
+        if (!was && !(own && source.changesHands)) continue;  // new, with its edges (carryInEdges)
+        const bool ranHere = was && inClass(cls, was->live);
         // (What another executor runs goes on there, unless it was run here.)
-        const bool own = inClass(c.cls, source.live);
-        const bool goesOn = own ? c.of(source) == Goes::On : !c.ranHere(*old);
-        if (joins && goesOn && ran && (own ? c.ranHere(*old) : goes == Goes::Afresh))
+        const bool goesOn = own ? becomes(at, &before, source) == Goes::On : !ranHere;
+        if (joins && goesOn && ran && (own ? ranHere : goes == Goes::Afresh))
             beginEdge(p, e, true);
-        else if (!joins && !goesOn && (c.at.placed || c.ranHere(*old)))
-            breakEdge(p, e, c.at.handedOver);
+        else if (!joins && !goesOn && (at.placed || ranHere))
+            breakEdge(p, e, at.handedOver);
     }
 }
 
@@ -299,9 +287,10 @@ void hearRinging(Plan& p, Node& n) SUPPLE_RT {
 void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, Plan* before,
            std::span<host::Instance* const> share, std::span<bool> resets) SUPPLE_RT {
     using Kind = Boundary::Kind;
-    const Crossing crossing{at, cls, before, before && (cls != NodeClass::Live || before->split)};
+    // Whether this executor ran any of `before`: there may have been no live region.
+    const bool ran = before && (cls != NodeClass::Live || before->split);
     for (const bool live : {false, true}) {
-        const bool goesOn = at.kind == Kind::Plan    ? crossing.regionRan || at.handedOver
+        const bool goesOn = at.kind == Kind::Plan    ? ran || at.handedOver
                             : at.kind == Kind::Start ? live
                                                      : false;
         if (!inClass(cls, live) || goesOn) continue;
@@ -318,13 +307,13 @@ void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, Plan* b
     };
     for (Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
-        const Goes goes = crossing.of(n);
+        const Goes goes = becomes(at, before, n);
         if (goes == Goes::On && at.kind != Kind::Plan) continue;  // it is where it was
         if (goes == Goes::RingsOn) endSong(n);
         locateNode(p, n, pos, goes);
         if (goes == Goes::Afresh && (at.kind == Kind::Plan || at.cut == Cut::RingOn))
             forgetPlayed(p, n);  // the device's own fade ends what was heard of it
-        if (at.kind == Kind::Plan && crossing.regionRan) crossEdges(p, n, goes, crossing);
+        if (at.kind == Kind::Plan && ran) crossEdges(p, n, goes, cls, at, *before);
         if (goes == Goes::On) continue;
         for (const TakeChain& tc : n.takeChains)
             for (const Stage& st : tc.chain) reset(st);
