@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <functional>
 #include <span>
 #include <vector>
 
@@ -13,16 +12,18 @@
 namespace supple::engine::detail {
 namespace {
 
+// A lambda, since Microsoft's std::invoke doesn't take a pointer to a member function that is
+// SUPPLE_RT.
+constexpr auto kKey = [](const auto& entry) SUPPLE_RT { return entry.key(); };
+
 // Calls each(item, before) for all of `to`, `before` being the one of `from` with the same key, or
 // null. Both are sorted by it, and have each once.
 template <class Items, class KeyOf, class Each>
 void alongside(Items& to, Items& from, KeyOf keyOf, Each&& each) SUPPLE_RT {
     auto before = from.begin();
     for (auto& item : to) {
-        while (before != from.end() && std::invoke(keyOf, *before) < std::invoke(keyOf, item))
-            ++before;
-        const bool same =
-            before != from.end() && std::invoke(keyOf, *before) == std::invoke(keyOf, item);
+        while (before != from.end() && keyOf(*before) < keyOf(item)) ++before;
+        const bool same = before != from.end() && keyOf(*before) == keyOf(item);
         each(item, same ? &*before : nullptr);
     }
 }
@@ -54,7 +55,7 @@ void matchChain(std::span<Stage> chain, std::span<Stage> before) SUPPLE_RT {
 
 void matchNodes(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
     using Key = Plan::NodeKey;
-    alongside(to.nodeIndex, from.nodeIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
+    alongside(to.nodeIndex, from.nodeIndex, kKey, [&](Key& key, Key* before) SUPPLE_RT {
         Node& n = to.nodes[key.node];
         if (!inClass(toClass, n.live)) return;
         n.was = before ? &from.nodes[before->node] : nullptr;
@@ -76,7 +77,7 @@ void matchNodes(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SU
 // A take goes on where its node still plays it.
 void matchTakes(Plan& from, Plan& to, NodeClass toClass) SUPPLE_RT {
     using Key = Plan::TakeKey;
-    alongside(to.takeIndex, from.takeIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
+    alongside(to.takeIndex, from.takeIndex, kKey, [&](Key& key, Key* before) SUPPLE_RT {
         Node& n = to.nodes[key.node];
         if (!inClass(toClass, n.live) || !n.was) return;
         TakeChain& tc = n.takeChains[key.chain];
@@ -89,7 +90,7 @@ void matchTakes(Plan& from, Plan& to, NodeClass toClass) SUPPLE_RT {
 // The plug-ins that came from another chain, of whichever node.
 void matchMoved(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
     using Key = Plan::StageKey;
-    alongside(to.stageIndex, from.stageIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
+    alongside(to.stageIndex, from.stageIndex, kKey, [&](Key& key, Key* before) SUPPLE_RT {
         const Node& n = to.nodes[key.node];
         if (!inClass(toClass, n.live)) return;
         const bool moved = before && (!n.was || key.stage->runs == Stage::Runs::Anew) &&
@@ -99,12 +100,13 @@ void matchMoved(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SU
 }
 
 void matchModulation(Plan& from, Plan& to, NodeClass toClass) SUPPLE_RT {
-    alongside(to.modEdges, from.modEdges, &ModEdge::route,
-              [&](ModEdge& edge, ModEdge* before) SUPPLE_RT {
-                  const Node& n = to.nodes[edge.to];
-                  if (!inClass(toClass, n.live)) return;
-                  edge.was = before && n.was == &from.nodes[before->to] ? before : nullptr;
-              });
+    alongside(
+        to.modEdges, from.modEdges, [](const ModEdge& edge) SUPPLE_RT { return edge.route; },
+        [&](ModEdge& edge, ModEdge* before) SUPPLE_RT {
+            const Node& n = to.nodes[edge.to];
+            if (!inClass(toClass, n.live)) return;
+            edge.was = before && n.was == &from.nodes[before->to] ? before : nullptr;
+        });
 }
 
 // Whether both bring the same signal to the same place of `n` and the node it goes on from.
@@ -156,7 +158,7 @@ void matchLinks(Edge& edge) SUPPLE_RT {
 // another signal.
 void matchEdges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
     using Key = Plan::EdgeKey;
-    alongside(to.edgeIndex, from.edgeIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
+    alongside(to.edgeIndex, from.edgeIndex, kKey, [&](Key& key, Key* before) SUPPLE_RT {
         Edge& edge = to.edges[key.edge];
         const bool ours = inClass(toClass, to.nodes[edge.to].live);
         if (!ours && !inClass(toClass, to.nodes[edge.from].live)) return;
@@ -175,7 +177,7 @@ void matchSends(Plan& from, Plan& to, NodeClass toClass) SUPPLE_RT {
     using Brings = Edge::Brings;
     using Key = Plan::SendKey;
     bool newSends = false;
-    alongside(to.sendIndex, from.sendIndex, &Key::key, [&](Key& key, Key* before) SUPPLE_RT {
+    alongside(to.sendIndex, from.sendIndex, kKey, [&](Key& key, Key* before) SUPPLE_RT {
         Edge& edge = to.edges[key.edge];
         const Node& n = to.nodes[edge.to];
         if (!inClass(toClass, n.live)) return;
