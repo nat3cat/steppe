@@ -1664,10 +1664,11 @@ class MediaCache::JoinMaker {
                             const std::int64_t frame =
                                 (((join + at + static_cast<std::int64_t>(n)) % round) + round) %
                                 round;
-                            const bool in = k >= 0 && k < length;
+                            // (Away from the join it goes on, for it doesn't matter there how
+                            // long the item is.)
                             there = detail::heardInPass(
-                                *sound.seams, round, frame, k, in && k <= frame,
-                                in && k - frame + round == length && !sound.seams->fadesOut);
+                                *sound.seams, round, frame, k, !first && k >= 0 && k <= frame,
+                                first && k < length && k - frame + round == length);
                         }
                         if (there)
                             for (std::size_t c = 0; c < sound.audio->channels(); ++c)
@@ -2016,7 +2017,7 @@ class MediaCache::JoinMaker {
                 if (!read.map && !(*voice)->tape) read.map = (*voice)->map;
                 // Of a file that meets others at both of its ends each has a part of it. How much
                 // of it its item plays doesn't matter: what is cut elsewhere sounds as before here.
-                if (each.meets)
+                if (both(each))
                     read.room = std::min(
                         read.room, (*voice)->stretched
                                        ? (*voice)->frames * (voice == &each.before ? 6 : 4) / 10

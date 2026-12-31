@@ -276,6 +276,14 @@ Song songOf(std::uint64_t seed) {
         s.hears = d.below(s.mics);
         for (Row& r : s.rows)
             if (s.mics > 1 && d.one(5)) r.missing = 1 << d.below(s.mics);
+        // (Loops that don't last equally long aren't stretched together, so where one of them meets
+        // a file does matter to the others.)
+        for (Row& r : s.rows)
+            if (s.mics > 1 && r.sound.loop &&
+                secondsOf(r.sound.file, 0) != secondsOf(r.sound.file, 1)) {
+                r.sound.loop = false;
+                r.length = r.sound.pass() * s.bpm / 60;
+            }
     }
     return s;
 }
@@ -1051,11 +1059,13 @@ std::string printsUnderPlayrate(const Song& song) {
         const auto reach = [&](const model::Fade& fade) {
             return fade.length > 0 ? std::int64_t((fade.length * s.rate + hears(s)) / s.master) : 0;
         };
-        // (What is beside it hears one that is as long as the item at its other end too.)
-        if (std::max(reach(item.fadeIn), reach(item.fadeOut)) >= to - from) return {};
-        const bool all = s.keep;  // a stretcher finds other places for all that follows
-        if (item.fadeIn.length > 0) leaveOut(from, all ? to : from + reach(item.fadeIn));
-        if (item.fadeOut.length > 0) leaveOut(all ? from : to - reach(item.fadeOut), to);
+        // (What is beside it hears one that is as long as the item at its other end too. And a
+        // stretcher finds other places for all that follows.)
+        if (std::max(reach(item.fadeIn), reach(item.fadeOut)) >= to - from ||
+            (s.keep && item.fadeIn.length + item.fadeOut.length > 0))
+            return {};
+        if (item.fadeIn.length > 0) leaveOut(from, from + reach(item.fadeIn));
+        if (item.fadeOut.length > 0) leaveOut(to - reach(item.fadeOut), to);
     }
     span.startSec = double(from) / s.rate;
     span.endSec = double(to) / s.rate;
