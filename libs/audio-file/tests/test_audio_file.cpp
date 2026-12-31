@@ -1654,14 +1654,14 @@ TEST_CASE("SeekReader finds its way back from a place that a file cut off half w
         const auto frames = static_cast<std::int64_t>(whole.frames());
         REQUIRE(frames >= 300000);
         fs::resize_file(file, fs::file_size(file) / 2);
-        for (std::int64_t far = frames - 1; far > frames * 3 / 5; far -= frames / 20) {
-            CAPTURE(far);
+        for (std::int64_t beyond = frames - 1; beyond > frames * 3 / 5; beyond -= frames / 20) {
+            CAPTURE(beyond);
             auto reader = requireValue(SeekReader::open(file, 1));
             std::vector<float> got(1000);
             float* into[] = {got.data()};
             for (const std::int64_t back : {std::int64_t{0}, frames / 4, std::int64_t{0}}) {
                 CAPTURE(back);
-                REQUIRE(reader.read(far, 1, into));
+                REQUIRE(reader.read(beyond, 1, into));
                 CHECK(got[0] == 0.f);
                 REQUIRE(reader.read(back, got.size(), into));
                 CHECK(std::equal(got.begin(), got.end(), whole.channels[0].begin() + back));
