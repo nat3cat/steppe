@@ -503,14 +503,15 @@ struct Engine::Impl {
     void startPlay(const CountRequest* count);
     // One executor's share of a plan: stops what it owns that `next` lacks,
     // then starts what `next` has once the other executor has let go.
-    // `handed`: instances moving to the other executor with their state (no reset). `refused`,
-    // unless empty: those that the other one left so are not taken up as they are. They are marked
-    // there, by their place in `next`, and cross() resets them with the rest.
+    // `handed`: those that are offered to the other executor as they play (Instance::setOffered).
+    // `goesOn`: this one takes what the other offers. One that it takes up without that is reset:
+    // marked in `resets`, by its place in `next`, for the cross() that follows, or at once if
+    // there is none.
     void adoptShare(std::vector<host::Instance*>& owned, const std::vector<host::Instance*>* next,
-                    const void* self, const std::vector<host::Instance*>* handed,
-                    std::span<bool> refused) SUPPLE_RT;
+                    const void* self, const std::vector<host::Instance*>* handed, bool goesOn,
+                    std::span<bool> resets) SUPPLE_RT;
     void startFree(std::vector<host::Instance*>& owned, const std::vector<host::Instance*>* next,
-                   const void* self) SUPPLE_RT;
+                   const void* self, bool goesOn = false, std::span<bool> resets = {}) SUPPLE_RT;
     // Frees the plans no executor can still use; returns the oldest
     // generation an executor may use, as read for that decision.
     std::uint64_t collectPlans();

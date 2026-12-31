@@ -249,6 +249,55 @@ TEST_CASE("an instrument handed to the live region is reset once where the regio
     }
 }
 
+TEST_CASE("an effect moved to a monitored track as the song jumps brings nothing of before" *
+          doctest::description("rt")) {
+    // The renderer leaves it to the live region as it plays. Under a playrate the jump's own plan
+    // comes instead of the one it was left for.
+    model::EditTxn t(withVocal(true), 9);
+    auto project = t.project();
+    project.playrate = {1.25, false};
+    t.setProject(project);
+    model::FxInstance fx;
+    fx.plugin.id = "com.suppleaudio.test.gain";
+    const Id moved = t.create(fx);
+    Id synth, vocal;
+    for (const auto& e : t.preview().tracks) {
+        if (e.value->name == "Synth") synth = e.id;
+        if (e.value->name == "Vocal") vocal = e.id;
+    }
+    t.modify<model::Track>(synth, [&](auto& x) { x.chain.push_back(moved); });
+    const model::Session before = t.commit().value();
+    model::EditTxn u(before, 10);
+    u.modify<model::Track>(synth, [&](auto& x) { x.chain.pop_back(); });
+    u.modify<model::Track>(vocal, [&](auto& x) { x.chain.push_back(moved); });
+    const model::Session after = u.commit().value();
+
+    auto [pool, media, backend, engine] =
+        ManualRig({.workers = 0}, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                  {.captureFrames = 96000});
+    REQUIRE(engine.load(before));
+    REQUIRE(engine.awaitPlan());
+    engine.play();
+    runAhead(engine, backend, 40, 256);
+    const host::Instance* const effect = pool.find(moved);
+    REQUIRE(effect);
+    const auto resets = effect->resets();
+    REQUIRE(engine.load(after));
+    // Until the renderer has come to the plan's place, which the callback has yet to hear.
+    for (int k = 0; k < 400 && !engine.awaitPlan(0); ++k) runAhead(engine, backend, 1, 256);
+    REQUIRE(engine.awaitPlan(0));
+    REQUIRE(EngineTestAccess::latestPlan(engine).hand.launches);
+    REQUIRE(effect->owner() == nullptr);
+    CHECK(effect->resets() == resets);
+    engine.seek(0.5);
+    REQUIRE(engine.awaitTransport());
+    runAhead(engine, backend, 4, 256);
+    CHECK(effect->owner() != nullptr);
+    CHECK(effect->resets() > resets);
+    CHECK(engine.processErrors() == 0);
+    engine.stop();
+}
+
 TEST_CASE("anticipative monitoring with a loop: identical to the in-callback reference" *
           doctest::description("rt")) {
     model::Session s = withVocal(true);

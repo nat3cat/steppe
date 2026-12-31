@@ -42,8 +42,8 @@ const std::vector<host::Instance*>& ownInstances(const detail::Plan& p, NodeClas
 
 void Engine::Impl::adoptShare(std::vector<host::Instance*>& owned,
                               const std::vector<host::Instance*>* next, const void* self,
-                              const std::vector<host::Instance*>* handed,
-                              std::span<bool> refused) SUPPLE_RT {
+                              const std::vector<host::Instance*>* handed, bool goesOn,
+                              std::span<bool> resets) SUPPLE_RT {
     // Stop what the new plan no longer gives this executor, keep the rest
     // (lists are sorted; capacity was reserved and checked in load()).
     std::size_t kept = 0;
@@ -56,7 +56,9 @@ void Engine::Impl::adoptShare(std::vector<host::Instance*>& owned,
             // no voice may hang on, e.g. live MIDI notes when monitoring stops.
             // One `handed` over continues where this executor left it (the
             // renderer's, into the live region: it holds no device notes).
-            if (!handed || !std::binary_search(handed->begin(), handed->end(), in)) in->reset();
+            const bool offered = handed && std::binary_search(handed->begin(), handed->end(), in);
+            if (!offered) in->reset();
+            in->setOffered(offered);
             in->stopProcessing();
             in->setOwner(nullptr);
         }
@@ -64,19 +66,15 @@ void Engine::Impl::adoptShare(std::vector<host::Instance*>& owned,
     owned.resize(kept);  // shrinking never allocates
     if (next)
         for (host::Instance* in : *next) in->forgetRefusal();  // retry with a new plan
-    startFree(owned, next, self);
-    // One that the other executor left as it was, for an offer that this one doesn't accept, holds
-    // what belongs elsewhere in the song. (On a node of its own too: an effect moves between them.)
-    if (!refused.empty())
-        for (std::size_t i = kept; i < owned.size(); ++i)
-            refused[static_cast<std::size_t>(
-                std::lower_bound(next->begin(), next->end(), owned[i]) - next->begin())] = true;
+    startFree(owned, next, self, goesOn, resets);
 }
 
 void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
-                             const std::vector<host::Instance*>* next, const void* self) SUPPLE_RT {
+                             const std::vector<host::Instance*>* next, const void* self,
+                             bool goesOn, std::span<bool> resets) SUPPLE_RT {
     if (!next) return;
-    for (host::Instance* in : *next) {
+    for (std::size_t i = 0; i < next->size(); ++i) {
+        host::Instance* const in = (*next)[i];
         // Ours already, quarantined, refused, about to restart, or still owned by the other
         // executor. The other executor may find the same instance free at the
         // same moment (one handed into the live region while a newer plan,
@@ -85,6 +83,10 @@ void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
         if (in->processFault() != host::Instance::ProcessFault::None || in->owner() ||
             in->processing() || in->leaving() || !in->claimOwner(self))
             continue;
+        // What it holds belongs elsewhere in the song where the offer it was left for isn't taken:
+        // another plan came, or a jump. (On a node of this executor's too, which goes on: an effect
+        // moves between them.)
+        const bool forgets = in->takeOffered() && !goesOn;
         if (!in->startProcessing()) {
             // Refused: its stage passes audio through until a plan retries
             // it. It forgets what it holds here, where this executor has just
@@ -103,6 +105,8 @@ void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
             notifyMain();
             continue;
         }
+        if (forgets && resets.empty()) in->reset();
+        if (forgets && !resets.empty()) resets[i] = true;
         owned.push_back(in);  // within the reserved capacity
     }
 }
@@ -276,11 +280,8 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
     // (b) Its rack modules, then its share of the instances.
     detail::adoptRackModules(previous ? &ownModules(*previous, cls) : nullptr,
                              next ? &ownModules(*next, cls) : nullptr, &x.processing_);
-    std::span<bool> refused;
-    if (next && args.executor == Executor::Live && next->hand.launches && !args.handedOver)
-        refused = std::span<bool>(x.resets_).first(next->liveInstances.size());
     adoptShare(x.processing_, next ? &ownInstances(*next, cls) : nullptr, &x.processing_,
-               offers ? &next->liveInstances : nullptr, refused);
+               offers ? &next->liveInstances : nullptr, args.handedOver, x.resets_);
     // (c) The swap and the rate hand position.
     x.plan_ = next;
     if (next && args.takesRateHand() && next->rateEnabled) x.pos_ = next->rateHandDevice;

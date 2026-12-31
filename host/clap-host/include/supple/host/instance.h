@@ -299,6 +299,11 @@ class Instance {
     // Takes the instance for `owner` if nobody owns it (owner() is null), in
     // one compare-exchange; false if another token holds it.
     bool claimOwner(const void* owner) SUPPLE_RT;
+    // The owner, before it lets go: whether it leaves the instance as it played, for one that goes
+    // on from the same frame. Whoever claims it next asks once, and resets it unless it is that
+    // one.
+    void setOffered(bool offered) SUPPLE_RT { offered_ = offered; }
+    bool takeOffered() SUPPLE_RT { return std::exchange(offered_, false); }
     // The owner of one that would not start: no executor tries it again until it adopts a plan
     // that uses it.
     static constexpr char kStartRefused = 0;
@@ -541,6 +546,7 @@ class Instance {
     std::atomic<bool> mayHoldNotes_{false};
     std::atomic<bool> editsQueued_{false};  // setParam() asks to process
     std::atomic<const void*> owner_{nullptr};
+    bool offered_ = false;  // the owner's
     std::atomic<bool> leaving_{false};
     bool expected_ = false;
     std::atomic<std::uint32_t> returns_{0}, activations_{0}, activeLatency_{0};
