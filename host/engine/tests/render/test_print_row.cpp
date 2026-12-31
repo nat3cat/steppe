@@ -406,7 +406,7 @@ TEST_CASE("a warped row sounds as before one of its items is printed") {
             const auto [first, end] = p.frames(parts[printed].c_str());
             const auto from = std::int64_t(std::ceil(double(first) / c.rate)),
                        to = std::min(std::int64_t(std::ceil(double(end) / c.rate)),
-                                     std::ssize(before));
+                                     std::int64_t(std::ssize(before)));
             p.finish("item.render-fx", "[\"" + parts[printed] + "\"]");
             const Apart now = apart(p.render(lasts, {}), before, from, to);
             CHECK(now.in < 1e-6);
