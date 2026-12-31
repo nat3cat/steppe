@@ -312,11 +312,13 @@ TEST_CASE("an item that is made longer or shorter just before its end plays on a
         const char* name;
         double length;  // before it, in beats
         const char* args;
+        bool monitored = false;  // the callback plays the track
     };
     const Edit edits[] = {
         {"longer, 0.4 s before its end", 2.24, R"({"item": "it_1", "length": 8})"},
         {"longer, 0.3 s before its end", 2.08, R"({"item": "it_1", "length": 8})"},
         {"longer, 0.25 s before its end", 2, R"({"item": "it_1", "length": 8})"},
+        {"longer, on a monitored track", 2, R"({"item": "it_1", "length": 8})", true},
         {"shorter, and it ends after what is looked at", 8, R"({"item": "it_1", "length": 3})"},
         {"its beginning", 8, R"({"item": "it_1", "position": 0.5, "length": 7.5})"},
     };
@@ -329,7 +331,10 @@ TEST_CASE("an item that is made longer or shorter just before its end plays on a
             f.add("tr_1", 0, tone, "tone.wav");
             f.run("item.set", json::Value::object({{"item", "it_1"}, {"length", edit.length}}));
             f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": true})");
-            f.play(options);
+            if (edit.monitored)
+                f.run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1],
+                                       "monitor": "on"})");
+            f.play(options, 1);
             f.to(kSecond);
             f.run("item.set", edit.args);
             f.settle();

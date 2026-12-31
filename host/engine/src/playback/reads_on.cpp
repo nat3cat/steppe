@@ -281,9 +281,7 @@ void decideReads(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
                         reads.chainMoved[i] = moved(n, n.takeChains[i], *old, was);
                         break;
                     }
-            if (converters)
-                anew = decideConverters(from, to, *old, n,
-                                        fromClass == NodeClass::Live ? INT64_MIN : pos);
+            if (converters) anew = decideConverters(from, to, *old, n, pos);
         }
         if (!steps || n.rack) continue;
         if (n.frozenAudio) {
