@@ -9,6 +9,7 @@
 #include "playback/plan_mix.h"
 #include "playback/plan_process.h"
 #include "playback/plan_takes.h"
+#include "playback/reads_on.h"
 #include "playback/route_change.h"
 
 #include <algorithm>
@@ -558,10 +559,6 @@ void carryTakes(Node& n, double rate) SUPPLE_RT {
             carryStages(tc.chain);
 }
 
-}  // namespace
-
-void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT { carryMix(from, to, cls, cls); }
-
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
     // (Where the renderer ran every node of `from`, nobody followed the live ones' passes or what
     // they have played: what it has given `to` for them stays.)
@@ -577,7 +574,6 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
             to.stood[live ? 1 : 0] = from.stood[was ? 1 : 0];
             to.ran[live ? 1 : 0] = from.ran[was ? 1 : 0];
         }
-    matchPlans(from, to, toClass, fromClass);
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live)) continue;
         if (!n.was) {
@@ -618,6 +614,8 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
     carryOutputs(to, from, toClass, fromClass);
 }
 
+// With `from` left at frame `device`: what the streams of notes and controllers that play on have
+// told those that hear them, who hear then what an edit has changed of it (StreamPast::mend).
 void carryPast(Plan& from, Plan& to, NodeClass toClass, std::int64_t device) SUPPLE_RT {
     for (Node& n : to.nodes) {
         Node* const old = n.was;
@@ -640,6 +638,18 @@ void carryPast(Plan& from, Plan& to, NodeClass toClass, std::int64_t device) SUP
                     takePast(from, *old, *was, device, past);
                 });
     }
+}
+
+}  // namespace
+
+void carryPlan(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass, std::int64_t pos,
+               const LoopRange* loop) SUPPLE_RT {
+    matchPlans(from, to, toClass, fromClass);
+    decideReads(from, to, toClass, fromClass, pos);
+    carryRateSources(to, toClass, fromClass, loop);
+    carryMix(from, to, toClass, fromClass);
+    smoothItemChanges(to, toClass);
+    if (pos != INT64_MIN) carryPast(from, to, toClass, pos);
 }
 
 double stripGain(bool master, double db) SUPPLE_RT {

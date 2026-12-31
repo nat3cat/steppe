@@ -13,8 +13,8 @@
 #include <utility>
 
 #include "launcher/clip_player_support.h"
+#include "playback/plan_carry.h"
 #include "playback/plan_compile.h"
-#include "playback/reads_on.h"
 #include "playrate/rate_sources.h"
 
 using namespace supple;
@@ -400,9 +400,8 @@ TEST_CASE("a launch spare is taken only against the adopting executor's own loop
             auto coldFrom = planOf(before);
             auto coldTo = planOf(after);
             arrange(coldFrom, coldTo, false);
-            detail::decideReads(coldFrom, coldTo, path.to, path.from, INT64_MIN);
-            detail::carryRateSources(coldFrom, coldTo, path.to, path.from,
-                                     &applied[0].second.value());
+            detail::carryPlan(coldFrom, coldTo, path.to, path.from, INT64_MIN,
+                              &applied[0].second.value());
             const detail::PlayerReader& cold = nodeOf(coldTo).launchReaders[0];
             REQUIRE(cold.previousLive);
             REQUIRE(cold.state);
@@ -413,8 +412,7 @@ TEST_CASE("a launch spare is taken only against the adopting executor's own loop
                 auto to = planOf(after);
                 arrange(from, to, true);
                 detail::Node& node = nodeOf(to);
-                detail::decideReads(from, to, path.to, path.from, INT64_MIN);
-                detail::carryRateSources(from, to, path.to, path.from, loop ? &*loop : nullptr);
+                detail::carryPlan(from, to, path.to, path.from, INT64_MIN, loop ? &*loop : nullptr);
                 const bool took = !node.launchSpares[0]->player;
                 const detail::PlayerReader& r = node.launchReaders[0];
                 CHECK(r.previousLive);
@@ -654,8 +652,7 @@ TEST_CASE("a reading handed on from a tape reader takes its switch's loop cycle"
         reading.anchor = 96000;
         REQUIRE(node.launchReaders[0].state);
         REQUIRE(node.launchReaders[0].state->preserve);
-        detail::decideReads(from, to, NodeClass::All, NodeClass::All, INT64_MIN);
-        detail::carryRateSources(from, to, NodeClass::All, NodeClass::All);
+        detail::carryPlan(from, to, NodeClass::All, NodeClass::All, INT64_MIN);
         CHECK(node.launchReaders[0].previousLive);  // the tape reading, crossfaded from
         CHECK(node.launchReaders[0].launchCycle == 1);
     }
@@ -800,8 +797,7 @@ TEST_CASE("after a seek a warm-up switching after a trajectory change warms on t
     warming.anchor = 96000;
     warming.startQuantum = detail::quantumAt(from, warmSwitch);
     warming.primes = 10;
-    detail::decideReads(from, to, NodeClass::All, NodeClass::All, INT64_MIN);
-    detail::carryRateSources(from, to, NodeClass::All, NodeClass::All);
+    detail::carryPlan(from, to, NodeClass::All, NodeClass::All, INT64_MIN);
     detail::PlayerReader& r = node.launchReaders[2];
     CHECK_FALSE(r.previousLive);  // not the previous plan's reading: it switches after S
     CHECK(r.startQuantum == detail::quantumAt(to, warmSwitch));

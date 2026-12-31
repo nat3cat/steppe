@@ -1447,7 +1447,7 @@ TEST_CASE("retained timeline notes are released at a loop after adoption") {
     REQUIRE(detail::prepare(changed, session));
     for (auto& n : changed.nodes)
         if (n.id == tr) n.chain[static_cast<std::size_t>(n.noteTarget)].instance = nullptr;
-    detail::carryMix(next, changed, NodeClass::All);
+    detail::carryPlan(next, changed, NodeClass::All, NodeClass::All);
     for (const auto& n : changed.nodes)
         if (n.id == tr) CHECK(songNotes(n, 69) == 0);
     pool.find(synth)->stopProcessing();

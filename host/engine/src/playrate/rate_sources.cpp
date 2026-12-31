@@ -678,12 +678,12 @@ void handOver(Clip& old, Clip& clip, bool changed) SUPPLE_RT {
 }
 }  // namespace
 
-void carryRateSources(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
+void carryRateSources(Plan& to, NodeClass toClass, NodeClass fromClass,
                       const LoopRange* loop) SUPPLE_RT {
     const ReadSection reading(to.streams.reader.get());
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live) || !n.reads.clock) continue;
-        Node* const old = findNode(from, n.id);
+        Node* const old = n.was;
         // Launched audio's stretch converters, as the items'.
         if (!to.rateControlsChanged)
             carryLaunchReaders(*old, n);

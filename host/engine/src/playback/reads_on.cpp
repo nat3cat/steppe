@@ -289,16 +289,13 @@ void decideReads(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
         if (!inClass(toClass, n.live)) continue;
         ReadsOn& reads = n.reads;
         reads.clear();
-        Node* const old = findNode(from, n.id);
-        if (old && !inClass(fromClass, old->live)) continue;  // another executor ran it
+        if (n.changesHands) continue;  // another executor ran it
+        Node* const old = n.was;
         if (old) {
             reads.launch = launchIn(from, *old, to, n, reads.returned);
             for (std::size_t i = 0; i < n.takeChains.size(); ++i)
-                for (const TakeChain& was : old->takeChains)
-                    if (was.take == n.takeChains[i].take) {
-                        reads.chainMoved[i] = moved(n, n.takeChains[i], *old, was);
-                        break;
-                    }
+                if (const TakeChain& tc = n.takeChains[i]; tc.was)
+                    reads.chainMoved[i] = moved(n, tc, *old, *tc.was);
             reads.clock = clock;
             if (clock) decideConverters(from, to, *old, n, pos);
         }

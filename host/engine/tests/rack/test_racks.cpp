@@ -2458,7 +2458,7 @@ TEST_CASE("MIDI sends: voice storage follows the notes held at once, not the not
         REQUIRE(d::processBlock(plan, 0, 512));
         auto next = requireValue(d::compile(session, pool, 0, 512));
         REQUIRE(d::prepare(next, session));
-        d::carryMix(plan, next, NodeClass::All);
+        d::carryPlan(plan, next, NodeClass::All, NodeClass::All);
         const auto held = [](const d::Node& n) {
             return std::count_if(n.midiHeld.begin(), n.midiHeld.end(),
                                  [](const auto& v) { return v.high && !v.orphan; });

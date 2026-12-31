@@ -14,16 +14,14 @@ namespace supple::engine::detail {
 // a written address, including their key before harmony was applied.
 const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t id) SUPPLE_RT;
 
-// What `from`'s nodes of `fromClass`, which the executor ran, have come to goes on in those nodes
-// of `to` in `toClass` that are the same (matchPlans), and what changes on the way there is
-// smoothed. The renderer carries what it ran into the live region too, where the callback can go on
-// with it (Handover).
-void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
-void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT;
-// After it, with `from` left at frame `device`: what the streams of notes and controllers that play
-// on have told those that hear them, who hear then what an edit has changed of it
-// (StreamPast::mend).
-void carryPast(Plan& from, Plan& to, NodeClass toClass, std::int64_t device) SUPPLE_RT;
+// An executor that leaves `from` takes `to` over: what its nodes of `fromClass` have come to goes
+// on in those of `to` in `toClass` that are the same (matchPlans), with the audio that reads on
+// (decideReads), and what changes on the way there is smoothed. The renderer carries what it ran
+// into the live region too, where the callback can go on with it (Handover). `pos`: where the song
+// plays on from one plan to the other; INT64_MIN: it stands. `loop`: the one that the executor
+// applies to its timeline from its first window, or null when it cannot say (carryRateSources).
+void carryPlan(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
+               std::int64_t pos = INT64_MIN, const LoopRange* loop = nullptr) SUPPLE_RT;
 // The compile indexes a plan last, on the main thread (Plan::nodeIndex and
 // edgesBySource): matchPlans and findNode read it.
 void indexForCarry(Plan& p);

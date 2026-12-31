@@ -264,15 +264,9 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
         // delay lines, console state and plug-in state (not reset). Its share
         // of `next` is untouched until the handoff is published (adoptSettle).
         const NodeClass into = offers ? NodeClass::All : cls;
-        detail::decideReads(*previous, *next, into, cls, plays ? x.pos_ : INT64_MIN);
-        detail::carryRateSources(*previous, *next, into, cls, loop);
-        detail::carryMix(*previous, *next, into, cls);
-        detail::smoothItemChanges(*next, into);
+        detail::carryPlan(*previous, *next, into, cls, plays ? x.pos_ : INT64_MIN, loop);
         shared_.launch.joinFeeds(*next, cls, args.epoch, args.handsOff() ? x.stream_ : args.stream,
                                  x.wrappedAt_, args.handsOff() ? Side::Renderer : Side::Callback);
-        if (plays) {
-            detail::carryPast(*previous, *next, into, x.pos_);
-        }
     }
     if (next && args.handsOff()) next->hand.state = next->hand.launches = offers;
     if (next && args.executor == Executor::Live) shared_.launch.takeBackJoined(*next, args.epoch);

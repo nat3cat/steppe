@@ -1843,7 +1843,7 @@ TEST_CASE("mix banks: lane hold and latch carry across same-plan and recompiled 
     d::seedMix(q, &p, s, {});
     const std::uint64_t qBank0 = q.mix->publishedToken();
     d::publishMix(q, s, holds);
-    d::carryMix(p, q, NodeClass::All);
+    d::carryPlan(p, q, NodeClass::All, NodeClass::All);
     d::ParamLane& laneQ = laneOf(q);
     CHECK_FALSE(q.mix->tryRead(NodeClass::All, qBank0,
                                [&](const d::MixSlots::Bank&) { FAIL("stale read ran"); }));
@@ -1857,7 +1857,7 @@ TEST_CASE("mix banks: lane hold and latch carry across same-plan and recompiled 
     d::Plan r = buildPlan(s);
     d::seedMix(r, &q, s, {});
     d::publishMix(r, s, holds);
-    d::carryMix(q, r, NodeClass::All);
+    d::carryPlan(q, r, NodeClass::All, NodeClass::All);
     d::syncMix(r, NodeClass::All);
     d::ParamLane& laneR = laneOf(r);
     checkLane(laneR, false, true, 3u);
@@ -1877,7 +1877,7 @@ TEST_CASE("mix banks: lane hold and latch carry across same-plan and recompiled 
     d::Plan sPlan = buildPlan(sExtra);
     REQUIRE(sPlan.mix->laneEnvelopes != r.mix->laneEnvelopes);
     d::seedMix(sPlan, &r, sExtra, holds);
-    d::carryMix(r, sPlan, NodeClass::All);
+    d::carryPlan(r, sPlan, NodeClass::All, NodeClass::All);
     d::syncMix(sPlan, NodeClass::All);
     d::ParamLane& laneS = laneOf(sPlan);
     checkLane(laneS, true, true, 3u);
@@ -1889,7 +1889,7 @@ TEST_CASE("mix banks: lane hold and latch carry across same-plan and recompiled 
     laneS.latched = true;
     d::Plan tPlan = buildPlan(sExtra);
     d::seedMix(tPlan, &sPlan, sExtra, {});
-    d::carryMix(sPlan, tPlan, NodeClass::All);
+    d::carryPlan(sPlan, tPlan, NodeClass::All, NodeClass::All);
     d::syncMix(tPlan, NodeClass::All);
     checkLane(laneOf(tPlan), true, false, 4u);
 
@@ -1920,11 +1920,11 @@ TEST_CASE("mix banks: lane hold and latch carry across same-plan and recompiled 
     REQUIRE(d::findNode(liveReleased, w.m.a)->live);
     d::seedMix(liveReleased, &rendered, sLive, {});
     d::publishMix(liveReleased, sLive, holds);
-    d::carryMix(rendered, liveReleased, NodeClass::Rendered);
-    d::carryMix(rendered, liveReleased, NodeClass::Live, NodeClass::Rendered);
+    d::carryPlan(rendered, liveReleased, NodeClass::Rendered, NodeClass::Rendered);
+    d::carryPlan(rendered, liveReleased, NodeClass::Live, NodeClass::Rendered);
     d::syncMix(liveReleased, NodeClass::Rendered);
     CHECK(liveReleased.mix->seen(NodeClass::Live) == 0u);
-    d::carryMix(rendered, liveReleased, NodeClass::Live);
+    d::carryPlan(rendered, liveReleased, NodeClass::Live, NodeClass::Live);
     checkLane(laneOf(liveReleased), false, false, 1u);  // coherent before Live syncs
     d::syncMix(liveReleased, NodeClass::Live);
     checkLane(laneOf(liveReleased), false, true, 1u);
@@ -1932,10 +1932,10 @@ TEST_CASE("mix banks: lane hold and latch carry across same-plan and recompiled 
     // Rendered -> Live with continuing hold: latch survives across the handoff.
     d::Plan liveHeld = buildPlan(sLive);
     d::seedMix(liveHeld, &rendered, sLive, holds);
-    d::carryMix(rendered, liveHeld, NodeClass::Rendered);
-    d::carryMix(rendered, liveHeld, NodeClass::Live, NodeClass::Rendered);
+    d::carryPlan(rendered, liveHeld, NodeClass::Rendered, NodeClass::Rendered);
+    d::carryPlan(rendered, liveHeld, NodeClass::Live, NodeClass::Rendered);
     d::syncMix(liveHeld, NodeClass::Rendered);
-    d::carryMix(rendered, liveHeld, NodeClass::Live);
+    d::carryPlan(rendered, liveHeld, NodeClass::Live, NodeClass::Live);
     d::syncMix(liveHeld, NodeClass::Live);
     checkLane(laneOf(liveHeld), true, true, 0u);
 
@@ -1955,7 +1955,7 @@ TEST_CASE("mix banks: lane hold and latch carry across same-plan and recompiled 
     // Or the recompile's seed counts it.
     d::Plan v = buildPlan(s);
     d::seedMix(v, &u, s, holds, holds);
-    d::carryMix(u, v, NodeClass::All);
+    d::carryPlan(u, v, NodeClass::All, NodeClass::All);
     d::syncMix(v, NodeClass::All);
     checkLane(laneOf(v), false, true, 2u);
 }

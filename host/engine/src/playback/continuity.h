@@ -61,7 +61,7 @@ constexpr Goes becomes(const Boundary& at, bool elsewhere, bool live, bool heard
 
 // The nodes of `cls` in `p`, which their executor plays from `pos` on, cross a boundary: each is
 // located there, and keeps or forgets what it holds. `before`: the plan it ran until here, already
-// carried over (carryMix); null: it ran none. `resets`: set where the plug-in at that place of
+// carried over (carryPlan); null: it ran none. `resets`: set where the plug-in at that place of
 // `share`, the executor's own, is to be reset.
 void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, Plan* before,
            std::span<host::Instance* const> share = {}, std::span<bool> resets = {}) SUPPLE_RT;

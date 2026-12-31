@@ -13,8 +13,8 @@
 
 #include "engine_test_access.h"
 #include "launcher/clip_player_support.h"
+#include "playback/plan_carry.h"
 #include "playback/plan_compile.h"
-#include "playback/reads_on.h"
 #include "playrate/rate_sources.h"
 
 using namespace supple;
@@ -424,8 +424,7 @@ TEST_CASE("a take-FX clip's warm-up across a change of the trajectory" *
         warming.anchor = 96000;
         warming.startQuantum = detail::quantumAt(from, warmSwitch);
         warming.primes = 10;
-        detail::decideReads(from, to, NodeClass::All, NodeClass::All, INT64_MIN);
-        detail::carryRateSources(from, to, NodeClass::All, NodeClass::All);
+        detail::carryPlan(from, to, NodeClass::All, NodeClass::All, INT64_MIN);
         const int now = detail::playerOf(node, id("cl_3"));
         REQUIRE(now >= 0);
         const auto& pn = node.players[static_cast<std::size_t>(now)];

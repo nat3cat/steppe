@@ -7,6 +7,7 @@
 #include "launcher/clip_launch.h"
 #include "launcher/clip_player_support.h"
 #include "playback/plan_compile.h"
+#include "playback/plan_match.h"
 #include "playback/playing_rig.h"
 #include "playback/reads_on.h"
 #include "rack/rack_process.h"
@@ -269,6 +270,7 @@ TEST_CASE(
     REQUIRE(feed.launch.player == 0);
 
     d::Node& now = rackOf(after);
+    d::matchPlans(before, after, NodeClass::All, NodeClass::All);
     d::decideReads(before, after, NodeClass::All, NodeClass::All, 0);
     d::carryLaunch(old, now);
     const d::LaunchState& carried = now.rack->notes.at(0).launch;
