@@ -983,6 +983,9 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
             continue;
         }
         if (hand->hand.epoch > e) break;
+        // A count-in holds the song, but not the renderer, which plays on ahead of it: what it has
+        // rendered until the plan's frame is in the plan before.
+        if (!oldEpoch && callback().countHold_ && hand->hand.at > 0) return k;
         // (A new epoch that is not placed yet waits with it, liveRender.) What a plug-in still has
         // on its way goes with the plan, where the renderer runs the strip from then on.
         const bool cuts = !playing || !lx.ready_;

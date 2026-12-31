@@ -28,6 +28,27 @@ Song longSong() {
     return song;
 }
 
+// `session` with one more channel; `played`: the keyboard is heard through it, so that the callback
+// runs it and the renderer the rest.
+model::Session withChannel(const model::Session& session, bool played) {
+    model::EditTxn t(session, session.version + 1);
+    model::Track track;
+    track.name = "More";
+    track.parent = model::kMaster;
+    if (played) track.record.armed = true, track.record.monitor = model::Monitor::On;
+    const model::Id id = t.create(track);
+    t.modify<model::Track>(model::kMaster, [&](auto& master) { master.children.push_back(id); });
+    if (played) {
+        model::Route in;
+        in.from.midiDevice = "key";
+        in.to.track = id;
+        in.midi = model::MidiRouting{};
+        const model::Id route = t.create(in);
+        t.modify<model::Track>(id, [&](auto& of) { of.record.input = route; });
+    }
+    return t.commit().value();
+}
+
 }  // namespace
 
 TEST_CASE("playing from the middle of the song sounds as an offline render from there" *
@@ -161,6 +182,42 @@ TEST_CASE("a count-in in the middle of the song is silent, and the song begins a
         live.heard(at + 4000, want, 14000, 4000);
         live.engine.stop();
     }
+}
+
+TEST_CASE("an edit during a count-in leaves the song to begin after it" *
+          doctest::description("rt")) {
+    // The song is rendered ahead while the count is heard, and what an edit makes of it takes over
+    // some way in. It is not taken before the song has come there.
+    for (const double rate : {1.0, 1.25})
+        for (const bool played : {false, true}) {
+            Song song = longSong();
+            song.rate = rate;
+            const auto session = withChannel(songSession(song), played);
+            const auto want = rendered(session, 1.3, 2.3);
+            for (const EngineOptions& options : kBothExecutors) {
+                CAPTURE(rate);
+                CAPTURE(played);
+                CAPTURE(options.workers);
+                INFO(nameOf(options));
+                Playing live(session, options, 333, 60000);
+                live.engine.setMetronome(false, 0.0);
+                live.engine.seek(1.3);
+                live.engine.playCountIn(20000, 24000, 4);
+                live.run(8000);
+                if (options.anticipative) engine_fixture::settle(live.engine);
+                REQUIRE(live.engine.load(withChannel(session, false)));
+                // (Under a playrate the plan has its place, which the renderer may not reach yet.)
+                if (rate == 1.0) REQUIRE(live.engine.awaitPlan());
+                if (options.anticipative)
+                    CHECK(EngineTestAccess::latestPlan(live.engine).split == played);
+                live.run(32000);
+                const std::int64_t at = live.began();
+                CHECK(at >= 20000);
+                live.heard(at + 4000, want, 10000, 4000);
+                CHECK(live.engine.processErrors() == 0);
+                live.engine.stop();
+            }
+        }
 }
 
 TEST_CASE("a track that comes in while playing starts there, and one that plays on starts nothing" *
