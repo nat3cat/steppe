@@ -318,27 +318,23 @@ const clap_plugin_descriptor_t* badCurveDescriptor() {
 }
 
 const clap_plugin_descriptor_t* malformedSchemaDescriptor() {
-    static clap_plugin_descriptor_t descriptor = *gainDescriptor();
-    descriptor.id = "com.suppleaudio.test.malformed-schema";
-    descriptor.name = "Malformed Schema";
+    static const auto descriptor =
+        renamed(*gainDescriptor(), "com.suppleaudio.test.malformed-schema", "Malformed Schema");
     return &descriptor;
 }
 
 const clap_plugin_descriptor_t* contractDescriptor(bool missingValue) {
-    static clap_plugin_descriptor_t d[2] = {*gainDescriptor(), *gainDescriptor()};
-    d[0].id = "com.suppleaudio.test.semantic-id-mismatch";
-    d[0].name = "Semantic ID Mismatch";
-    d[1].id = "com.suppleaudio.test.missing-value";
-    d[1].name = "Missing Value";
+    static const clap_plugin_descriptor_t d[2] = {
+        renamed(*gainDescriptor(), "com.suppleaudio.test.semantic-id-mismatch",
+                "Semantic ID Mismatch"),
+        renamed(*gainDescriptor(), "com.suppleaudio.test.missing-value", "Missing Value")};
     return &d[missingValue ? 1 : 0];
 }
 
 const clap_plugin_descriptor_t* oversizedDescriptor(bool ports) {
-    static clap_plugin_descriptor_t descriptors[2] = {*gainDescriptor(), *gainDescriptor()};
-    descriptors[0].id = "com.suppleaudio.test.many-ports";
-    descriptors[0].name = "Too Many Ports";
-    descriptors[1].id = "com.suppleaudio.test.many-channels";
-    descriptors[1].name = "Too Many Channels";
+    static const clap_plugin_descriptor_t descriptors[2] = {
+        renamed(*gainDescriptor(), "com.suppleaudio.test.many-ports", "Too Many Ports"),
+        renamed(*gainDescriptor(), "com.suppleaudio.test.many-channels", "Too Many Channels")};
     return &descriptors[ports ? 0 : 1];
 }
 
