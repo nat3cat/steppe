@@ -311,3 +311,49 @@ TEST_CASE("a seek under a playrate: the live tracks wait for the plan of their s
     CHECK(rig.engine.processErrors() == 0);
     rig.engine.stop();
 }
+
+TEST_CASE("a playrate that comes right after a seek plays from there" *
+          doctest::description("rt")) {
+    // A seek made while no plan has a playrate has no plan of its own. A renderer that sees it only
+    // once the first plan with one is there must not wait for it.
+    const model::Session session =
+        heldNoteSession(true, model::Monitor::On, "com.suppleaudio.test.sine", 1.25);
+    struct Held {
+        std::atomic<bool> arrived{false}, goes{false};
+        void release() {
+            goes.store(true);
+            goes.notify_all();
+        }
+    } held;
+    using PassStep = EngineTestAccess::PassStep;
+    const EngineOptions options{.workers = 0};
+    engine_fixture::ManualRig rig{options,
+                                  {.sampleRate = 48000, .blockSize = 64, .midiInputs = true},
+                                  keyboard({}, 48000),
+                                  [&held](Engine& engine) {
+                                      EngineTestAccess::whileItMoves(
+                                          engine,
+                                          [](void* context, PassStep at) {
+                                              auto& h = *static_cast<Held*>(context);
+                                              if (at != PassStep::Begins || h.goes.load()) return;
+                                              h.arrived.store(true);
+                                              h.arrived.notify_all();
+                                              h.goes.wait(false);
+                                          },
+                                          nullptr, &held);
+                                  }};
+    held.arrived.wait(false);
+    rig.engine.seek(1.0);
+    const auto loaded = rig.engine.load(session);
+    held.release();
+    REQUIRE(loaded);
+    REQUIRE(rig.engine.awaitPlan(10));
+    rig.engine.play();
+    rig.backend.run(1);
+    runFrames(rig.engine, rig.backend, options, 6400, 64);
+    const auto at = rig.engine.transport().seconds;
+    CHECK(at > 1.0);
+    CHECK(at < 1.5);
+    CHECK(rig.engine.processErrors() == 0);
+    rig.engine.stop();
+}

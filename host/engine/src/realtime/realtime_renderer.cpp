@@ -433,8 +433,16 @@ bool Engine::Impl::RenderLoop::pickPlan() {
         if (!queuedRate_) plan_ = rx_.plan_;
     }
     // (Asked again: the first rate plan may have come since.)
-    return !scheduling() || control_.seekSeq == rx_.seekSeen_ ||
-           (plan_ && plan_->rateSeekSequence == control_.seekSeq);
+    if (!scheduling() || control_.seekSeq == rx_.seekSeen_ ||
+        (plan_ && plan_->rateSeekSequence == control_.seekSeq))
+        return true;
+    // A seek made while no plan had a playrate has none of its own, and one made since for where it
+    // went is the next here. The renderer goes there first and takes that one in its next pass.
+    if (!queuedRate_ || plan_->rateSeekSequence != 0 || plan_->handEpoch != control_.epoch)
+        return false;
+    plan_ = rx_.plan_;
+    queuedRate_ = false;
+    return true;
 }
 
 bool Engine::Impl::RenderLoop::adoptable() {
