@@ -225,25 +225,37 @@ void dumpEvents(Dump& d, std::string_view a, const std::vector<TimedEvent>& even
     }
 }
 
+// Whether a struct has fields of its own beside those of its bases, which the dump decomposes.
+struct Anything {
+    template <class T>
+    operator T() const;
+};
+template <class T, class... Bases>
+concept OnlyBases = !requires { T{Bases{}..., Anything{}}; };
+
 void dumpStage(Dump& d, std::string_view a, const Stage& st) {
-    [[maybe_unused]] const auto& [was, elsewhere, runs, rackMidiBase, busPart, busMerge, busLive,
-                                  dryThrough, told, toldResets, toldActivations, reached, joins,
-                                  hears, busBase, busHeld, busControllers, instance, fx, lanes,
-                                  returns, laneModRoutes, laneSlot, mods, modRoutes, modEvents,
-                                  modHeard, modEpoch, modRunStart, modArrives, bypass, instrument,
-                                  autoBypassOnSilence, sleeping, processed, toldSong, songNext,
-                                  slept, faultCleared, badInput, inputLatency, rateLive, wet,
-                                  stageLevels, takenOut, latency, reported, activation, dry, out,
-                                  keyed, keyChannels, key, keyMore, keyGone, keyPtr, inPin, outPin,
-                                  inPins, outPins, unpinnedHint, inMore, inPtr, keyPins, pinned,
-                                  chanDelay, pinBuf, auxOutPin, wetOuts, auxOut, auxOutPtr,
-                                  auxWritten, blockEvents, voices, pendingVoices, noteSources,
-                                  noteSourceIndex, turns, sourceIds, nextNoteId, ownNoteIds,
+    static_assert(OnlyBases<Stage, StagePlan, StageSent, StageRunning>);
+    [[maybe_unused]] const auto& [was, elsewhere, runs, rackMidiBase, busPart, busMerge, dryThrough,
+                                  joins, hears, busBase, busHeld, instance, fx, lanes, returns,
+                                  laneModRoutes, laneSlot, mods, modRoutes, modEvents, bypass,
+                                  instrument, autoBypassOnSilence, processed, faultCleared,
+                                  inputLatency, rateLive, wet, stageLevels, takenOut, latency,
+                                  reported, dry, out, keyed, keyChannels, key, keyMore, keyGone,
+                                  keyPtr, inPin, outPin, inPins, outPins, unpinnedHint, inMore,
+                                  inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin, wetOuts,
+                                  auxOut, auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
+                                  noteSources, noteSourceIndex, turns, sourceIds, ownNoteIds,
                                   releases, voiceDropped, modDeferred, outStorage, outEvents,
-                                  blocks, openGesture, openGestures, pdcIgnore, parallel, group,
-                                  groupEnd, before, branch, groupChannels, steps, arrives, enters,
-                                  lacks, letsGo, leaves, groupIn, groupOut, os, osPad, osIn, osKey,
-                                  osOut, osInPtr, osKeyPtr, osOutPtr] = st;
+                                  pdcIgnore, parallel, group, groupEnd, before, branch,
+                                  groupChannels, steps, arrives, enters, lacks, groupIn, groupOut,
+                                  os, osPad, osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] =
+        static_cast<const StagePlan&>(st);
+    [[maybe_unused]] const auto& [modHeard, modEpoch, modRunStart, modArrives, blocks, openGesture,
+                                  openGestures] = static_cast<const StageSent&>(st);
+    [[maybe_unused]] const auto& [told, toldResets, toldActivations, reached, activation,
+                                  nextNoteId, busLive, busControllers, letsGo, leaves, sleeping,
+                                  toldSong, songNext, slept, badInput] =
+        static_cast<const StageRunning&>(st);
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -295,8 +307,11 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "rateLive", st.rateLive);
     d.put(a, "wet", st.wet);
     // Where the wet level and the bypass are is runtime state.
-    [[maybe_unused]] const auto& [wetCurve, bypassCurve, holdWet, holdBypass, level, gate, from, to,
-                                  left, behind, returned, moving, levels, gates] = st.levels;
+    static_assert(OnlyBases<StageLevels, StageCurves, StagePlace>);
+    const auto& [wetCurve, bypassCurve, holdWet, holdBypass, moving, levels, gates] =
+        static_cast<const StageCurves&>(st.levels);
+    [[maybe_unused]] const auto& [level, gate, from, to, left, behind, returned] =
+        static_cast<const StagePlace&>(st.levels);
     dumpAutomation(d, at(a, "hostWet"), wetCurve);
     dumpAutomation(d, at(a, "hostBypass"), bypassCurve);
     d.put(a, "hostHeld", std::array{holdWet, holdBypass});
@@ -396,11 +411,13 @@ void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
 }
 
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
-    [[maybe_unused]] const auto& [item, take, was, level, start, end, latency, clip, events,
-                                  inputNext, chase, chasing, past, noteTarget, held, chain, volume,
-                                  pan, mute, buf, more, active, ends, asks, refused, clipChain,
-                                  player, delay, delayAt, inputPlayer, inputAnchor, inputUnanchored,
-                                  inputSteps, clipReader, clipWarm] = tc;
+    static_assert(OnlyBases<TakeChain, TakePlan, TakeRunning>);
+    [[maybe_unused]] const auto& [item, take, was, level, start, end, latency, clip, events, chase,
+                                  chasing, past, noteTarget, chain, volume, pan, mute, buf, more,
+                                  asks, refused, clipChain, player, delay, delayAt, inputSteps,
+                                  clipReader, clipWarm] = static_cast<const TakePlan&>(tc);
+    [[maybe_unused]] const auto& [active, inputNext, held, ends, inputPlayer, inputAnchor,
+                                  inputUnanchored] = static_cast<const TakeRunning&>(tc);
     d.put(a, "item", tc.item);
     d.put(a, "take", tc.take);
     d.put(a, "span", std::array{tc.start, tc.end});
@@ -573,38 +590,41 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
 }
 
 void dumpNode(Dump& d, std::string_view a, const Node& n) {
+    static_assert(OnlyBases<Node, NodePlan, NodeRunning>);
     [[maybe_unused]] const auto& [routedMidi, midiStage, midiPreFx, midiPostFx, midiSortScratch,
                                   midiPreTimeline, midiPostTimeline, midiInstrument, midiChain,
                                   midiBus, midiBusNext, midiBusGen, midiBusStages, midiBusOn,
                                   midiBusVoices, midiPostHeld, midiPostBefore, midiBusRemap,
                                   midiOldPool, midiPostBurst, midiPostWindow, midiOrder, midiHeld,
                                   midiBefore, midiFree, midiInput, midiRouted, midiRemap,
-                                  midiLiveBase, midiRoutedBase, midiLeft, midiTakeSources,
-                                  midiEpoch, midiDropped, midiEventRate, midiBurst, midiWindow,
-                                  midiReleaseTimeline, midiSends, hardwareMidiSource, past,
-                                  pastRoom, postReached, postJoins, id, was, changesHands, gone,
-                                  goneEncoded, goneIn, recordedAs, rack, rackOuts, rackIns,
+                                  midiLiveBase, midiRoutedBase, midiTakeSources, midiDropped,
+                                  midiEventRate, midiBurst, midiWindow, midiReleaseTimeline,
+                                  midiSends, hardwareMidiSource, past, pastRoom, postJoins, id, was,
+                                  changesHands, gone, goneIn, recordedAs, rack, rackOuts, rackIns,
                                   rackStages, freeze, frozenAudio, auxCount, aux, in, sends, out,
                                   modIn, mixMods, modVolume, modPan, modWidth, chain, inputChain,
                                   recordInputs, recordRack, inputLatency, inputBuf, inputMore,
                                   inputMoreDelay, latIn, latChain, timelineShift, sum, preFx,
                                   preFader, post, postKey, preFxMore, rackInput, events, nextEvent,
-                                  chase, chasing, held, releaseHeld, releaseLive, releaseSong,
-                                  controls, ownControls, clips, beside, takeChains, players,
+                                  chase, chasing, ownControls, clips, beside, takeChains, players,
                                   retiring, launch, launchUndos, launchLead, launchReturned,
                                   skipLive, launchFadeFrames, arrangementGain, arrangementGains,
                                   launchBuf, launchReaders, launchSpares, launchWarm, clipVoices,
                                   clipWindow, postItems, itemShift, items, mix, silent, dropItems,
-                                  heard, wasHeard, chainEnd, inputEnd, printSteps, cutsItems,
-                                  itemTails, itemSteps, readsAnew, sounding, noteTarget, volumeDb,
-                                  pan, staticGain, panSettings, panCache, type, mute, master,
-                                  decodeInput, phaseInvert, mono, utility, soloSilenced, postKeyed,
-                                  postLinked, stageSlot, decoder, encoder, fader, keyEncoder,
-                                  keyFader, monitorInputs, tapeAuto, midiIn, liveHeld, live,
+                                  heard, chainEnd, inputEnd, printSteps, cutsItems, readsAnew,
+                                  sounding, noteTarget, volumeDb, pan, staticGain, panSettings,
+                                  panCache, type, mute, master, decodeInput, phaseInvert, mono,
+                                  soloSilenced, postKeyed, postLinked, stageSlot, decoder, encoder,
+                                  keyEncoder, monitorInputs, tapeAuto, midiIn, liveHeld, live,
                                   autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
                                   autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
-                                  holdPanBoost, holdVolume, holdPan, vcas, postLink, played,
-                                  meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
+                                  holdPanBoost, holdVolume, holdPan, vcas, postLink, meterSlot,
+                                  meterGeneration, meterPeak, meterSumSq] =
+        static_cast<const NodePlan&>(n);
+    [[maybe_unused]] const auto& [wasHeard, held, releaseHeld, releaseLive, releaseSong, controls,
+                                  midiEpoch, midiLeft, postReached, fader, keyFader, utility,
+                                  goneEncoded, itemTails, itemSteps, played] =
+        static_cast<const NodeRunning&>(n);
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);
@@ -779,6 +799,7 @@ void dumpModEdge(Dump& d, std::string_view a, const ModEdge& e) {
 }
 
 void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
+    static_assert(OnlyBases<Edge, EdgePlan, EdgeRunning>);
     [[maybe_unused]] const auto& [was, brings, goesOn, from, to, fromId, route, stage, tap,
                                   volumeDb, pan, staticGain, source, panCache, mono, invert, mapped,
                                   map, autoVolume, autoPan, autoMute, vcas, stripWidth,
@@ -786,15 +807,16 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
                                   stripMute, encode, followPan, muted, holdVolume, holdPan,
                                   holdStripVolume, holdStripPan, holdStripWidth, holdStripPanLeft,
                                   holdStripPanRight, holdStripPanBoost, encoder, fader, encoded,
-                                  delay, cutsHere, tails, late, restartsHere, restartTails, keyMark,
-                                  auxLinks, auxOnly, auxTmp, linkGain, linkFader, rackIn, rackOut,
-                                  rackLatency, rackSend, homeMute, homeSilenced, rackHome,
-                                  modVolume, midi, rackNotes, midiNotes, midiFrom, midiTo,
-                                  midiSourceBase, midiQueue, midiHead, midiCount, midiClock,
-                                  midiVoices, midiAddresses, midiReconcile, midiNextVoice,
-                                  midiEpoch, midiStarted, midiRelease, midiMuted, midiSilent,
-                                  midiCame, midiMoved, midiPlayed, midiValues, frontier, ring,
-                                  frontierBuf] = e;
+                                  delay, cutsHere, late, restartsHere, auxLinks, auxOnly, auxTmp,
+                                  linkGain, linkFader, rackIn, rackOut, rackLatency, rackSend,
+                                  homeMute, homeSilenced, rackHome, modVolume, midi, rackNotes,
+                                  midiNotes, midiFrom, midiTo, midiSourceBase, midiQueue, midiHead,
+                                  midiCount, midiVoices, midiAddresses, midiReconcile, midiRelease,
+                                  midiSilent, frontier, ring, frontierBuf] =
+        static_cast<const EdgePlan&>(e);
+    [[maybe_unused]] const auto& [tails, restartTails, keyMark, midiClock, midiNextVoice, midiEpoch,
+                                  midiStarted, midiMuted, midiCame, midiMoved, midiPlayed,
+                                  midiValues] = static_cast<const EdgeRunning&>(e);
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
     d.put(a, "fromId", e.fromId);

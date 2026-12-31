@@ -103,7 +103,6 @@ void carryInEdges(Plan& to, Node& n, Plan& from, NodeClass fromClass) SUPPLE_RT 
                          : (inClass(fromClass, false) && from.ran[0]) ||
                                (inClass(fromClass, true) && from.ran[1]);
     if (old) {
-        n.goneEncoded = old->goneEncoded;
         carrySteps(n.gone, old->gone);
         for (Stage& st : n.chain)
             if (st.was) carrySteps(st.keyGone, st.was->keyGone);
@@ -123,22 +122,20 @@ void carryInEdges(Plan& to, Node& n, Plan& from, NodeClass fromClass) SUPPLE_RT 
                               };
     for (const std::size_t ei : n.in) {
         Edge& edge = to.edges[ei];
-        if (edge.midi) continue;
         if (edge.brings < Edge::Brings::Otherwise) {
             // (One from a strip that is new too starts with it.)
-            if (ran) begin(to, edge, elsewhere(edge));
+            if (ran && !edge.midi) begin(to, edge, elsewhere(edge));
             continue;
         }
         Edge& was = *edge.was;
-        edge.tails = was.tails;
+        static_cast<EdgeRunning&>(edge) = was;
+        if (edge.midi) continue;  // the rest in carryRackMidi
         for (std::size_t c = 0; c < 2; ++c) {
             // (What the renderer brings fades by a clock of its own, CutFade.)
             if ((to.split && edge.frontier) != (from.split && was.frontier))
                 edge.tails[c].changeClock(FadingStep::framesAt(to.rate));
             moveFade(edge, was, edge.tails[c], was.restartTails[c].last);
         }
-        edge.restartTails = was.restartTails;
-        edge.keyMark = was.keyMark;
         const bool longer = edge.delay.length != was.delay.length;
         const std::int64_t silent = carryWaiting(edge.delay, was.delay);
         const bool alike = edge.brings == Edge::Brings::Alike;
@@ -384,9 +381,8 @@ bool passes(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
 void carryTakeChain(TakeChain& tc, bool moved, double rate) SUPPLE_RT {
     using Enters = Stage::Enters;
     using Runs = Stage::Runs;
-    const TakeChain& otc = *tc.was;
     auto& chain = tc.chain;
-    const auto& was = otc.chain;
+    const auto& was = tc.was->chain;
     // From the last one on. What comes behind it needs `needed` frames of what it plays before the
     // next block, which take it as many more as it holds back.
     std::int64_t needed = 0, behind = tc.latency;
@@ -434,7 +430,6 @@ void carryTakeChain(TakeChain& tc, bool moved, double rate) SUPPLE_RT {
         for (std::size_t k = first; k < end && !otherwise; ++k)
             otherwise = chain[k].was != &was[at + (k - first)] || chain[k].runs != Runs::Alike;
     }
-    tc.ends = otc.ends;
     if (otherwise || fed != was.size())
         for (RestartTail& tail : tc.ends) tail.restart(rate, true);
 }

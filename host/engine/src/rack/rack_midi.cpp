@@ -1311,7 +1311,6 @@ namespace {
 // for the send that delivered them (carryEdge), else end as orphans.
 void carryPool(Node& node) SUPPLE_RT {
     const Node& old = *node.was;
-    node.midiEpoch = old.midiEpoch;
     auto& pool = node.midiHeld;
     auto place = [&](std::size_t from, std::size_t to) {
         auto v = old.midiHeld[from];
@@ -1367,7 +1366,6 @@ void carryBus(Node& node) SUPPLE_RT {
         const Stage* const os = st.was;
         if (!st.instance || st.runs == Stage::Runs::Anew || os->busHeld.size() != st.busHeld.size())
             continue;
-        st.busControllers = os->busControllers;
         std::copy(os->busHeld.begin(), os->busHeld.end(), st.busHeld.begin());
         if (node.midiBusRemap.size() < node.midiBusRemap.capacity())
             node.midiBusRemap.emplace_back(os->busBase, st.busBase);
@@ -1409,8 +1407,6 @@ void carryEdge(Plan& to, Edge& edge, const Plan& from) SUPPLE_RT {
         const int now = post ? remapBus(source, v) : remapSlot(source, v);
         return now < 0 && waits(v) ? v : now;
     };
-    edge.midiNextVoice = old.midiNextVoice;
-    edge.midiClock = old.midiClock;
     edge.midiAddresses.clear();
     for (std::size_t i = 0; i < old.midiVoices.size(); ++i) {
         const auto& v = old.midiVoices[i];
@@ -1458,8 +1454,6 @@ void carryEdge(Plan& to, Edge& edge, const Plan& from) SUPPLE_RT {
         edge.midiQueue[edge.midiCount++] = pending;
     }
     edge.midiReconcile = bool(target.rack);
-    edge.midiStarted = old.midiStarted;
-    edge.midiCame = old.midiCame;
     edge.midiRelease = !compatible;
 }
 
@@ -1473,7 +1467,6 @@ void carryMoved(Plan& to, Node& node, const Plan& from) SUPPLE_RT {
                 if (feed.id == id) return &feed;
         return nullptr;
     };
-    node.midiLeft = old.midiLeft;
     if (old.rack)
         for (const NotesFeed& was : old.rack->notes)
             if (NotesFeed* const feed = feedOf(was.id)) feed->left = was.left;
@@ -1496,14 +1489,9 @@ void carryMoved(Plan& to, Node& node, const Plan& from) SUPPLE_RT {
     for (const std::size_t ei : node.in) {
         Edge& edge = to.edges[ei];
         if (!edge.midi || !edge.was) continue;
-        const Edge& was = *edge.was;
         const std::uint64_t epoch = epochOf(to.nodes[edge.from]);
-        edge.midiValues = was.midiValues;
-        edge.midiMoved = was.midiMoved;
-        edge.midiPlayed = was.midiPlayed;
-        edge.midiMuted = was.midiMuted;
         // (Where the source has begun afresh since, the send still has to end what it had.)
-        edge.midiEpoch = was.midiEpoch == epochOf(from.nodes[was.from]) ? epoch : epoch - 1;
+        edge.midiEpoch = edge.midiEpoch == epochOf(from.nodes[edge.was->from]) ? epoch : epoch - 1;
         edge.midiRelease = edge.midiRelease || edge.brings != Edge::Brings::Alike;
     }
 }

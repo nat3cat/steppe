@@ -53,7 +53,9 @@ using model::Session;
 
 struct RackNode;  // rack_node.h
 
-struct Edge {
+struct Edge;
+// What the plan has made of it, with the buffers, the delays and what waits in them.
+struct EdgePlan {
     // In an adoption (matchPlans): the edge of the plan before that brought the same signal, by the
     // same route from the same tap, and what becomes of it where this one goes. A MIDI send's is
     // the one between the same ends, by the same route or by one that is gone.
@@ -111,10 +113,11 @@ struct Edge {
     VcaControls vcas;
     Automation stripWidth, stripPanLeft, stripPanRight, stripPanBoost;
     Automation stripVolume, stripPan, stripMute;  // private copies: source-owned
-    static constexpr Automation Edge::* kCurves[] = {
-        &Edge::autoVolume, &Edge::autoPan,      &Edge::autoMute,      &Edge::stripVolume,
-        &Edge::stripWidth, &Edge::stripPanLeft, &Edge::stripPanRight, &Edge::stripPanBoost,
-        &Edge::stripPan,   &Edge::stripMute};
+    static constexpr Automation EdgePlan::* kCurves[] = {
+        &EdgePlan::autoVolume,    &EdgePlan::autoPan,       &EdgePlan::autoMute,
+        &EdgePlan::stripVolume,   &EdgePlan::stripWidth,    &EdgePlan::stripPanLeft,
+        &EdgePlan::stripPanRight, &EdgePlan::stripPanBoost, &EdgePlan::stripPan,
+        &EdgePlan::stripMute};
     template <class F>
     void eachCurve(F&& f) SUPPLE_RT {
         for (const auto curve : kCurves) f(this->*curve);
@@ -151,16 +154,10 @@ struct Edge {
     // reaches (compileLiveRegion): a transport cut fades what plays here, where it can
     // still be told from the input.
     bool cutsHere = false;
-    std::array<CutTail, 2> tails{};
     std::int64_t late = 0;  // how far behind the song what it brings gets here
     // From a rack someone is heard through: it has no fade of its own where a
     // cut starts it afresh.
     bool restartsHere = false;
-    // Where a new plan or a restart changes what the edge brings, the step is
-    // taken off here (carryMix, smoothRestart).
-    std::array<RestartTail, 2> restartTails{};
-    // LevelMark of a key route, whose level has no ramp of its own; 0: it has not played.
-    std::uint64_t keyMark = 0;
     // Channel pairs that touch a strip's auxiliary channels (0-based channels:
     // 0/1 the main pair): linear, at the route's level, mute and polarity, but
     // not panned. A source's auxiliary channel is read after its chain; a main
@@ -204,7 +201,7 @@ struct Edge {
     // (Node::midiInput).
     bool midi = false;
     int rackNotes = -1, midiNotes = -1, midiFrom = 0, midiTo = 0, midiSourceBase = 0;
-    // `sample` counts by `midiClock`, not by the song, which a loop or a seek
+    // `sample` counts by `midiClock` (EdgeRunning), not by the song, which a loop or a seek
     // takes back while an event is still on its way.
     struct MidiPending {
         static constexpr int kSongs = -2;  // no voice, as -1: a controller of the song's
@@ -220,27 +217,42 @@ struct Edge {
     };
     std::vector<MidiPending> midiQueue;
     std::size_t midiHead = 0, midiCount = 0;
-    std::int64_t midiClock = 0;  // the frames it has played: what waits is due by this count
     std::vector<MidiVoice> midiVoices;
     std::vector<int> midiAddresses;  // adoption: the delivered ones, for a Notes destination
-    bool midiReconcile = false;
-    std::uint32_t midiNextVoice = 0;
-    std::uint64_t midiEpoch = 0;
-    bool midiStarted = false, midiRelease = false, midiMuted = false;
+    bool midiReconcile = false, midiRelease = false;
     bool midiSilent = false;  // muted at the frame that is being played
-    bool midiCame = false;    // something of its source has come through it since it started
-    // What this send has moved away from rest at its target, and what of it the player moved whom
-    // its source is heard through. A mute lets go of it.
-    RestingControllers::Marks midiMoved{}, midiPlayed{};
-    RestingValues midiValues;  // where what came leaves them, muted or not
     // A frontier edge (anticipative source, live target): its source's tap
     // arrives through a ring, and the callback copies it here for the target.
     bool frontier = false;
     std::size_t ring = 0;  // index into Plan::frontierRings
     Stereo frontierBuf;
 };
+// How far it has come while it played, where it ends. (Its source's executor runs its encoder and
+// its faders.)
+struct EdgeRunning {
+    std::array<CutTail, 2> tails{};  // where it cuts here
+    // Where a new plan or a restart changes what the edge brings, the step is
+    // taken off here (carryMix, smoothRestart).
+    std::array<RestartTail, 2> restartTails{};
+    // LevelMark of a key route, whose level has no ramp of its own; 0: it has not played.
+    std::uint64_t keyMark = 0;
+    // A MIDI send's: the frames it has played, by which what waits is due; the number of the next
+    // note that it delivers; its source's epoch.
+    std::int64_t midiClock = 0;
+    std::uint32_t midiNextVoice = 0;
+    std::uint64_t midiEpoch = 0;
+    bool midiStarted = false, midiMuted = false;
+    bool midiCame = false;  // something of its source has come through it since it started
+    // What this send has moved away from rest at its target, and what of it the player moved whom
+    // its source is heard through. A mute lets go of it.
+    RestingControllers::Marks midiMoved{}, midiPlayed{};
+    RestingValues midiValues;  // where what came leaves them, muted or not
+};
+struct Edge : EdgePlan, EdgeRunning {};  // no fields here, as Stage
 
-struct Node {
+struct Node;
+// What the plan has made of it, with the buffers and what has room of its own.
+struct NodePlan {
     // Note Out events actually delivered this block, also without an instrument.
     // Capacity is fixed in prepareRackMidi; only this node's executor writes it.
     std::vector<RoutedMidiEvent> routedMidi;
@@ -278,9 +290,7 @@ struct Node {
     std::vector<MidiRoutedInput> midiRouted;     // routed input -> its delivered note
     std::vector<std::pair<std::int32_t, std::int32_t>> midiRemap;  // adoption: old -> new slot
     std::int32_t midiLiveBase = 0, midiRoutedBase = 0;
-    RestingControllers::Marks midiLeft{};  // adoption: what the sends that are gone had moved
     std::vector<bool> midiTakeSources;
-    std::uint64_t midiEpoch = 1;
     std::uint64_t midiDropped = 0;  // notes or events past a prepared capacity
     // Bounds on its MIDI stream for the sends that read it: the song's events
     // at one frame, those that come a block at a time (someone plays them, or a
@@ -292,7 +302,7 @@ struct Node {
     // can be, with what those that send to it hold.
     StreamPast past;
     std::size_t pastRoom = 0;
-    bool postReached = false, postJoins = false;
+    bool postJoins = false;
 
     Id id;  // a track's, or a rack's (rk_*)
     // In an adoption (matchPlans): the node of the plan before that it goes on from. Null: it is
@@ -301,9 +311,8 @@ struct Node {
     bool changesHands = false;
     // What edges that a new plan lacks last brought here, fading out: `gone` with the inputs of
     // each channel of the strip, before the decode for the pair of those that are encoded
-    // (`goneEncoded`), and `goneIn` for each In module of a rack.
+    // (NodeRunning::goneEncoded), and `goneIn` for each In module of a rack.
     std::vector<FadingStep> gone;
-    std::array<FadingStep, 2> goneEncoded{};
     std::vector<std::array<FadingStep, 2>> goneIn;
     // What the recording under way calls the track; none if it is another that it means by this id.
     std::optional<Id> recordedAs;
@@ -383,15 +392,6 @@ struct Node {
     std::size_t nextEvent = 0;
     ChaseIndex chase;    // over its events
     ChaseState chasing;  // the starts of its stream, the timeline's or a launched clip's
-    // Notes delivered and not yet ended, per MIDI channel and key; a loop
-    // wrap ends them (note-offs at the start of the next block).
-    std::array<std::uint8_t, 16 * 128> held{};
-    bool releaseHeld = false;
-    bool releaseLive = false;  // the device's notes end (its input is no longer heard)
-    // A cut the strip plays through (`heard`): the song's notes end at the
-    // start of the next block, and the controllers it moved go back.
-    bool releaseSong = false;
-    PlayerControls controls;
     OwnControllers ownControls;
     std::vector<Clip> clips;
     // On a playrate plan, what is read only to go on into: what the items that play a print are
@@ -470,10 +470,6 @@ struct Node {
     // someone playing: a transport cut leaves its plug-ins or modules, notes and
     // delays alone (becomes()).
     bool heard = false;
-    // It has run that way: what it holds is what somebody has been heard through. Until then it is
-    // the song's alone, which a cut ends as it does elsewhere (ringsOn).
-    bool wasHeard = false;
-    bool ringsOn() const SUPPLE_RT { return heard && wasHeard; }
     // Each channel where its chain ends (Stage::steps, for what comes after it), where its input
     // chain does, and of what it plays in the end, its chain's sound or its print.
     std::vector<ChainStep> chainEnd, inputEnd;
@@ -481,11 +477,7 @@ struct Node {
     // Then a cut fades its own items and launched clips before they join
     // (Edge::cutsHere).
     bool cutsItems = false;
-    std::array<CutTail, 2> itemTails{};
-    // Where a new plan plays other audio at the playhead, the step this leaves in what the items
-    // and the launched clip add is taken off here (smoothItemChanges).
-    std::array<RestartTail, 2> itemSteps{};
-    bool readsAnew = false;              // or plays it through another converter (carryRateSources)
+    bool readsAnew = false;              // it plays it through another converter (carryRateSources)
     std::vector<SoundingItem> sounding;  // room for each of them, there
     int noteTarget = -1;                 // chain index receiving note events
     double volumeDb = 0.0, pan = 0.0;
@@ -495,15 +487,11 @@ struct Node {
     model::StripType type = model::StripType::Channel;
     bool mute = false, master = false, decodeInput = false;
     bool phaseInvert = false, mono = false;
-    UtilityControl utility;
     bool soloSilenced = false;
     bool postKeyed = false, postLinked = false;  // who reads postKey and postLink
     std::uint32_t stageSlot = 0;  // its first stage's MixSlots::stages entry (forEachStage order)
     ConsoleDecode decoder;
-    ConsoleEncode encoder;
-    FaderControl fader;
-    ConsoleEncode keyEncoder;
-    FaderControl keyFader;  // mute/fader/pan without audible-send solo suppression
+    ConsoleEncode encoder, keyEncoder;
     // Input monitoring: the device inputs this track hears (0-based; one = mono
     // to both sides), and whether it is live (monitors, or is fed by a node
     // that does).
@@ -521,9 +509,10 @@ struct Node {
     bool live = false;
     Automation autoVolume, autoPan, autoMute;
     Automation autoWidth, autoPanLeft, autoPanRight, autoPanBoost;
-    static constexpr Automation Node::* kCurves[] = {
-        &Node::autoVolume,   &Node::autoPan,      &Node::autoWidth, &Node::autoPanLeft,
-        &Node::autoPanRight, &Node::autoPanBoost, &Node::autoMute};
+    static constexpr Automation NodePlan::* kCurves[] = {
+        &NodePlan::autoVolume,  &NodePlan::autoPan,      &NodePlan::autoWidth,
+        &NodePlan::autoPanLeft, &NodePlan::autoPanRight, &NodePlan::autoPanBoost,
+        &NodePlan::autoMute};
     template <class F>
     void eachCurve(F&& f) SUPPLE_RT {
         for (const auto curve : kCurves) f(this->*curve);
@@ -540,8 +529,6 @@ struct Node {
     // The main pair behind the fader as links take it (Edge::auxLinks): at the level of
     // `keyFader`, before pan and encode. A master's with its items.
     Stereo postLink;
-    // A master's last frame, as the device's channels take it.
-    std::array<float, 2> played{};
     // Metering (realtime.md): the bank slot this strip's post signal
     // is measured into (0xFFFF: unmetered), and the last block's measurements,
     // written by processNode on whichever executor processed it.
@@ -549,6 +536,36 @@ struct Node {
     std::uint64_t meterGeneration = 0;
     float meterPeak[2] = {0.0f, 0.0f};
     float meterSumSq[2] = {0.0f, 0.0f};
+};
+// How far it has come while it played.
+struct NodeRunning {
+    // It has run heard (Node::heard): what it holds is what somebody has been heard through. Until
+    // then it is the song's alone, which a cut ends as it does elsewhere (ringsOn).
+    bool wasHeard = false;
+    // Notes delivered and not yet ended, per MIDI channel and key; a loop
+    // wrap ends them (note-offs at the start of the next block).
+    std::array<std::uint8_t, 16 * 128> held{};
+    bool releaseHeld = false;
+    bool releaseLive = false;  // the device's notes end (its input is no longer heard)
+    // A cut the strip plays through (`heard`): the song's notes end at the
+    // start of the next block, and the controllers it moved go back.
+    bool releaseSong = false;
+    PlayerControls controls;
+    std::uint64_t midiEpoch = 1;
+    RestingControllers::Marks midiLeft{};  // what the sends that a new plan lacks had moved
+    bool postReached = false;              // its stream reaches what follows the chain
+    FaderControl fader;
+    FaderControl keyFader;  // mute/fader/pan without audible-send solo suppression
+    UtilityControl utility;
+    std::array<FadingStep, 2> goneEncoded{};  // NodePlan::gone
+    std::array<CutTail, 2> itemTails{};       // where it cuts its items
+    // Where a new plan plays other audio at the playhead, the step this leaves in what the items
+    // and the launched clip add is taken off here (smoothItemChanges).
+    std::array<RestartTail, 2> itemSteps{};
+    std::array<float, 2> played{};  // a master's last frame, as the device's channels take it
+};
+struct Node : NodePlan, NodeRunning {  // no fields here, as Stage
+    bool ringsOn() const SUPPLE_RT { return heard && wasHeard; }
 };
 
 // Every stage of a node: its chain's, then its take chains'.

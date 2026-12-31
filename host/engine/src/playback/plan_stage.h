@@ -28,9 +28,15 @@ namespace supple::engine::detail {
 // it, to its envelope's curve, which is heard at the stage's output. They are two fades and stay
 // two, so that whatever moves one of them, or stops moving it, goes on from where it is. Neither
 // gets anywhere sooner than in Plan::smoothFrames: a step does not click.
-struct StageLevels {
+struct StageCurves {
     Automation wet, bypass;  // in percent, and on from 0.5
     bool holdWet = false, holdBypass = false;
+    // Whether they move in this block: then `levels` and `gates` have them frame by frame, else
+    // `level` and `gate` are all of it.
+    bool moving = false;
+    std::vector<float> levels, gates;
+};
+struct StagePlace {
     // Where they are after the last block, 0..1; -1: at their next value at once.
     double level = -1.0, gate = -1.0;
     // The way to a wet level that was set: a hand's steps are further apart than its frames, so
@@ -41,11 +47,8 @@ struct StageLevels {
     // Until then its gate stays shut.
     std::int64_t behind = 0;
     std::uint32_t returns = 0;  // host::Instance::returns() as it was last seen
-    // Whether they move in this block: then `levels` and `gates` have them frame by frame, else
-    // `level` and `gate` are all of it.
-    bool moving = false;
-    std::vector<float> levels, gates;
-
+};
+struct StageLevels : StageCurves, StagePlace {
     float levelAt(std::uint32_t i) const SUPPLE_RT {
         return moving ? levels[i] : static_cast<float>(level);
     }
@@ -66,16 +69,6 @@ struct StageLevels {
     void restart() SUPPLE_RT {
         level = gate = -1.0;
         behind = 0;
-    }
-    // Goes on where another plan's left it.
-    void carry(const StageLevels& other) SUPPLE_RT {
-        level = other.level;
-        gate = other.gate;
-        from = other.from;
-        to = other.to;
-        left = other.left;
-        behind = other.behind;
-        returns = other.returns;
     }
 };
 
@@ -103,7 +96,9 @@ struct ChainStep {
     }
 };
 
-struct Stage {
+struct Stage;
+// What the plan has made of it, with the buffers and the delays.
+struct StagePlan {
     // In an adoption (matchPlans): the stage of the plan before that it goes on from, in the same
     // chain; or, where its plug-in came from another chain, that one's.
     Stage* was = nullptr;
@@ -116,28 +111,17 @@ struct Stage {
     } runs = Runs::Anew;
     int rackMidiBase = -1;  // kRoutedNoteBase on a track's note target
     // The MIDI bus (ADR-0068): a note-output stage's ordinal among them
-    // (-1: none), its first bus id, its held output notes, and whether it is
-    // on the bus this block (running, not bypassed: else the bus passes).
+    // (-1: none), its first bus id and its held output notes.
     int busPart = -1;
-    bool busMerge = false, busLive = false;
+    bool busMerge = false;
     // It puts no audio out: it runs for its notes or for what it shows of its input (a meter, a
     // sender), and the audio passes it, delayed by its latency.
     bool dryThrough = false;
-    // What it knows of its track's notes and controllers: the instance that heard them, its resets
-    // and its activations then, and whether the pre-FX stream reached it. Another instance, or one
-    // that was reset or activated anew, `joins` a stream that plays on, and so does one the stream
-    // reaches again (the plug-in that made its notes is bypassed): it alone is told what the stream
-    // holds there.
-    const host::Instance* told = nullptr;
-    std::uint32_t toldResets = 0, toldActivations = 0;
-    bool reached = false, joins = false;
+    // It begins to hear a stream that plays on, and is told what that holds (StageRunning::told).
+    bool joins = false;
     bool hears = false;  // it has a main input
     std::int32_t busBase = 0;
     std::vector<BusVoice> busHeld;
-    // For each of its first 8 output ports, the channels (a bit each) its MIDI
-    // output has moved a controller, pitch bend or pressure on since it last
-    // reset them: what a block whose output is lost resets (ADR-0081).
-    std::array<std::uint16_t, 8> busControllers{};
     host::Instance* instance = nullptr;  // null: placeholder (pass-through)
     Id fx;
     std::vector<ParamLane> lanes;
@@ -149,36 +133,12 @@ struct Stage {
     // Modulation (ADR-0096): a slot per parameter any plan has modulated on
     // this FX (InstancePool::modulatedParams), sorted by id, and each slot's
     // routes (Plan::modEdges indices). `modEvents` are reserved per block.
-    // `modHeard` and `modEpoch`: the instance and its modulationEpoch() the
-    // memo was last checked against; a change marks it stale. `modRunStart`:
-    // a run starts at its next block (a restarting locate, a loop wrap, an
-    // offline render's first block: startModulationRun), which sends every
-    // slot at its first frame whatever the grid, so what follows a locate
-    // off the grid is the offline render's from there. A plan's adoption
-    // and a handoff do not set it, and the next block consumes it whether
-    // or not the stage's chain runs or sends.
     std::vector<ModParam> mods;
     std::vector<std::uint32_t> modRoutes;
     std::size_t modEvents = 0;
-    const host::Instance* modHeard = nullptr;
-    std::uint32_t modEpoch = 0;
-    bool modRunStart = false;
-    // The frames until the first value of a run comes out of its routes' delays, which began empty:
-    // the plug-in is sent it there, on the grid or not. -1: it has come.
-    std::int64_t modArrives = -1;
     bool bypass = false, instrument = false;
-    bool autoBypassOnSilence = false, sleeping = false, processed = false;
-    // With autoBypassOnSilence, what a plug-in that sleeps may be waiting for though no event says
-    // it: of the transport, and where the song comes in the frame after the last, at its input.
-    struct ToldSong {
-        bool playing = false;
-        double tempo = 0;
-        std::uint16_t numerator = 0, denominator = 0;
-        bool operator==(const ToldSong&) const = default;
-    } toldSong;
-    double songNext = std::numeric_limits<double>::quiet_NaN();
-    std::uint64_t slept = 0;  // the frames since it was last called, asleep
-    bool faultCleared = false, badInput = false;
+    bool autoBypassOnSilence = false, processed = false;
+    bool faultCleared = false;
     std::int64_t inputLatency = 0;  // stage input's timeline shift, also corrects output events
     bool rateLive = false;
     double wet = 1.0;
@@ -186,9 +146,8 @@ struct Stage {
     // Its plug-in is taken out while this plan plays, to restart: what it hears passes by it.
     bool takenOut = false;
     std::int64_t latency = 0;
-    std::int64_t reported = 0;     // the plug-in's own part of it, at its rate
-    std::uint32_t activation = 0;  // Instance::activations() as it ran last
-    Delay dry;                     // bypassed or partly-dry signal, delayed to match the stage
+    std::int64_t reported = 0;  // the plug-in's own part of it, at its rate
+    Delay dry;                  // bypassed or partly-dry signal, delayed to match the stage
     Stereo out;
     // The key (ADR-0020): what key edges and key pins bring sums here before the stage runs.
     // `keyMore`: its channels past the pair, as far as one of those names them and the plug-in has
@@ -236,7 +195,6 @@ struct Stage {
     std::vector<NoteSource> noteSources, noteSourceIndex;  // immutable compiled identities
     NoteTurns turns;
     std::vector<std::int32_t> sourceIds;  // parallel to this block's inputs
-    std::uint32_t nextNoteId = 0;
     // A plugin module's stage: its module numbers its notes itself and
     // addresses their expressions and per-note amounts by those ids
     // (music-racks.md#play-a-voice-note-by-note), so they pass unchanged.
@@ -248,18 +206,6 @@ struct Stage {
     std::uint64_t modDeferred = 0;
     std::vector<host::OutputEvent> outStorage;
     host::OutputEvents outEvents;
-    // Echoes: the blocks this stage's
-    // plug-in has processed, and the parameters whose own gesture it has
-    // open. Only lanes send it parameter values, and each lane notes its last
-    // sending block (ParamLane::sentBlock). Outside such a gesture, a value
-    // it reports for a parameter its lane sent this block or the one before
-    // is the host's value repeated, never its edit: it is dropped before the
-    // main thread (`dropEchoes`). Fixed sizes: nothing allocates on the audio
-    // path.
-    static constexpr std::size_t kOpenGestures = 16;
-    std::uint64_t blocks = 0;
-    std::array<std::uint32_t, kOpenGestures> openGesture{};
-    std::size_t openGestures = 0;
     // PDC policy (fx.pdc): an ignored stage keeps its own dry delay but adds
     // nothing to its chain's compensation.
     bool pdcIgnore = false;
@@ -294,10 +240,6 @@ struct Stage {
         First,   // it has heard nothing yet
     } enters = Enters::GoesOn;
     std::int64_t lacks = 0;
-    // It heard the notes of a take's chain, and since a new plan another does: it is to let go of
-    // its voices, and of the controllers that stand away from rest (`leaves`).
-    bool letsGo = false;
-    ChaseState::Moved leaves{};
     std::vector<std::vector<float>> groupIn, groupOut;
     // Oversampling (fx.oversampling): the plug-in runs at `os` times the plan
     // rate behind half-band resamplers, one for each channel it is given: its
@@ -310,6 +252,72 @@ struct Stage {
     std::vector<const float*> osInPtr, osKeyPtr;
     std::vector<float*> osOutPtr;
 };
+// What its plug-in was sent last beside the notes, which it keeps wherever it goes.
+struct StageSent {
+    // The instance and its modulationEpoch() that the memo of Stage::mods was last checked
+    // against; a change marks it stale.
+    const host::Instance* modHeard = nullptr;
+    std::uint32_t modEpoch = 0;
+    // A run starts at its next block (a restarting locate, a loop wrap, an offline render's first
+    // block: startModulationRun), which sends every slot at its first frame whatever the grid, so
+    // what follows a locate off the grid is the offline render's from there. A plan's adoption and
+    // a handoff do not set it, and the next block consumes it whether or not the stage's chain runs
+    // or sends.
+    bool modRunStart = false;
+    // The frames until the first value of a run comes out of its routes' delays, which began empty:
+    // the plug-in is sent it there, on the grid or not. -1: it has come.
+    std::int64_t modArrives = -1;
+    // Echoes: the blocks this stage's
+    // plug-in has processed, and the parameters whose own gesture it has
+    // open. Only lanes send it parameter values, and each lane notes its last
+    // sending block (ParamLane::sentBlock). Outside such a gesture, a value
+    // it reports for a parameter its lane sent this block or the one before
+    // is the host's value repeated, never its edit: it is dropped before the
+    // main thread (`dropEchoes`). Fixed sizes: nothing allocates on the audio
+    // path.
+    static constexpr std::size_t kOpenGestures = 16;
+    std::uint64_t blocks = 0;
+    std::array<std::uint32_t, kOpenGestures> openGesture{};
+    std::size_t openGestures = 0;
+};
+// How far it has come while it played.
+struct StageRunning {
+    // What it knows of its track's notes and controllers: the instance that heard them, its resets
+    // and its activations then, and whether the pre-FX stream reached it. Another instance, or one
+    // that was reset or activated anew, `joins` a stream that plays on, and so does one the stream
+    // reaches again (the plug-in that made its notes is bypassed): it alone is told what the stream
+    // holds there.
+    const host::Instance* told = nullptr;
+    std::uint32_t toldResets = 0, toldActivations = 0;
+    bool reached = false;
+    std::uint32_t activation = 0;  // Instance::activations() as it ran last
+    std::uint32_t nextNoteId = 0;
+    // On the MIDI bus in the last block (running, not bypassed: else the bus passes). And for each
+    // of its first 8 output ports, the channels (a bit each) its MIDI output has moved a
+    // controller, pitch bend or pressure on since it last reset them: what a block whose output is
+    // lost resets (ADR-0081).
+    bool busLive = false;
+    std::array<std::uint16_t, 8> busControllers{};
+    // It heard the notes of a take's chain, and since a new plan another does: it is to let go of
+    // its voices, and of the controllers that stand away from rest (`leaves`).
+    bool letsGo = false;
+    ChaseState::Moved leaves{};
+    // With autoBypassOnSilence, what a plug-in that sleeps may be waiting for though no event says
+    // it: of the transport, and where the song comes in the frame after the last, at its input.
+    bool sleeping = false;
+    struct ToldSong {
+        bool playing = false;
+        double tempo = 0;
+        std::uint16_t numerator = 0, denominator = 0;
+        bool operator==(const ToldSong&) const = default;
+    } toldSong;
+    double songNext = std::numeric_limits<double>::quiet_NaN();
+    std::uint64_t slept = 0;  // the frames since it was last called, asleep
+    bool badInput = false;    // it heard invalid samples in the last block, which counts once
+};
+// Each base goes on into the next plan in its own way (carryMix), so a field belongs in one of
+// them, and none here.
+struct Stage : StagePlan, StageSent, StageRunning {};
 
 // The latency a stage adds to its chain's compensation.
 inline std::int64_t compLatency(const Stage& st) { return st.pdcIgnore ? 0 : st.latency; }

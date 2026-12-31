@@ -545,7 +545,8 @@ struct LaunchUndos {
 // it reaches the track's input. Its input runs `latency` samples ahead (the
 // chain's PDC), its output is cut to the item's span and gets the item and
 // take gain, pan, fades and the take's envelopes there.
-struct TakeChain {
+struct TakeChain;
+struct TakePlan {
     Id item, take;
     TakeChain* was = nullptr;  // in an adoption: the same take's on the node before (matchPlans)
     ItemLevel level;
@@ -553,14 +554,10 @@ struct TakeChain {
     std::int64_t latency = 0;         // the chain's
     int clip = -1;                    // its audio (an index into Node::clips), or -1
     std::vector<TimedEvent> events;   // a MIDI take's, for its instrument, input side
-    // On a unity plan, where in the song its input goes on, as long as it runs: it finds itself
-    // before that where a pass of the loop has begun there.
-    std::int64_t inputNext = INT64_MIN;
-    ChaseIndex chase;    // over its events
-    ChaseState chasing;  // its instrument's starts
-    StreamPast past;     // what an edit changed of its controllers
+    ChaseIndex chase;                 // over its events
+    ChaseState chasing;               // its instrument's starts
+    StreamPast past;                  // what an edit changed of its controllers
     int noteTarget = -1;
-    std::array<std::uint8_t, 16 * 128> held{};
     std::vector<Stage> chain;
     Automation volume, pan, mute;  // the take's envelopes (dB, %, 0/1), output side
     Stereo buf;
@@ -568,10 +565,6 @@ struct TakeChain {
     // hear them, the pair is what the track gets.
     std::vector<std::vector<float>> more;
     ChainAudio audio() SUPPLE_RT { return {buf, more}; }
-    bool active = false;  // processed in the last block: the chain is fresh at each entry
-    // Its pair as it leaves the chain: a new plan's step there, or the end of the silence of one
-    // that could not catch up, is taken off.
-    std::array<RestartTail, 2> ends{};
     // What it asks of the frames that all chains of one callback may catch up with, and whether it
     // goes without (shareCatchUp).
     std::int64_t asks = 0;
@@ -587,9 +580,6 @@ struct TakeChain {
     int player = -1;
     Stereo delay;             // lead - latency frames, a ring
     std::size_t delayAt = 0;  // its next write
-    int inputPlayer = -1;     // the player and anchor its input last read
-    std::int64_t inputAnchor = INT64_MIN;
-    bool inputUnanchored = false;  // and whether the song had gone back since that launch
     // Launched again while it plays, its input goes from one place of the clip to another.
     std::vector<RestartTail> inputSteps;  // by channel
     PlayerReader clipReader;              // its audio input on the playrate path
@@ -598,6 +588,23 @@ struct TakeChain {
     // two holds the reading it reads (clipChainAudio).
     PlayerReader clipWarm;
 };
+// How far it has come while it played.
+struct TakeRunning {
+    bool active = false;  // processed in the last block: the chain is fresh at each entry
+    // On a unity plan, where in the song its input goes on, as long as it runs: it finds itself
+    // before that where a pass of the loop has begun there.
+    std::int64_t inputNext = INT64_MIN;
+    std::array<std::uint8_t, 16 * 128> held{};  // the notes its instrument holds
+    // Its pair as it leaves the chain: a new plan's step there, or the end of the silence of one
+    // that could not catch up, is taken off.
+    std::array<RestartTail, 2> ends{};
+    // A clip chain's: the player and anchor its input last read, and whether the song had gone back
+    // since that launch.
+    int inputPlayer = -1;
+    std::int64_t inputAnchor = INT64_MIN;
+    bool inputUnanchored = false;
+};
+struct TakeChain : TakePlan, TakeRunning {};  // no fields here, as Stage
 
 // What an item adds to its track at one frame of the song (smoothItemChanges).
 struct SoundingItem {

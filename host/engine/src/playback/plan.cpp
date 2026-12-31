@@ -390,12 +390,14 @@ void carryCurves(T& now, const T& was) SUPPLE_RT {
 // wherever they go.
 void carryStrip(Plan& to, Node& n) SUPPLE_RT {
     const Node& old = *n.was;
-    if (n.type != old.type) return;
-    n.fader = old.fader;
-    n.utility = old.utility;
+    if (n.type != old.type) {
+        n.fader.reset();
+        n.keyFader.reset();
+        n.utility.reset();
+        return;
+    }
     n.encoder.carry(old.encoder, to.smoothFrames);
     n.keyEncoder.carry(old.keyEncoder, to.smoothFrames);
-    n.keyFader = old.keyFader;
     n.decoder.carry(old.decoder, to.smoothFrames);
     carryCurves(n, old);
     for (const std::size_t ei : n.out) {
@@ -409,33 +411,23 @@ void carryStrip(Plan& to, Node& n) SUPPLE_RT {
     }
 }
 
-void carryHeldNotes(Node& n, const Node& old) SUPPLE_RT {
-    const auto target = [](const Node& x) {
-        return x.noteTarget < 0 ? nullptr
-                                : x.chain[static_cast<std::size_t>(x.noteTarget)].instance;
+// The notes that the node's instrument holds. Another one holds none.
+void carryHeldNotes(Node& n) SUPPLE_RT {
+    const auto target = [](const Node& x) SUPPLE_RT {
+        return x.noteTarget < 0 ? nullptr : &x.chain[static_cast<std::size_t>(x.noteTarget)];
     };
-    if (const host::Instance* plugin = target(n); plugin && plugin == target(old)) {
-        for (std::size_t k = 0; k < n.held.size(); ++k)
-            n.held[k] = static_cast<std::uint8_t>(std::min(255, n.held[k] + old.held[k]));
-    }
-    // The end of a pass, for its own instrument or for what its sends hold down.
-    n.releaseHeld = n.releaseHeld || old.releaseHeld;
-    n.releaseLive = n.releaseLive || old.releaseLive;
-    n.releaseSong = n.releaseSong || old.releaseSong;
-    n.controls = old.controls;
+    const Stage* const st = target(n);
+    if (!st || st->runs == Stage::Runs::Anew || !st->instance || st->was != target(*n.was))
+        n.held.fill(0);
 }
 
-// What a stage's plug-in was last sent, by CLAP id: the modulation, the
-// echo window's clock, its open gestures, and each lane's held sum, echo
-// window and write hold. `ParamLane::held` and `holdReleaseGen` are the
+// What a stage's plug-in was last sent, and by CLAP id the modulation and
+// each lane's held sum, echo window and write hold. `ParamLane::held` and `holdReleaseGen` are the
 // plan's own already (its initial bank); a latch goes along unless its
 // hold was released in between. An earlier plan's slots of the same
 // plug-in always fit.
 void carrySent(Stage& st, const Stage& os) SUPPLE_RT {
-    st.modHeard = os.modHeard;
-    st.modEpoch = os.modEpoch;
-    st.modRunStart = os.modRunStart;
-    st.modArrives = os.modArrives;
+    static_cast<StageSent&>(st) = os;
     for (ModParam& m : st.mods)
         for (const ModParam& om : os.mods)
             if (om.clapId == m.clapId) {
@@ -444,9 +436,6 @@ void carrySent(Stage& st, const Stage& os) SUPPLE_RT {
                 m.stale = om.stale;
                 break;
             }
-    st.blocks = os.blocks;
-    st.openGesture = os.openGesture;
-    st.openGestures = os.openGestures;
     for (ParamLane& ln : st.lanes)
         for (const ParamLane& ol : os.lanes)
             if (ol.clapId == ln.clapId) {
@@ -513,20 +502,10 @@ void carryStages(std::vector<Stage>& chain) SUPPLE_RT {
         if (st.elsewhere) carrySent(st, *st.elsewhere);
         if (!st.instance || st.runs == Stage::Runs::Anew) continue;
         Stage* const os = st.was;
-        st.nextNoteId = os->nextNoteId;
-        st.told = os->told;
-        st.toldResets = os->toldResets;
-        st.toldActivations = os->toldActivations;
-        st.reached = os->reached;
-        st.busLive = os->busLive;
-        st.sleeping = os->sleeping;
-        st.toldSong = os->toldSong;
-        st.songNext = os->songNext;
-        st.slept = os->slept;
-        carryVoices(st, *os);
+        static_cast<StageRunning&>(st) = *os;
+        static_cast<StagePlace&>(st.levels) = os->levels;
         carrySent(st, *os);
-        st.levels.carry(os->levels);
-        st.activation = os->activation;
+        carryVoices(st, *os);
         const bool sameDelay = carryDelay(st.dry, os->dry);
         if (sameDelay)
             for (std::size_t k = 0; k < std::min(st.branch.size(), os->branch.size()); ++k)
@@ -567,22 +546,17 @@ bool moved(const Node& n, const TakeChain& tc, const Node& old, const TakeChain&
 void carryTake(const Node& n, TakeChain& tc, double rate) SUPPLE_RT {
     const Node& old = *n.was;
     TakeChain& otc = *tc.was;
-    tc.active = otc.active;
+    static_cast<TakeRunning&>(tc) = otc;
     if (otc.active && !tc.clipChain) carryTakeChain(tc, moved(n, tc, old, otc), rate);
-    tc.held = otc.held;
     // An instrument that goes back hears its notes from elsewhere on, which is not another pass.
-    if (otc.inputNext != INT64_MIN && tc.noteTarget >= 0 && otc.noteTarget >= 0) {
-        const Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
-        tc.inputNext = otc.inputNext;
-        if (target.enters != Stage::Enters::GoesOn)
-            tc.inputNext += old.notesShift(otc) - n.notesShift(tc);
-    }
+    if (tc.noteTarget < 0 || otc.noteTarget < 0)
+        tc.inputNext = INT64_MIN;
+    else if (tc.inputNext != INT64_MIN &&
+             tc.chain[static_cast<std::size_t>(tc.noteTarget)].enters != Stage::Enters::GoesOn)
+        tc.inputNext += old.notesShift(otc) - n.notesShift(tc);
     tc.chasing.carry(otc.chasing);
-    // A clip chain: what its input last read, and its delay back to the
-    // switch while that keeps its length.
-    tc.inputPlayer = otc.inputPlayer >= 0 ? tc.player : -1;
-    tc.inputAnchor = tc.inputPlayer >= 0 ? otc.inputAnchor : INT64_MIN;
-    tc.inputUnanchored = tc.inputPlayer >= 0 && otc.inputUnanchored;
+    // A clip chain: its delay back to the switch while that keeps its length.
+    if (tc.inputPlayer >= 0) tc.inputPlayer = tc.player;
     if (tc.delay.l.size() == otc.delay.l.size()) {
         tc.delay.copyFrom(otc.delay, static_cast<std::uint32_t>(otc.delay.l.size()));
         tc.delayAt = otc.delayAt;
@@ -598,11 +572,14 @@ void carryTake(const Node& n, TakeChain& tc, double rate) SUPPLE_RT {
                                     : &chain.chain[static_cast<std::size_t>(chain.noteTarget)];
     };
     for (Stage& st : tc.chain) {
-        if (!st.instance || st.runs == Stage::Runs::Anew || &st == hears(tc)) continue;
-        const bool left = st.was == hears(otc);
-        st.letsGo = left || st.was->letsGo;
-        st.leaves = left ? otc.chasing.moved : st.was->leaves;
-        if (left) st.told = nullptr;
+        if (!st.instance || st.runs == Stage::Runs::Anew) continue;
+        if (&st == hears(tc)) {
+            st.letsGo = false;
+        } else if (st.was == hears(otc)) {
+            st.letsGo = true;
+            st.leaves = otc.chasing.moved;
+            st.told = nullptr;
+        }
     }
 }
 
@@ -642,9 +619,10 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         }
         // Only what this executor processed (the other one writes the rest).
         Node& old = *n.was;
-        n.wasHeard = old.wasHeard;
+        const bool releasesLive = n.releaseLive;  // carryLiveNotes
+        static_cast<NodeRunning&>(n) = old;
+        n.releaseLive |= releasesLive;
         n.chasing.carry(old.chasing);
-        n.postReached = old.postReached;
         carryLaunch(old, n);  // what the channel plays, by clip (ADR-0097)
         retimeLaunch(n, to);
         // A switch's crossfade runs on whole song samples or the rate
@@ -658,15 +636,13 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         }
         carryModulation(to, n, from);
         carryInEdges(to, n, from, fromClass);
-        n.itemTails = old.itemTails;
         if (n.cutsItems != old.cutsItems)
             for (CutTail& tail : n.itemTails) {
                 tail.move(false);
                 tail.last = 0;  // a cut from now on ends what was heard of them further on
             }
-        n.itemSteps = old.itemSteps;
         carryStrip(to, n);
-        carryHeldNotes(n, old);
+        carryHeldNotes(n);
         // A rack's plug-in stages have no voices: their notes are their
         // modules', which the rack pool keeps.
         carryStages(n.rackStages);
