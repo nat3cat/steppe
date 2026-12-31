@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <numbers>
 #include <string>
 #include <utility>
@@ -15,6 +16,8 @@
 #include "engine_test_access.h"
 #include "playback/plan.h"
 #include "playback/playing_rig.h"
+#include "playback/reads_on.h"
+#include "playrate/rate_sources.h"
 
 using namespace playing_rig;
 
@@ -539,6 +542,66 @@ TEST_CASE("each of two items of the same audio is played on by its own converter
             REQUIRE(change > .1);
             CHECK(step < 0.25 * 400 * std::numbers::pi / double(kSecond) + 0.25 * 2 * 1.6 / 144);
         }
+}
+
+TEST_CASE("a row of many items goes on through the converter that has read ahead in it") {
+    constexpr std::int64_t kPiece = 40, kNow = 57664;  // of the device
+    constexpr double kSong = 46131.2;
+    constexpr std::size_t kPieces = 600;
+    struct Edit {
+        const char* name;
+        std::uint32_t ids = 1;     // of the first item in the new plan
+        std::size_t slipped = -1;  // the item that has other audio there
+        bool goesOn = true;
+    };
+    for (const Edit& edit : {Edit{"nothing"}, Edit{"other items in their place", 1001},
+                             Edit{"one slipped behind what was read", 1, 580},
+                             Edit{"one slipped within it", 1, 200, false}}) {
+        INFO(std::string(edit.name));
+        auto audio = std::make_shared<audio::AudioData>();
+        audio->sampleRate = 48000;
+        audio->channels.assign(1, std::vector<float>(std::size_t(2 * kSecond), .25f));
+        const auto source = std::make_shared<detail::SourceAudio>(audio);
+        detail::Plan plans[2];
+        for (const bool edited : {false, true}) {
+            detail::Plan& p = plans[edited];
+            p.rate = double(kSecond);
+            p.block = kBlock;
+            p.rateEnabled = p.rateStretch = true;
+            for (auto& clock : p.timelines)
+                clock = std::make_unique<detail::PlayrateTimeline>(
+                    std::size_t(1) << 18, .8, std::vector<detail::RatePoint>{});
+            detail::Node& n = p.nodes.emplace_back();
+            n.clips.resize(kPieces);
+            for (std::size_t i = 0; i < kPieces; ++i) {
+                detail::Clip& clip = n.clips[i];
+                clip.item = {model::Kind::Item,
+                             (edited ? edit.ids : 1) + static_cast<std::uint32_t>(i)};
+                clip.data = source;
+                clip.start = 40000 + std::int64_t(i) * kPiece;
+                clip.length = kPiece;
+                clip.offset = clip.start + (edited && i == edit.slipped ? 128 : 0);
+            }
+            detail::joinItems(n, true);
+            n.reads.prepare(n.clips.size(), 0);
+            for (detail::Clip& clip : n.clips) {
+                if (clip.reader != &clip) continue;
+                clip.rateState = std::make_unique<detail::RateClipState>(1, p.rate, true);
+                p.rateHorizon = p.rateCrossHorizon = clip.rateState->stretch->lookahead();
+            }
+            REQUIRE(detail::prepareRateSources(p, kNow, kSong));
+        }
+        detail::Node &old = plans[0].nodes[0], &n = plans[1].nodes[0];
+        const double read = old.clips[0].rateState->stretch->inputPosition();
+        REQUIRE(read > double(n.clips[200].start + kPiece));
+        REQUIRE(read < double(n.clips[580].start));
+        n.was = &old;
+        detail::decideReads(plans[0], plans[1], NodeClass::All, NodeClass::All, kNow);
+        CHECK(n.reads.converters[0] == (edit.goesOn ? 0 : -1));
+        CHECK(std::count(n.reads.converters.begin(), n.reads.converters.end(), 0) ==
+              (edit.goesOn ? 1 : 0));
+        CHECK(n.reads.step != edit.goesOn);
+    }
 }
 
 TEST_CASE("an edit that leaves the audio under the playhead alone is not heard" *

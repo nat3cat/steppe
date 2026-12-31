@@ -402,6 +402,7 @@ struct NodePlan {
     // prints of, for those beside them, and those beside them once more, for the prints
     // (joinItems).
     std::deque<Clip> beside;
+    std::vector<Clip*> rows;  // all of both, each row of them in its order (Clip::row)
     std::vector<TakeChain> takeChains;
     // How far ahead of the song `clip` is read: through its take chain's
     // latency, less its own shift.

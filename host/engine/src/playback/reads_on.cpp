@@ -82,27 +82,43 @@ std::size_t indexOf(const Node& n, const Clip* clip) SUPPLE_RT {
 
 // --- converters ---------------------------------------------------------------------------
 
-// The item of the row that `clip` is in which has audio at the song's frame `at`, null where none
-// has, and up to where that holds.
-struct RowPart {
-    const Clip* clip;
-    double until;
+// What a row of items has in the song, from one place on.
+class RowReader {
+  public:
+    RowReader(const Clip& clip, double from) SUPPLE_RT
+        : row_(clip.row),
+          at_(static_cast<std::size_t>(std::upper_bound(row_.begin(), row_.end(), from, endsAfter) -
+                                       row_.begin())) {}
+    // The item that has audio at `song`, no earlier than where it was asked last; null where none
+    // has. And up to where that holds.
+    struct Part {
+        const Clip* clip;
+        double until;
+    };
+    Part at(double song) SUPPLE_RT {
+        while (at_ < row_.size() && !endsAfter(song, row_[at_])) ++at_;
+        if (at_ == row_.size()) return {nullptr, std::numeric_limits<double>::infinity()};
+        const Clip& clip = *row_[at_];
+        const Audible audible = audibleOf(clip);
+        if (song < double(audible.from)) return {nullptr, double(audible.from)};
+        if (song < double(audible.to)) return {&clip, double(audible.to)};
+        return {nullptr, double(endOf(clip))};
+    }
+
+  private:
+    static bool endsAfter(double song, const Clip* clip) SUPPLE_RT {
+        return song < double(endOf(*clip));
+    }
+    std::span<Clip* const> row_;
+    std::size_t at_;
 };
-RowPart partAt(const Clip* clip, double at) SUPPLE_RT {
-    while (at < double(startOf(*clip)) && clip->before) clip = clip->before;
-    while (at >= double(endOf(*clip)) && clip->after) clip = clip->after;
-    const Audible audible = audibleOf(*clip);
-    if (at < double(audible.from)) return {nullptr, double(audible.from)};
-    if (at < double(audible.to)) return {clip, double(audible.to)};
-    if (at < double(endOf(*clip))) return {nullptr, double(endOf(*clip))};
-    return {nullptr, std::numeric_limits<double>::infinity()};
-}
 
 // Whether the rows of two items have the same audio in this part of the song. (Where a file ends
 // may be rounded by a frame, as samePlace.)
 bool soundAlike(const Clip& a, const Clip& b, double from, double to) SUPPLE_RT {
+    RowReader left(a, from), right(b, from);
     while (from < to) {
-        const RowPart x = partAt(&a, from), y = partAt(&b, from);
+        const RowReader::Part x = left.at(from), y = right.at(from);
         const double until = std::min(x.until, y.until);
         if (x.clip && y.clip ? !samePlace(*x.clip, *y.clip)
                              : (x.clip || y.clip) && std::min(until, to) - from > 1)
@@ -164,7 +180,7 @@ class Converters {
     }
     bool sounds(const Node& n, const Clip& reader) const SUPPLE_RT {
         const double song = clock_.wrapped(clock_.phase(pos_ + n.leadOf(reader)));
-        return partAt(&reader, song).clip != nullptr;
+        return RowReader(reader, song).at(song).clip != nullptr;
     }
 
     // The converter of `was` to `clip`, if neither has another and it can go on there. Two that

@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -244,6 +245,7 @@ struct Clip {
     // The converter reads on into them, so that a row of them sounds as one item. Those that are
     // read equally far ahead share the converter of one, `reader`.
     Clip *before = nullptr, *after = nullptr, *reader = nullptr;
+    std::span<Clip* const> row;  // all of them in their order, itself among them (Node::rows)
     std::shared_ptr<const Seams> seams;  // null: nothing is heard but `data`
     // One that is never heard (Node::beside) and that a converter alone reads: `item` plays a print
     // of it. If no take has its audio, `data` is null, and `take` the file that it was.

@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <map>
+#include <span>
 #include <tuple>
 #include <utility>
 
@@ -295,6 +296,21 @@ void joinOthers(const std::vector<Clip*>& all, bool preserve, std::map<Clip*, Cl
         begin.clip->before = end.clip;
     }
 }
+
+// Each row that was joined, in its order.
+void layOutRows(Node& node) {
+    node.rows.clear();
+    node.rows.reserve(node.clips.size() + node.beside.size());  // the spans stay where they are
+    const auto add = [&](Clip& first) {
+        if (first.before) return;
+        const std::size_t begin = node.rows.size();
+        for (Clip* clip = &first; clip; clip = clip->after) node.rows.push_back(clip);
+        const std::span<Clip* const> row = std::span(node.rows).subspan(begin);
+        for (Clip* const clip : row) clip->row = row;
+    };
+    for (Clip& clip : node.clips) add(clip);
+    for (Clip& clip : node.beside) add(clip);
+}
 }  // namespace
 
 void joinItems(Node& node, bool preserve) {
@@ -371,6 +387,7 @@ void joinItems(Node& node, bool preserve) {
             last = next;
         }
     }
+    layOutRows(node);
 }
 
 std::int64_t quantumAt(const Plan& p, std::int64_t pos) SUPPLE_RT {
