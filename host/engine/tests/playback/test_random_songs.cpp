@@ -875,6 +875,14 @@ Failure Player::steps(const How& how, const Heard& heard) const {
         total = std::min(total, heard.songs.back().from + 20000);  // the device stops there
     // What the test's instrument steps by itself.
     std::vector<double> allowed(std::size_t(total), 1e-3);
+    // A sostenuto pedal that an edit puts down catches all the notes held then, and each steps.
+    const bool catches = std::ranges::any_of(song.heads, [](const auto& head) {
+        return std::ranges::any_of(head.midi, [](const auto& m) {
+            return std::ranges::any_of(m.value->sequence.controls, [](const auto& c) {
+                return c.kind == midi::ControlKind::CC && c.number == 66;
+            });
+        });
+    });
     // The largest of `values` within `near` of each, added to `allowed` from `at` on.
     const auto allow = [&](const std::vector<double>& values, std::int64_t at, double factor) {
         std::vector<std::int64_t> largest;
@@ -917,6 +925,10 @@ Failure Player::steps(const How& how, const Heard& heard) const {
     }
     for (std::size_t i = 0; i < heard.songs.size(); ++i) {
         Stretch from = heard.songs[i];
+        if (catches && song.actions[from.action].what == Action::Do::Load)
+            for (auto k = std::max<std::int64_t>(from.from - near, 0);
+                 k < std::min(from.from + kAhead + kTurns, total); ++k)
+                allowed[std::size_t(k)] += 4e-3;
         // What an edit makes of the song is heard from as much before it as the song is late.
         const auto done = song.actions[from.action].what;
         const double ahead = double(from.late) / kRate;
