@@ -74,6 +74,7 @@ struct Session {
         auto a = engine::EngineApp::create(options);
         if (!a) return false;
         app = std::move(*a);
+        gui::test::installScanned(*app, {});
         dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
         app->attachCommands(*dispatcher);
         gui::test::linkGeneratedMedia(app->mediaDir());

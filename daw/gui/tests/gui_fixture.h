@@ -174,14 +174,15 @@ struct TestEngine {
     // Creates the engine from `options` and registers its commands, then
     // `extra`'s (the GUI's, for fixtures that use them), before the
     // dispatcher is made.
-    // An explicit plug-in path is scanned once per process (installScanned).
+    // It finds the plug-ins of options.pluginPath alone: never those installed on the machine
+    // that runs the test.
     void startEngine(engine::AppOptions options, Attach attach,
                      const std::function<void(cmd::Registry&)>& extra = {}) {
         const auto pluginPath = options.pluginPath;
         auto a = engine::EngineApp::create(std::move(options));
         REQUIRE(a);
         app = std::move(*a);
-        if (!pluginPath.empty()) installScanned(*app, pluginPath);
+        installScanned(*app, pluginPath);
         if (extra) extra(registry);
         dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
         commands = std::make_unique<gui::UiCommands>(*app, *dispatcher, notices);
