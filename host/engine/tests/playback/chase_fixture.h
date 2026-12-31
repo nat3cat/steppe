@@ -102,11 +102,12 @@ struct Playing {
     std::int64_t asked = 0;
 
     Playing(const model::Session& session, const EngineOptions& how, std::uint32_t blockSize,
-            std::int64_t frames)
+            std::int64_t frames, const std::function<void(Engine&)>& beforeStart = {})
         : options(withoutDeviceFades(how)),
           block(blockSize),
           backend(keyboard({}, frames)),
           engine(pool, media, options) {
+        if (beforeStart) beforeStart(engine);
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block, .midiInputs = true})
                     .ok());
         load(session);

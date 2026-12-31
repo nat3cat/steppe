@@ -331,19 +331,21 @@ TEST_CASE("a send that goes while the song jumps leaves no pedal down") {
         struct Meets {
             std::atomic<bool> armed{false}, goes{false}, there{false}, loaded{false};
         } meets;
-        Playing live(two, options, 64, 96000);
         using PassStep = EngineTestAccess::PassStep;
-        EngineTestAccess::whileItMoves(
-            live.engine,
-            [](void* context, PassStep at) {
-                auto& m = *static_cast<Meets*>(context);
-                if (at == PassStep::Picked && m.armed.exchange(false)) m.goes.store(true);
-                if (at != PassStep::Begins || !m.goes.exchange(false)) return;
-                m.there.store(true);
-                m.there.notify_one();
-                m.loaded.wait(false);
-            },
-            nullptr, &meets);
+        const auto listen = [&meets](Engine& engine) {
+            EngineTestAccess::whileItMoves(
+                engine,
+                [](void* context, PassStep at) {
+                    auto& m = *static_cast<Meets*>(context);
+                    if (at == PassStep::Picked && m.armed.exchange(false)) m.goes.store(true);
+                    if (at != PassStep::Begins || !m.goes.exchange(false)) return;
+                    m.there.store(true);
+                    m.there.notify_one();
+                    m.loaded.wait(false);
+                },
+                nullptr, &meets);
+        };
+        Playing live(two, options, 64, 96000, listen);
         live.engine.play();
         live.run(48000);
         const auto& controllers = live.backend.capture().channels[1];

@@ -274,22 +274,25 @@ TEST_CASE("a seek under a playrate: the live tracks wait for the plan of their s
         std::atomic<bool> armed{false};
         std::atomic<bool> done{false};
     } between;
+    using PassStep = EngineTestAccess::PassStep;
+    const auto listen = [&between](Engine& engine) {
+        EngineTestAccess::whileItMoves(
+            engine,
+            [](void* context, PassStep at) {
+                auto& b = *static_cast<Between*>(context);
+                if (at != PassStep::Placing || !b.armed.load() || b.done.load()) return;
+                b.rig->backend.run(3);
+                b.played = EngineTestAccess::playedStream(b.rig->engine);
+                b.done.store(true);
+                b.done.notify_one();
+            },
+            nullptr, &between);
+    };
     engine_fixture::ManualRig rig{EngineOptions{.workers = 0},
                                   {.sampleRate = 48000, .blockSize = kBlock, .midiInputs = true},
-                                  keyboard({}, 48000)};
+                                  keyboard({}, 48000),
+                                  listen};
     between.rig = &rig;
-    using PassStep = EngineTestAccess::PassStep;
-    EngineTestAccess::whileItMoves(
-        rig.engine,
-        [](void* context, PassStep at) {
-            auto& b = *static_cast<Between*>(context);
-            if (at != PassStep::Placing || !b.armed.load() || b.done.load()) return;
-            b.rig->backend.run(3);
-            b.played = EngineTestAccess::playedStream(b.rig->engine);
-            b.done.store(true);
-            b.done.notify_one();
-        },
-        nullptr, &between);
     REQUIRE(rig.engine.load(session));
     REQUIRE(rig.engine.awaitPlan());
     rig.engine.seek(1.0);

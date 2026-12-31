@@ -779,22 +779,25 @@ TEST_CASE("played: what starts anew where the song goes on isn't heard until the
                 std::atomic<bool> armed{false};
                 std::atomic<bool> done{false};
             } between;
+            using PassStep = EngineTestAccess::PassStep;
+            const auto listen = [&between](Engine& engine) {
+                EngineTestAccess::whileItMoves(
+                    engine,
+                    [](void* context, PassStep at) {
+                        auto& b = *static_cast<Between*>(context);
+                        if (at != PassStep::Placed || !b.armed.load() || b.done.load()) return;
+                        b.device->run(9600 / kBlock + 5);
+                        b.done.store(true);
+                        b.done.notify_one();
+                    },
+                    nullptr, &between);
+            };
             engine_fixture::ManualRig rig{
                 options,
                 {.sampleRate = 48000, .blockSize = kBlock, .midiInputs = true, .midiOutputs = true},
-                device};
+                device,
+                listen};
             between.device = &rig.backend;
-            using PassStep = EngineTestAccess::PassStep;
-            EngineTestAccess::whileItMoves(
-                rig.engine,
-                [](void* context, PassStep at) {
-                    auto& b = *static_cast<Between*>(context);
-                    if (at != PassStep::Placed || !b.armed.load() || b.done.load()) return;
-                    b.device->run(9600 / kBlock + 5);
-                    b.done.store(true);
-                    b.done.notify_one();
-                },
-                nullptr, &between);
             REQUIRE(rig.engine.load(session));
             REQUIRE(rig.engine.awaitPlan());
             rig.engine.play();

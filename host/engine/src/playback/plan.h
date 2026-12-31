@@ -749,7 +749,8 @@ struct Plan {
     }
     // The same for what an audio edge brings: a frozen strip that notes go through plays the song.
     bool waitsForPlace(const Edge& e) const SUPPLE_RT {
-        return waitsForPlace(nodes[e.from]) || (placing && nodes[e.from].live && e.cutsHere);
+        const Node& source = nodes[e.from];
+        return waitsForPlace(source) || (source.live && e.cutsHere && placing);
     }
     // Where the song is in a block of an executor's nodes.
     SongClock songAt(std::int64_t pos, bool playing, bool live) const SUPPLE_RT {

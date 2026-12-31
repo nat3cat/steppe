@@ -255,7 +255,8 @@ void Engine::Impl::relocateOwn(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_
     for (const bool live : {false, true})
         if (inClass(cls, live)) p.ran[live ? 1 : 0] = false;
     if (cut == Cut::Hard)  // nothing fades in
-        for (detail::OutputTap& o : p.outputs) o.waits = false;
+        for (detail::OutputTap& o : p.outputs)
+            if (inClass(cls, p.nodes[o.node].live)) o.waits = false;
     for (detail::Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
         const bool ringsOn = cut == Cut::RingOn && n.ringsOn();
