@@ -243,6 +243,7 @@ class Engine::Impl::RenderLoop {
     }
     bool awaitRoom();
     bool heldForLaunch();
+    void takeFree();  // the plug-ins and modules that the callback has let go of
     bool heldByLive();
     void render();
     // What the plan has played, `n` frames, into the chunks of this block from frame `at` on, and
@@ -471,12 +472,14 @@ bool Engine::Impl::RenderLoop::adoptable() {
     return ready == detail::RateAdoption::Ready;
 }
 
+void Engine::Impl::RenderLoop::takeFree() {
+    detail::claimRackModules(rx_.plan_->rendererModules, &rx_.processing_);
+    e_.startFree(rx_.processing_, &rx_.plan_->rendererInstances, &rx_.processing_);
+}
+
 void Engine::Impl::RenderLoop::adoptPlan() {
     if (!adoptable()) {
-        if (!rx_.plan_) return;
-        // Those let go by the callback.
-        detail::claimRackModules(rx_.plan_->rendererModules, &rx_.processing_);
-        e_.startFree(rx_.processing_, &rx_.plan_->rendererInstances, &rx_.processing_);
+        if (rx_.plan_) takeFree();
         return;
     }
     // Both halves follow the callback's real-time rules. The relocation between
@@ -609,7 +612,10 @@ bool Engine::Impl::RenderLoop::heldByLive() {
         liveUntil_ = now + e_.rendererSafetyTimeout();
     const bool waits = holds && (now < *liveUntil_ || !e_.start_.midiSource_->ownsThread());
     held.store(waits ? cycles : -1, std::memory_order_release);
-    if (waits) await(std::chrono::milliseconds(1));
+    if (waits)
+        await(std::chrono::milliseconds(1));
+    else if (rx_.stream_ == 0)
+        takeFree();  // what it let go of since this pass began plays from the first block on
     return waits;
 }
 

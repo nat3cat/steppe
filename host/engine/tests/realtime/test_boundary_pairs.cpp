@@ -466,11 +466,9 @@ TEST_CASE("a track that goes to the renderer in a start's first frames still fad
     CHECK(clickIn(rig.device.out[0], mark) == -1);
 }
 
-// The renderer looks for free plug-ins as its pass begins, and whether the live region still has
-// one as it ends (heldByLive). One let go of in between is left out of its first block, and starts
-// empty with the second.
+// (Let go of while a pass of the renderer looks where it is, before that renders.)
 TEST_CASE("a plug-in that the live region lets go of at a start plays from the first block on" *
-          doctest::description("rt") * doctest::should_fail()) {
+          doctest::description("rt")) {
     Matrix matrix;
     const Song song = makeSong(matrix.file, true, true, false);
     Rig rig(true, matrix.media, song);
