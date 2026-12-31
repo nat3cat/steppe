@@ -999,8 +999,8 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
         if (playing && here == 0 && fadesFirst(lx.plan_, *hand, false, onTheWay))
             callback().smoother_->leave();
         // Exactly at the handoff, playing, in its epoch: the renderer's carried
-        // state is the callback's here (adopt()). It was offered with the epoch placed, and a cut
-        // that the region still owes there comes before the plan.
+        // state is the callback's here (adopt()). It was offered with the epoch placed, and the
+        // region finds its place there before it takes the plan.
         const bool handedOver = playing && hand->hand.goesOnAt(e, here);
         // (Only plans of an epoch before are skipped. The next one is the jump's own then, with
         // which nothing is offered, so what the renderer offers goes on from the region's own
@@ -1161,13 +1161,9 @@ bool Engine::Impl::placeLive() SUPPLE_RT {
     // a playrate): the consumed first chunk sets it too, but may come after
     // this cycle's publish.
     if (lx.stream_ == 0) callback().rateEpochStart_ = double(lx.pos_);
-    if (lx.plan_ && lx.plan_->split) {
-        detail::Cut cut = cutFor(lx.plan_, wantNow());
-        if (cut == detail::Cut::RingOn && !lx.ringsOn_) cut = detail::Cut::Afresh;
-        cross(lx, {.kind = detail::Boundary::Kind::Cut, .cut = cut});
-    }
+    // Again, for what has begun to sound since the epoch did.
+    cross(lx, {.kind = detail::Boundary::Kind::Cut, .cut = cutFor(lx.plan_, wantNow())});
     lx.ready_ = true;
-    lx.ringsOn_ = false;
     return true;
 }
 

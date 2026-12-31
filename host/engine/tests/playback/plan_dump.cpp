@@ -621,7 +621,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   holdPanBoost, holdVolume, holdPan, vcas, postLink, meterSlot,
                                   meterGeneration, meterPeak, meterSumSq] =
         static_cast<const NodePlan&>(n);
-    [[maybe_unused]] const auto& [wasHeard, releaseHeld, releaseSong, controls, midiEpoch, midiLeft,
+    [[maybe_unused]] const auto& [holds, releaseHeld, releaseSong, controls, midiEpoch, midiLeft,
                                   postReached, fader, keyFader, utility, goneEncoded, itemTails,
                                   itemSteps, played] = static_cast<const NodeRunning&>(n);
     d.put(a, "id", n.id);

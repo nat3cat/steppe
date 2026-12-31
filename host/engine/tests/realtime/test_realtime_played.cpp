@@ -838,6 +838,8 @@ TEST_CASE("played: what starts anew where the song goes on isn't heard until the
             between.armed = options.anticipative;
             between.done = !options.anticipative;
             const std::int64_t moved = rig.backend.cycles() * kBlock;
+            std::map<const host::Instance*, std::uint32_t> resets;
+            for (const host::Instance* in : rig.pool.instances()) resets[in] = in->resets();
             if (stops)
                 rig.engine.pause();
             else
@@ -851,9 +853,9 @@ TEST_CASE("played: what starts anew where the song goes on isn't heard until the
             for (std::int64_t frame = moved + kBlock; frame < rig.backend.cycles() * kBlock;
                  ++frame)
                 began += heard[std::size_t(frame)] != 0 && heard[std::size_t(frame) - 1] == 0;
-            // In the device and in the instrument, whose note goes on until the reset where nothing
-            // rings on.
-            CHECK(began == (!options.anticipative ? 0 : options.smoothTransport ? 2 : 1));
+            // In the device and in the instrument.
+            CHECK(began == (options.anticipative ? 2 : 0));
+            for (const auto& [in, before] : resets) CHECK(in->resets() - before <= 1);
             CHECK(heard[std::size_t(rig.backend.cycles() * kBlock) - 1] == 0);
             CHECK(rig.engine.processErrors() == 0);
             rig.engine.stop();

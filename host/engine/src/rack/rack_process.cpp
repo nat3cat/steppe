@@ -80,13 +80,7 @@ void locateRack(Node& n, std::int64_t pos, RackLocate how) SUPPLE_RT {
     for (auto& curve : r.curves) curve->curve.cursor = 0;
 }
 
-namespace {
-
-// Another executor still runs the rack's modules, whose DSP and port bindings
-// every plan shares: a new renderer plan can come before the callback adopts
-// it. Until it lets go of all of them, this plan touches only its own output:
-// silence, and Mod Outs that hold (ADR-0096).
-void processUnowned(Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
+void waitRack(Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
     RackNode& r = *n.rack;
     if (std::exchange(r.wrapped, false)) ++r.midiEpoch;
     for (auto& out : n.rackOuts) out.clear(frames);
@@ -99,6 +93,8 @@ void processUnowned(Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
     for (std::size_t i = 0; i < r.modValues.size(); ++i)
         if (!r.modValues[i].empty()) std::fill_n(r.modValues[i].data(), frames, r.modHeld[i]);
 }
+
+namespace {
 
 // What locateRack asked for, now that the modules are this executor's.
 void restartRack(Node& n) SUPPLE_RT {
@@ -467,7 +463,9 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     r.modStale = self && std::any_of(r.instances.begin(), r.instances.end(),
                                      [&](const auto* in) { return in->owner() != self; });
     if (r.modStale) {
-        processUnowned(p, n, frames);
+        // A new renderer plan can come before the callback adopts it. Until that lets go of all of
+        // the modules, whose DSP and port bindings every plan shares, this one doesn't touch them.
+        waitRack(p, n, frames);
         return true;
     }
     if (std::exchange(r.wrapped, false)) wrapRack(p, n);

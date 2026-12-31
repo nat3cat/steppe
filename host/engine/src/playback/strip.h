@@ -44,7 +44,7 @@ struct FaderControl {
     std::uint32_t catchUp = 0;
     std::uint64_t mark = 0;  // LevelMark, of the last block
     void follow(const LevelMark& now, std::uint32_t frames) SUPPLE_RT {
-        if (now.value() != mark && valid) catchUp = frames;
+        if (now.value() != mark) catchUp = frames;
         mark = now.value();
     }
     void set(double g, const PanMatrix& m, bool muted, bool automated,
@@ -54,6 +54,7 @@ struct FaderControl {
             gain.value = gain.target = g;
             for (int i = 0; i < 4; ++i) pan[i].value = pan[i].target = c[i];
             gate.value = gate.target = muted ? 0 : 1;
+            catchUp = 0;
             valid = true;
         }
         const std::uint32_t way = automated ? catchUp : frames;

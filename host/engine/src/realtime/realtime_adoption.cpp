@@ -201,7 +201,7 @@ void Engine::Impl::resetMarked(ExecutorState& x) SUPPLE_RT {
 
 void Engine::Impl::cross(ExecutorState& x, const detail::Boundary& at,
                          detail::Plan* before) SUPPLE_RT {
-    if (!x.plan_) return;
+    if (!x.plan_ || (executorOf(x) == Executor::Live && !x.plan_->split)) return;
     const NodeClass cls = nodeClass(executorOf(x));
     const auto& share = ownInstances(*x.plan_, cls);
     const auto resets = std::span<bool>(x.resets_).first(share.size());
@@ -296,13 +296,8 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
     // (d) Its nodes cross into the plan. (The first plan's begin afresh: the pool keeps plug-ins
     // and rack modules for the next engine, with what they held in this one.)
     using Kind = detail::Boundary::Kind;
-    if (args.executor != Executor::Live) {
-        cross(x, {.kind = Kind::Plan}, previous);
-    } else if (next.split) {
-        cross(x, {.kind = Kind::Plan, .placed = x.ready_, .handedOver = args.handedOver}, previous);
-    } else {
-        x.ready_ = x.ringsOn_ = false;  // the region is gone
-    }
+    if (args.executor == Executor::Live && !next.split) x.ready_ = false;  // the region is gone
+    cross(x, {.kind = Kind::Plan, .handedOver = args.handedOver}, previous);
     if (args.handsOff()) {
         // The plan's hand position: a rate plan's was prepared (Handover);
         // a unity plan hands over where this renderer is.
@@ -354,27 +349,22 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         shared_.launch.leavePending(args.left, args.undos);
     if (x.plan_) detail::launchesEnter(*x.plan_, cls, t.epoch);
     // (c) Relocate: to the seek's sample, or where the listener is. The
-    // live region places itself once the renderer has placed the epoch
-    // (placeLive); until then its position is the old epoch's. Nobody is
-    // heard through the renderer's nodes.
+    // live region stands where it is until the renderer has placed the epoch
+    // (placeLive), but what the cut ends there ends now: a plan that comes
+    // meanwhile finds nothing of it. Nobody is heard through the renderer's nodes.
     Cut cut = args.executor == Executor::Renderer ? Cut::Hard : cutFor(x.plan_, t.want);
     if (std::exchange(x.silenceSeen_, t.silenceSeq) != t.silenceSeq && cut == Cut::RingOn)
         cut = Cut::Afresh;  // stopped once more: what still sounds ends
-    if (args.defersRelocation()) {
-        // Its strips ring on from here, also over a second cut before the
-        // region is placed.
-        x.ringsOn_ = cut == Cut::RingOn && x.plan_ && x.plan_->split && (x.ready_ || x.ringsOn_);
+    if (args.findsPlace()) {
         x.ready_ = false;
-        if (x.ringsOn_) detail::endSong(*x.plan_, cls);
+        if (cut == Cut::Hard) cut = Cut::RingOn;  // it begins as a render does at that place
+    } else if (t.seekSeq != x.seekSeen_) {
+        x.seekSeen_ = t.seekSeq;
+        x.pos_ = t.seekSample;
     } else {
-        if (t.seekSeq != x.seekSeen_) {
-            x.seekSeen_ = t.seekSeq;
-            x.pos_ = t.seekSample;
-        } else {
-            x.pos_ = args.heardAt;
-        }
-        cross(x, {.kind = detail::Boundary::Kind::Cut, .cut = cut});
+        x.pos_ = args.heardAt;
     }
+    cross(x, {.kind = detail::Boundary::Kind::Cut, .cut = cut});
     // (d) Publish the epoch it entered, with the loop it begins with. (The renderer does later:
     // RenderLoop::publishPlaced.)
     x.loopSeen_ = t.startLoopSeq;

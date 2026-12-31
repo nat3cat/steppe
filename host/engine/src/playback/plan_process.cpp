@@ -1088,6 +1088,16 @@ bool NodeBlock::run() SUPPLE_RT {
     return true;
 }
 
+// A block in which it stays as it is: it brings nothing, and has nothing to report.
+void waitNode(Plan& p, Node& node, std::uint32_t n) SUPPLE_RT {
+    forEachStage(node, [](Stage& st) SUPPLE_RT { st.outEvents.clear(); });
+    for (auto* stream : {&node.midiPreFx, &node.midiPostFx}) stream->clear();
+    for (auto* origins : {&node.midiPreTimeline, &node.midiPostTimeline}) origins->clear();
+    node.routedMidi.clear();
+    for (float* level : {node.meterPeak, node.meterSumSq}) std::fill_n(level, 2, 0.0f);
+    if (node.rack) waitRack(p, node, n);
+}
+
 }  // namespace
 
 bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
@@ -1096,7 +1106,11 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
     // thread's own MXCSR is back when the node returns.
     dsp::DenormalGuard denormals;
     Node& node = p.nodes[index];
-    node.wasHeard = node.heard;
+    if (p.waitsForPlace(node)) {
+        waitNode(p, node, n);
+        return true;
+    }
+    node.holds = node.heard ? Node::Holds::Heard : Node::Holds::Song;
     NodeBlock block(p, node, pos, n, transport, self);
     block.modulationIn();
     if (node.rack) return processRack(p, node, pos, n, transport, self);

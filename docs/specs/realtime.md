@@ -93,9 +93,10 @@ fold. Whatever carries an older epoch is stale and is dropped.
 3. locate the nodes at the new position and reset the plug-ins, once;
 4. publish that the epoch has been entered.
 
-The renderer and the in-callback executor do it in this order. The live part publishes at once and locates its
-nodes later: where the epoch starts is the renderer's to say, and the renderer waits for the callback to have
-left the old one.
+The renderer and the in-callback executor do it in this order. The live part publishes at once and finds its place
+later (`placeLive`): where the epoch starts is the renderer's to say, and the renderer waits for the callback to have
+left the old one. But what the cut ends in the live part ends as it leaves, so a plan that comes before it has its place
+is a plan like any other. At its place the nodes are located once more, and what has sounded since then rings on.
 
 **A plan of another tempo comes with an epoch** where the song goes on at the beat it had reached
 ([time](session-model.md#time)), because that is another sample. So the plan, the position and the loop arrive as one:
@@ -183,8 +184,8 @@ the only thing that does. **An edge between two nodes follows from its ends:** i
 from a source that alone goes on has been playing and is heard at its end for the first time, so the step into it is taken off
 (`beginEdge`). What comes from a source that alone begins afresh fades out from what it brought last (`breakEdge`).
 What waits in its delay is what the source has played, and goes on or ends with that.
-Where two boundaries fall on one frame they are crossed one after the other, each whole: a cut
-that the callback still owes comes before a plan it goes on with.
+Where two boundaries fall on one frame they are crossed one after the other, each whole. A cut comes before the plans
+that follow it, also where the callback has yet to learn where the song goes on.
 
 ### Cuts and monitoring
 
@@ -214,10 +215,10 @@ position until its tails have ended (`host/engine/tests/realtime/test_realtime_p
 
 - **What keeps time with the song in such a rack begins again with it:** its clocks and sequencers, but not what
   was played into them ([a module's state](rack.md#a-modules-state)).
-- **What nobody is heard through begins again only where the song goes on.** The renderer needs a while to get there. What
-  such a strip in the callback plays by itself until then reaches no other strip and no device (`Plan::placing`), or it
-  would be heard twice. Nor does what the renderer had played before and is still in a delay on its way there.
-- **What somebody is heard through only from the cut on begins afresh** (`Node::wasHeard`): a track that is armed as the
+- **What nobody is heard through begins again only where the song goes on.** The renderer needs a while to get there. Such
+  a strip in the callback stands still until then (`Plan::placing`), and what a frozen one plays that only notes go
+  through reaches no other, or it would be heard twice.
+- **What somebody is heard through only from the cut on begins afresh** (`Node::holds`): a track that is armed as the
   song jumps holds nothing yet but the song, and that has faded at the output. What rings on into such a strip through a new send
   fades in there.
 - **What is recorded equals the render.** While a master or a rack's Out is being recorded, every strip and rack

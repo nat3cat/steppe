@@ -33,9 +33,6 @@ struct Boundary {
     enum class Kind : std::uint8_t { Plan, Start, Cut };
     Kind kind = Kind::Plan;
     Cut cut = Cut::Hard;
-    // A plan: the executor knows where the song is. One that waits for its place owes its nodes a
-    // cut.
-    bool placed = true;
     // A plan: what the other executor ran of it is taken over on the frame that it stands at
     // (Handover).
     bool handedOver = false;
@@ -43,8 +40,7 @@ struct Boundary {
 
 // `elsewhere`: another executor ran the node in the plan until here, so that what it holds is of
 // that one's place in the song, or gone.
-constexpr Goes becomes(const Boundary& at, bool elsewhere, bool live, bool heard,
-                       bool ringsOn) noexcept {
+constexpr Goes becomes(const Boundary& at, bool elsewhere, bool live, bool ringsOn) noexcept {
     switch (at.kind) {
         case Boundary::Kind::Start:  // monitored strips play on
             return live ? Goes::On : Goes::Afresh;
@@ -53,10 +49,7 @@ constexpr Goes becomes(const Boundary& at, bool elsewhere, bool live, bool heard
         case Boundary::Kind::Plan:
             break;
     }
-    if (elsewhere) return at.handedOver ? Goes::On : Goes::Afresh;
-    // (One that somebody is heard through only from here on has nothing of theirs to go on with
-    // over the cut that is owed.)
-    return at.placed || !heard || ringsOn ? Goes::On : Goes::Afresh;
+    return elsewhere && !at.handedOver ? Goes::Afresh : Goes::On;
 }
 
 // The nodes of `cls` in `p`, which their executor plays from `pos` on, cross a boundary: each is
@@ -65,8 +58,5 @@ constexpr Goes becomes(const Boundary& at, bool elsewhere, bool live, bool heard
 // `share`, the executor's own, is to be reset.
 void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, Plan* before,
            std::span<host::Instance* const> share = {}, std::span<bool> resets = {}) SUPPLE_RT;
-
-// The song's notes end with the next block in the strips of `cls` that ring on over a cut.
-void endSong(Plan& p, NodeClass cls) SUPPLE_RT;
 
 }  // namespace supple::engine::detail

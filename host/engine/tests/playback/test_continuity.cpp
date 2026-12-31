@@ -10,16 +10,16 @@ using At = Boundary::Kind;
 
 namespace {
 struct Facts {
-    bool elsewhere = false, live = false, heard = false, wasHeard = false;
+    bool elsewhere = false, live = false, ringsOn = false;
 };
 constexpr Goes at(const Boundary& boundary, const Facts& n) {
-    return becomes(boundary, n.elsewhere, n.live, n.heard, n.heard && n.wasHeard);
+    return becomes(boundary, n.elsewhere, n.live, n.ringsOn);
 }
 template <class F>
 void eachNode(F&& f) {
-    for (int bits = 0; bits < 16; ++bits) {
+    for (int bits = 0; bits < 8; ++bits) {
         CAPTURE(bits);
-        f(Facts{(bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0});
+        f(Facts{(bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0});
     }
 }
 }  // namespace
@@ -27,7 +27,7 @@ void eachNode(F&& f) {
 TEST_CASE("continuity: a cut plays on only in what someone has been heard through") {
     eachNode([](const Facts& n) {
         CHECK(at({.kind = At::Cut, .cut = Cut::RingOn}, n) ==
-              (n.heard && n.wasHeard ? Goes::RingsOn : Goes::Afresh));
+              (n.ringsOn ? Goes::RingsOn : Goes::Afresh));
         CHECK(at({.kind = At::Cut, .cut = Cut::Afresh}, n) == Goes::Afresh);
         CHECK(at({.kind = At::Cut, .cut = Cut::Hard}, n) == Goes::Afresh);
     });
@@ -43,11 +43,6 @@ TEST_CASE("continuity: a plan goes on with all but what another executor ran and
     eachNode([](const Facts& n) {
         CHECK(at({.kind = At::Plan}, n) == (n.elsewhere ? Goes::Afresh : Goes::On));
         CHECK(at({.kind = At::Plan, .handedOver = true}, n) == Goes::On);
-        // An executor without a place in the song owes its nodes a cut. What is heard through a
-        // strip from this plan on was the song's alone before.
-        const bool songs = n.heard && !n.wasHeard;
-        CHECK(at({.kind = At::Plan, .placed = false}, n) ==
-              (n.elsewhere || songs ? Goes::Afresh : Goes::On));
     });
 }
 

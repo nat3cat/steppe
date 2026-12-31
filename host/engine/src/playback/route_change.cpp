@@ -80,15 +80,20 @@ FadingStep* placeOf(Node& n, const Node& old, const Edge& was, int channel, bool
     return link || was.rackSend ? in(n.gone) : &n.goneEncoded[c];
 }
 
-// What `was` last brought, and the new plan lacks, fades out where it went.
+// What `was` last brought, and the new plan lacks, fades out where it went. (Where a cut ends it
+// there, what is left of it then.)
 void end(Plan& to, Node& n, const Node& old, const Edge& was) SUPPLE_RT {
     const std::uint32_t frames = FadingStep::framesAt(to.rate);
+    const auto last = [&](const RestartTail& comes, const CutTail& fades)
+                          SUPPLE_RT { return was.cutsHere ? fades.last : comes.last; };
     for (int c = 0; c < 2 && !was.auxOnly; ++c)
         if (FadingStep* step = placeOf(n, old, was, c, false))
-            step->add(was.restartTails[static_cast<std::size_t>(c)].last, frames);
+            step->add(last(was.restartTails[static_cast<std::size_t>(c)],
+                           was.tails[static_cast<std::size_t>(c)]),
+                      frames);
     for (const Edge::AuxLink& link : was.auxLinks)
         if (FadingStep* step = placeOf(n, old, was, link.to, true))
-            step->add(link.restart.last, frames);
+            step->add(last(link.restart, link.tail), frames);
 }
 
 template <class Steps>
@@ -205,9 +210,8 @@ void beginEdge(Plan& to, Edge& edge, bool takes) SUPPLE_RT {
     begin(to, edge, takes ? elsewhere(edge) : nullptr);
 }
 
-void breakEdge(Plan& p, Edge& edge, bool playsOn, bool fades) SUPPLE_RT {
+void breakEdge(Plan& p, Edge& edge, bool playsOn) SUPPLE_RT {
     const auto ends = [&](auto& line, RestartTail& tail) SUPPLE_RT {
-        if (!fades) return;
         if (playsOn && line.length > 0)
             tail.restartBehind(p.rate, line.length);
         else

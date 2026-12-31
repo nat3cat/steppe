@@ -22,9 +22,8 @@ void carryRackOuts(Plan& to, Node& n, const Plan& from) SUPPLE_RT;
 // and carryInEdges has not taken it along, since another executor ran the node.
 void beginEdge(Plan& to, Edge& edge, bool takes) SUPPLE_RT;
 // What `edge` brings begins afresh at its source. `playsOn`: the song goes on there, and what is on
-// its way arrives before; otherwise that is gone. `fades`: what it brought last does, for which no
-// cut has seen to it.
-void breakEdge(Plan& p, Edge& edge, bool playsOn, bool fades) SUPPLE_RT;
+// its way arrives before; otherwise that is gone. What it brought last fades.
+void breakEdge(Plan& p, Edge& edge, bool playsOn) SUPPLE_RT;
 // Each place in a node's chain and its input chain, by what plays into it now and before.
 void carryChainSteps(Plan& to, Node& n, const Plan& from) SUPPLE_RT;
 // Decides for each plug-in of a take that plays on whether it goes on where it was, and how it

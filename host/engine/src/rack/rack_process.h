@@ -30,6 +30,9 @@ void feedClipMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
 void feedRateMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
                   std::uint32_t frames) SUPPLE_RT;
 
+// A block in which none of its modules run: it plays silence, sends no notes, and its Mod Outs hold
+// (ADR-0096).
+void waitRack(Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT;
 // One block of a rack node (processNode's for racks).
 bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
                  const host::Transport& transport, const void* self) SUPPLE_RT;

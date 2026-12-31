@@ -12,6 +12,8 @@ afresh. That is decided in one place, from facts that no step on the way there c
 - **What becomes of a node** is one pure function of a few facts (`playback/continuity.h`): it goes on, it
   rings on (someone is heard through it, and only the song's part ends), or it begins afresh. All executors ask
   it, for a plan, a cut and a start alike. Boundaries on one frame are crossed one after the other, each whole.
+  An executor crosses a cut as it learns of it, even if it has yet to find out where the song goes on. There its nodes
+  are located once more.
 - **What of the new plan is what of the old** is one match of nodes, edges, plug-ins, takes and what they
   read. It is made once for an adoption. It also says whether what goes on does so in the same way, or with a
   step to be taken off.
@@ -39,4 +41,6 @@ itself.
   neither lets go of a pedal nor says whether a launch happened.
 - **Running state outside the plan, by id.** Nothing would have to be carried. But sizes and orders come from the
   plan, both executors need their own at a handover, and the block would look everything up through one more step.
+- **The callback owes the cut until it knows its place.** Then every plan that comes before has to know what the cut is
+  going to end, and what has ended at the device already ends a second time in the strip.
 - **More special cases.** There were dozens, and the pairs of boundaries grow with the square.

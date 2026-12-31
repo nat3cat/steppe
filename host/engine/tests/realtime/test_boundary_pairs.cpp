@@ -108,9 +108,7 @@ struct Known {
         const bool atOnce = p.ahead ? p.when.how == When::Together : p.when.frames == 0;
         clicks = (p.late && p.first == Kind::Effect && p.second == Kind::Effect && atOnce) ||
                  (p.late && p.armed && p.speaks && p.first == Kind::Disarm &&
-                  p.second == Kind::Start && p.when.first == When::Within) ||
-                 (p.ahead && p.armed && p.first == Kind::Cut && moves(p.second) &&
-                  p.when.how == When::Handed && p.when.frames > 0);
+                  p.second == Kind::Start && p.when.first == When::Within);
         resets = p.ahead && p.has(Kind::Arm) && (p.startsStopped() || p.first == Kind::Stop);
     }
 };
@@ -273,7 +271,7 @@ void Matrix::check(const Pair& p) {
     // Each plug-in is run by one executor, and has begun again no more than it had to.
     for (const host::Instance* in : rig.pool.instances()) {
         if (!in->owner() || !in->processing()) faults += "\n  a plug-in that nobody runs";
-        if (const auto n = in->resets() - resets[in]; n > rules.resets && !known.resets)
+        if (const auto n = in->resets() - resets[in]; n > rules.resets + known.resets)
             faults += "\n  a plug-in reset " + std::to_string(n) + " times";
     }
 
@@ -430,10 +428,10 @@ TEST_CASE("two effects with latency that come at once make no click" * doctest::
     CHECK(clickIn(rig.device.out[0], mark) == -1);
 }
 
-// The live region is still where it was until the renderer has placed the stop. It goes on taking
-// the edit's step off meanwhile, beside the same sound that ends at the device.
+// The live region is still where it was until the renderer has placed the stop, but the edit's step
+// has ended: the same sound ends at the device.
 TEST_CASE("a stop while what an edit took away still fades ends it once" *
-          doctest::description("rt") * doctest::should_fail()) {
+          doctest::description("rt")) {
     Matrix matrix;
     const Song song = makeSong(matrix.file, false, true, false);
     Rig rig(true, matrix.media, song);
@@ -483,9 +481,8 @@ TEST_CASE("a plug-in that the live region lets go of at a start plays from the f
     CHECK(firstOf(sounds, rig.at(), [&](std::size_t i) { return tape[i] == 0; }) == -1);
 }
 
-// Once as the live region takes it, and once more as that finds its place.
 TEST_CASE("arming a track while the song stands resets its plug-ins once" *
-          doctest::description("rt") * doctest::should_fail()) {
+          doctest::description("rt")) {
     Matrix matrix;
     const Song song = makeSong(matrix.file, false, false, false);
     Rig rig(true, matrix.media, song);

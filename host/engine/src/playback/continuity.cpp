@@ -154,7 +154,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Goes goes) SUPPLE_RT {
     const auto restart = [jumps](Automation& a) SUPPLE_RT { a.restart(jumps); };
     // What waits in a delay line is what its source has played, and goes on or ends as that does.
     // (Every source is located before what it plays into.)
-    if (afresh) n.wasHeard = false;
+    if (afresh) n.holds = Node::Holds::Nothing;
     const auto empties = [&](std::size_t from)
                              SUPPLE_RT { return jumps && !p.nodes[from].ringsOn(); };
     locateTakes(n, jumps);
@@ -228,6 +228,10 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Goes goes) SUPPLE_RT {
             e.delay.clear();
             for (Edge::AuxLink& link : e.auxLinks) link.delay.clear();
         }
+        if (jumps && e.cutsHere) {  // what it brought fades with the cut (CutTail)
+            for (RestartTail& tail : e.restartTails) tail = {};
+            for (Edge::AuxLink& link : e.auxLinks) link.restart = {};
+        }
         // A rack send's controls belong to the rack's executor, which resets
         // them through its `out` edges (ADR-0062).
         if (!e.encode && !e.rackSend) e.eachCurve(restart);
@@ -235,26 +239,19 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Goes goes) SUPPLE_RT {
 }
 
 void endSong(Node& n) SUPPLE_RT { (n.rack ? n.rack->cut : n.releaseSong) = true; }
-}  // namespace
 
-void endSong(Plan& p, NodeClass cls) SUPPLE_RT {
-    for (Node& n : p.nodes)
-        if (inClass(cls, n.live) && n.ringsOn()) endSong(n);
-}
-
-namespace {
 // What becomes of `n`, which the executor that crosses runs. Where that is into a plan, who ran it
 // until here was found as the plan was taken over (matchPlans).
 Goes becomes(const Boundary& at, const Plan* before, const Node& n) SUPPLE_RT {
     // (The first plan's instances and modules come from the pool, with what they held.)
     const bool elsewhere = at.kind == Boundary::Kind::Plan && (!before || n.changesHands);
-    return becomes(at, elsewhere, n.live, n.heard, n.ringsOn());
+    // (What holds nothing has nothing to lose: only its place is another.)
+    return becomes(at, elsewhere, n.live, n.ringsOn() || n.holds == Node::Holds::Nothing);
 }
 
 // The edges into `n`, which goes on or begins afresh with a plan. An edge goes on where both of its
 // ends do. From a source that alone goes on, what it brings has been playing and is new here; from
-// one that alone begins afresh, what it brought ends. (Where a cut is owed, that has ended all but
-// what rings on over it.)
+// one that alone begins afresh, what it brought ends.
 void crossEdges(Plan& p, Node& n, Goes goes, NodeClass cls, const Boundary& at,
                 const Plan& before) SUPPLE_RT {
     const bool ran = p.ran[n.live ? 1 : 0];  // carried over: only what was heard can step
@@ -273,7 +270,7 @@ void crossEdges(Plan& p, Node& n, Goes goes, NodeClass cls, const Boundary& at,
         if (goesOn && begins && ran)
             beginEdge(p, e, n.changesHands);
         else if (!goesOn && goes == Goes::On)
-            breakEdge(p, e, at.handedOver, at.placed || (was && was->ringsOn()));
+            breakEdge(p, e, at.handedOver);
     }
 }
 
@@ -297,7 +294,8 @@ void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, Plan* b
                                                      : false;
         if (!inClass(cls, live) || goesOn) continue;
         p.fold(live) = {};  // what is behind has no pass before to play to its end
-        p.ran[live ? 1 : 0] = false;
+        // (What rings on may still step.)
+        if (at.kind != Kind::Cut || at.cut != Cut::RingOn) p.ran[live ? 1 : 0] = false;
     }
     if (at.kind == Kind::Cut && at.cut == Cut::Hard) {  // nothing fades in, or out
         for (OutputTap& o : p.outputs)
@@ -313,17 +311,23 @@ void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, Plan* b
         if (!inClass(cls, n.live)) continue;
         const Goes goes = becomes(at, before, n);
         if (goes == Goes::On && at.kind != Kind::Plan) continue;  // it is where it was
+        // (The live region crosses a cut where it stands and at its place. What hasn't run in
+        // between was reset the first time.)
+        const bool again =
+            cls == NodeClass::Live && at.kind == Kind::Cut && n.holds == Node::Holds::Nothing;
         if (goes == Goes::RingsOn) endSong(n);
+        if (goes != Goes::On)
+            for (const TakeChain& tc : n.takeChains)
+                for (const Stage& st : tc.chain)
+                    if (tc.active) reset(st);  // (or as it is entered)
         locateNode(p, n, pos, goes);
         if (goes == Goes::Afresh && (at.kind == Kind::Plan || at.cut == Cut::RingOn))
             forgetPlayed(p, n);  // the device's own fade ends what was heard of it
         if (at.kind == Kind::Plan && ran) crossEdges(p, n, goes, cls, at, *before);
-        if (goes == Goes::On) continue;
-        for (const TakeChain& tc : n.takeChains)
-            for (const Stage& st : tc.chain) reset(st);
-        if (goes == Goes::RingsOn) continue;
+        if (goes != Goes::Afresh) continue;
         for (const auto* chain : {&n.rackStages, &n.inputChain, &n.chain})
-            for (const Stage& st : *chain) reset(st);
+            for (const Stage& st : *chain)
+                if (!again) reset(st);
         if (at.kind != Kind::Cut) continue;
         if (at.cut == Cut::RingOn) hearRinging(p, n);
         if (at.cut == Cut::Afresh) smoothRestart(p, n);

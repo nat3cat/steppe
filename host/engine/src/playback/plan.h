@@ -543,9 +543,13 @@ struct NodePlan {
 };
 // How far it has come while it played.
 struct NodeRunning {
-    // It has run heard (Node::heard): what it holds is what somebody has been heard through. Until
-    // then it is the song's alone, which a cut ends as it does elsewhere (ringsOn).
-    bool wasHeard = false;
+    // What it holds. A cut ends the song's as it does elsewhere (ringsOn).
+    enum class Holds : std::uint8_t {
+        Nothing,  // it has begun afresh, and not run since
+        Song,     // nobody was heard through it (Node::heard)
+        Heard,    // somebody was, when it last ran
+    };
+    Holds holds = Holds::Song;
     bool releaseHeld = false;  // the song's notes end at the start of the next block (a loop wrap)
     // A cut the strip plays through (`heard`): the song's notes end at the
     // start of the next block, and the controllers it moved go back.
@@ -565,7 +569,7 @@ struct NodeRunning {
     std::array<float, 2> played{};  // a master's last frame, as the device's channels take it
 };
 struct Node : NodePlan, NodeRunning {  // no fields here, as Stage
-    bool ringsOn() const SUPPLE_RT { return heard && wasHeard; }
+    bool ringsOn() const SUPPLE_RT { return heard && holds == Holds::Heard; }
 };
 
 // Every stage of a node: its chain's, then its take chains'.
@@ -819,20 +823,19 @@ struct Plan {
     // The frames processed since the song stands, by the renderer and by the callback's live nodes,
     // each written by its own executor.
     std::array<std::int64_t, 2> stood{};
-    // Whether each has processed one since it was placed anew: only what was heard can step.
+    // Whether each has processed one since all of it began afresh: only what was heard can step.
     std::array<bool, 2> ran{};
     // The transport has moved and the callback's live nodes wait for their place. Those that nobody
-    // is heard through start anew there, and what they still play until then reaches no other strip
-    // and no device. The callback's own: the renderer asks of its own nodes only.
+    // is heard through have begun afresh, and stay so until then. The callback's own: the renderer
+    // asks of its own nodes only.
     bool placing = false;
     bool waitsForPlace(const Node& source) const SUPPLE_RT {
         return source.live && !source.heard && placing;
     }
-    // The same for what an audio edge brings: a frozen strip that notes go through plays the song,
-    // and what still waits in the delay behind the renderer is of before the jump.
+    // The same for what an audio edge brings: a frozen strip that notes go through plays the song.
     bool waitsForPlace(const Edge& e) const SUPPLE_RT {
         const Node& source = nodes[e.from];
-        return waitsForPlace(source) || ((source.live ? e.cutsHere : e.frontier) && placing);
+        return waitsForPlace(source) || (source.live && e.cutsHere && placing);
     }
     // Where the song is in a block of an executor's nodes.
     SongClock songAt(std::int64_t pos, bool playing, bool live) const SUPPLE_RT {

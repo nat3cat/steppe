@@ -1179,8 +1179,6 @@ struct Engine::Impl {
         std::uint64_t loopSeen_ = 0;
         std::int64_t wrappedAt_ = 0;
         bool ready_ = false;  // Live: the region runs, and pos_ is its place in rtEpoch_
-        // Live: its strips play through the cut whose placement it waits for.
-        bool ringsOn_ = false;
         // Some went through one since all of them started afresh (Cut::RingOn).
         bool rangOn_ = false;
         std::uint64_t silenceSeen_ = 0;  // TransportSnapshot::silenceSeq acted on
@@ -1383,9 +1381,9 @@ struct Engine::Impl {
         // (b) It plays the frames, so it judges what was heard: the slots'
         // verdicts and the published end.
         constexpr bool judges() const noexcept { return executor != Executor::Renderer; }
-        // (c) The live region relocates once the renderer has placed the
-        // epoch (liveRender), at the position it took there.
-        constexpr bool defersRelocation() const noexcept { return executor == Executor::Live; }
+        // (c) The live region finds its place once the renderer has placed the
+        // epoch (liveRender). It crosses the cut where it is.
+        constexpr bool findsPlace() const noexcept { return executor == Executor::Live; }
     };
     // `x` is exec(args.executor); `t` the transport of the epoch it enters
     // (the live region: the epoch it publishes as the callback's, rtEpoch_).
