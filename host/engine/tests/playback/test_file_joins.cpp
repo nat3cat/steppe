@@ -550,11 +550,13 @@ TEST_CASE("only what is near where stretched items meet is another sound than al
             });
         };
         const std::int64_t within = joined ? p.frameAt(.43) : 0;
-        CHECK(apart(0, join - within) == 0);
+        // (Of a short one its beginning stays, however little there is.)
+        const std::int64_t before = std::min(within, join * 7 / 10);
+        CHECK(apart(0, join - before) == 0);
         CHECK(apart(join + within, std::ssize(both)) == 0);
         if (!joined) continue;
         // One that isn't stretched keeps every frame.
-        CHECK((apart(join - within, join) > .01) == first.keep);
+        CHECK((apart(join - before, join) > .01) == first.keep);
         CHECK((apart(join, join + within) > .01) == second.keep);
     }
 }
