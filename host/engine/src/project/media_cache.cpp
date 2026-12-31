@@ -414,6 +414,7 @@ void MediaCache::reuse(const PreparedSources& known) {
     for (const auto& audio : known.heardOnly)
         if (audio->content() != 0) known_.insert_or_assign(audio->content(), audio);
     for (const auto& [name, joined] : known.joins) joins_.insert_or_assign(name, joined);
+    forms_.insert(known.forms.begin(), known.forms.end());
 }
 
 MediaCache::Audio MediaCache::known(const std::string& key) const {
@@ -596,6 +597,37 @@ class MediaCache::HeardFiles {
             if (!known.failed) add(id, std::move(*input), *known.identity);
         }
         return known.failed || !known.identity ? nullptr : &opened_.back().input;
+    }
+    // The same, which is opened no sooner than it is read once it has been before. `forms` gets to
+    // know how long it is.
+    std::optional<FrameInput> later(model::Id id,
+                                    std::map<std::string, PreparedSources::Form>& forms) {
+        const Known& known = find(id);
+        if (!known.identity || known.failed) return std::nullopt;
+        const std::string name = *known.identity + (known.source.whole ? "" : "|parts");
+        const auto form = cache_.forms_.find(name);
+        if (form == cache_.forms_.end()) {
+            const FrameInput* const now = open(id);
+            if (!now) return std::nullopt;
+            const PreparedSources::Form is{now->sampleRate, now->channels, now->frames};
+            cache_.forms_.emplace(name, is);
+            forms.emplace(name, is);
+            return *now;
+        }
+        forms.insert(*form);
+        const auto& [rate, channels, frames] = form->second;
+        return FrameInput{rate, channels, frames,
+                          [this, id, input = std::make_shared<std::optional<FrameInput>>()](
+                              std::int64_t first, std::size_t count, float* const* to) -> Status {
+                              if (!*input) {
+                                  const FrameInput* const now = open(id);
+                                  if (!now)
+                                      return Error("engine.stretch", "a file can't be read", {},
+                                                   {});
+                                  *input = *now;
+                              }
+                              return (*input)->read(first, count, to);
+                          }};
     }
 
   private:
@@ -1689,7 +1721,7 @@ class MediaCache::JoinMaker {
                               std::int64_t at, std::size_t count, float* const* to) {
                               return audio->read(join + at, count, to);
                           }};
-        const FrameInput* const file = files_.open(out.source);
+        const auto file = files_.later(out.source, to_.forms);
         if (!file) return std::nullopt;
         out.side.file = *file;
         out.side.at = first ? static_cast<double>(file->frames) : 0;
@@ -1707,7 +1739,7 @@ class MediaCache::JoinMaker {
         const Bundle::Input::Near* const near =
             of.audio ? nullptr : of.nearTo(rounds && first ? join + passes : join, first, reach());
         const Audio audio = near ? near->audio : of.audio;
-        const FrameInput* const file = audio && !of.error ? files_.open(of.source) : nullptr;
+        const auto file = audio && !of.error ? files_.later(of.source, to_.forms) : std::nullopt;
         if (!file) return std::nullopt;
         Voice out;
         out.source = of.source;
@@ -1789,7 +1821,7 @@ class MediaCache::JoinMaker {
             const auto is = [&](const Voice& voice) { return sameFile(voice.source, id); };
             if (is(known) || std::ranges::any_of(to, is)) continue;
             const std::string* const identity = files_.identity(id);
-            const FrameInput* const input = identity ? files_.open(id) : nullptr;
+            const auto input = identity ? files_.later(id, to_.forms) : std::nullopt;
             if (!input) continue;
             const double target = rate_ / variantOf(*side.plays).speed();
             const bool rounds = side.as == Side::As::Pass;

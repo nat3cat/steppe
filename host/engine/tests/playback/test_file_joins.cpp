@@ -8,6 +8,7 @@
 #include <numbers>
 
 #include "launcher/clip_player_support.h"
+#include "project/media_files.h"
 #include "render/heard_alone.h"
 #include "render/render_view.h"
 
@@ -605,6 +606,33 @@ TEST_CASE("stretched items that meet are joined again only where one of them cha
     CHECK(seams(after, "tk_2").start == seams(before, "tk_2").start);
     CHECK(!seams(after, "tk_2").end);
     CHECK(!seams(after, "tk_3").start);
+}
+
+TEST_CASE("a join that is there doesn't take the files that it was made of") {
+    // An MP3 is decoded from end to end once it is opened, and each edit asks for all joins.
+    const Part part{.seconds = 1, .speed = .8, .keep = true};
+    Song p({part, part, part}, 220.3);
+    MediaCache cache;
+    const auto prepare = [&](MediaCache& by) {
+        return requireValue(by.prepareSources(p.app->head(), p.app->projectDir(), 48000));
+    };
+    const auto before = prepare(cache);
+    REQUIRE(before->takes.at(*model::Id::parse("tk_1")).seams);
+    p.runArgs("item.set", json::Value::object({{"item", "it_3"}, {"position", 20}}));
+    const auto job = MediaCache::ofJob(before);
+    for (const auto& media : p.app->head().media) {
+        REQUIRE(!media.value->hash.empty());
+        REQUIRE(std::filesystem::remove(
+            detail::mediaFile(p.app->head(), *media.value, p.app->projectDir())));
+    }
+    for (MediaCache* by : {&cache, job.get()}) {
+        const auto after = prepare(*by);
+        REQUIRE(after->key != before->key);
+        const auto& take = after->takes.at(*model::Id::parse("tk_1"));
+        CHECK(take.data == before->takes.at(*model::Id::parse("tk_1")).data);
+        REQUIRE(take.seams);
+        CHECK(take.seams->end == before->takes.at(*model::Id::parse("tk_1")).seams->end);
+    }
 }
 
 TEST_CASE("a print of a stretched item is another one once what it meets is") {

@@ -119,6 +119,14 @@ struct PreparedSources {
     std::map<std::string, std::shared_ptr<const detail::Joined>> joins;
     // What they were made of that no take plays.
     std::vector<std::shared_ptr<const detail::SourceAudio>> heardOnly;
+    // How long each file is that they were made of, by what is in it: that names them, and what is
+    // decoded from end to end isn't opened again only for it.
+    struct Form {
+        double sampleRate = 0;
+        std::size_t channels = 0;
+        std::int64_t frames = 0;
+    };
+    std::map<std::string, Form> forms;
     // More of them are being made. A plan with these stands still until they have come.
     bool pending = false;
     // False once reading one of them from the disk has failed.
@@ -291,6 +299,7 @@ class MediaCache {
     bool ofJob_ = false;
     std::map<std::string, std::weak_ptr<const detail::Seam>> seams_;
     std::map<std::string, std::weak_ptr<const detail::Joined>> joins_;
+    std::map<std::string, PreparedSources::Form> forms_;
     std::map<std::uint64_t, std::weak_ptr<const detail::SourceAudio>> known_;  // by content
     std::map<std::string, std::shared_ptr<const audio::AudioData>> supplied_;  // by identity
     std::map<std::string, std::weak_ptr<const audio::AudioData>> decoded_;
