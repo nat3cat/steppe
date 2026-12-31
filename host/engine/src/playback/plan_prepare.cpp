@@ -1036,11 +1036,6 @@ void buildGraphs(Plan& p, const std::vector<const host::Instance*>& restartingNo
             if (runs(st.instance))
                 (p.nodes[i].live ? p.liveInstances : p.rendererInstances).push_back(st.instance);
         });
-        if (p.nodes[i].heard)
-            for (const auto* chain :
-                 {&p.nodes[i].inputChain, &p.nodes[i].chain, &p.nodes[i].rackStages})
-                for (const Stage& st : *chain)
-                    if (st.instance && runs(st.instance)) p.heardInstances.push_back(st.instance);
         if (const auto& rack = p.nodes[i].rack)
             for (auto* in : rack->instances)
                 (p.nodes[i].live ? p.liveModules : p.rendererModules).push_back(in);
@@ -1089,7 +1084,7 @@ void buildGraphs(Plan& p, const std::vector<const host::Instance*>& restartingNo
     };
     weigh(*p.graph, nullptr);
     weigh(*p.liveGraph, &p.liveNodes);
-    for (auto* list : {&p.rendererInstances, &p.liveInstances, &p.heardInstances}) {
+    for (auto* list : {&p.rendererInstances, &p.liveInstances}) {
         std::sort(list->begin(), list->end());
         list->erase(std::unique(list->begin(), list->end()), list->end());
     }

@@ -25,6 +25,7 @@
 #include "devices/audition_output.h"
 #include "launcher/launch_control.h"
 #include "launcher/launch_queue.h"
+#include "playback/continuity.h"
 #include "playback/executors.h"
 #include "playback/metronome.h"
 #include "playback/playback_view.h"
@@ -360,8 +361,9 @@ struct Engine::Impl {
                                std::uint32_t midiAt) SUPPLE_RT;
     std::uint32_t liveRender(const float* const* in, float* const* out, std::uint32_t frames,
                              std::uint32_t offset) SUPPLE_RT;
-    // False while the renderer has yet to place the epoch the callback is in.
-    bool placeLive(detail::Plan& p) SUPPLE_RT;
+    // The live region takes its place in the callback's epoch, and crosses the cut that led there.
+    // False while the renderer has yet to place that epoch.
+    bool placeLive() SUPPLE_RT;
     // What the renderer made for this position; the frames of it that are heard.
     // `playing` becomes false while that is not enough to start on.
     std::uint32_t pullFrontier(detail::Plan& p, std::uint32_t k, bool& playing) SUPPLE_RT;
@@ -1173,8 +1175,7 @@ struct Engine::Impl {
         // latest wrap led to.
         std::uint64_t loopSeen_ = 0;
         std::int64_t wrappedAt_ = 0;
-        bool ready_ = false;    // Live: pos_ is valid for rtEpoch_
-        bool entered_ = false;  // Live: the next placement continues the renderer's nodes
+        bool ready_ = false;  // Live: the region runs, and pos_ is its place in rtEpoch_
         // Live: its strips play through the cut whose placement it waits for.
         bool ringsOn_ = false;
         // Some went through one since all of them started afresh (Cut::RingOn).
@@ -1185,6 +1186,8 @@ struct Engine::Impl {
         std::uint64_t errorsSeen_ = 0;
         std::uint64_t leavesSeen_ = 0;  // leaves_ as releaseLeaving() last read it
         std::int64_t leavingLeft_ = 0;  // the frames in which those that leave fade out
+        // cross()'s own: which of its share of the plan's instances it resets.
+        std::array<bool, kMaxInstances> resets_{};
     };
     std::array<ExecutorState, 3> exec_;  // by Executor; through exec()
 
@@ -1236,6 +1239,9 @@ struct Engine::Impl {
         checkOwner(ownerOf(x));
         return exec_[static_cast<std::size_t>(x)];
     }
+    Executor executorOf(const ExecutorState& x) const noexcept {
+        return static_cast<Executor>(&x - exec_.data());
+    }
     ControlState& control() noexcept {
         checkOwner(Owner::Control);
         return control_;
@@ -1255,11 +1261,10 @@ struct Engine::Impl {
     // Plan adoption (ADR-0107 3): one routine for every executor, in one
     // order. (a) Carry from the old plan for the executor's NodeClass: live
     // notes where it hears the device, rate sources, the mix; the renderer's
-    // continuable carry into the live share. (b) Its rack modules, then its
+    // carry into the live share, which it offers (Handover). (b) Its rack modules, then its
     // share of the plan's instances (adoptShare, handing the live share over
-    // unreset when continuable). (c) The swap and the rate hand position. (d)
-    // Locate its nodes at the continuation (restartConsole false), or leave
-    // that to the live region's first block (liveRender); the renderer then
+    // unreset where it offers them). (c) The swap and the rate hand position.
+    // (d) Its nodes cross into the plan (cross()); the renderer then
     // sets the plan's hand position. (e) Its acknowledgements: the live
     // region's class moves (ackClassMoves), then its returns (ackReturns). (f)
     // Publish its generation: stoppedGen_ (the in-callback executor; the
@@ -1275,11 +1280,9 @@ struct Engine::Impl {
         // Live: the plan its class moves are judged along besides its own
         // previous one (CallbackState::classBase_: a skipped handoff), or null.
         const detail::Plan* skipped = nullptr;
-        // Live: adopted exactly at its handoff while playing, in its epoch,
-        // after the renderer carried the nodes it moves into the live region
-        // (Plan::handContinuable). Otherwise nodes joining a running live
-        // region start afresh (restartJoined).
-        bool continuous = false;
+        // Live: what the renderer offers of the nodes that join the region is
+        // accepted (Handover::goesOnAt). Otherwise they begin afresh.
+        bool handedOver = false;
         // Renderer: `next` is the head of ratePlanRequests_, consumed as it
         // is published.
         bool queuedRate = false;
@@ -1322,23 +1325,18 @@ struct Engine::Impl {
     // faded out. (It takes them again with its next block.) A new plan, which would do that, waits
     // until what is rendered ahead has played.
     void releaseLeaving(ExecutorState& x, const detail::Plan& p, std::uint32_t frames) SUPPLE_RT;
-    // What a cut (a new epoch) does to the nodes someone is heard through
-    // (Node::heard); every other node starts afresh.
-    enum class Cut {
-        RingOn,  // they play through it
-        Afresh,  // they start afresh too, without a step
-        Hard,    // as an offline render begins: smoothTransport is off, or it is recorded
-    };
     // For a cut from which the transport plays (`want`) or stands.
-    Cut cutFor(const detail::Plan* p, bool want) const SUPPLE_RT;
+    detail::Cut cutFor(const detail::Plan* p, bool want) const SUPPLE_RT;
     // A master's or a rack's output is being recorded.
     bool recordsPlayback(const detail::Plan* p) const SUPPLE_RT;
-    // Locates this class's nodes at `x.pos_` and resets what `x` owns.
-    void relocateOwn(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_RT;
-    // Reset owned processors, voices and held notes on this class's nodes.
-    // The device callback can share in-process resets with its live pool.
-    void resetOwned(ExecutorState& x, NodeClass cls = NodeClass::All,
-                    Cut cut = Cut::Hard) SUPPLE_RT;
+    // The executor's nodes cross `at`, and go on from `x.pos_`: what becomes of each is decided and
+    // carried out here alone (continuity.h), and the plug-ins of those that begin afresh are reset.
+    // `before`: the plan it ran until here, where that is another.
+    void cross(ExecutorState& x, const detail::Boundary& at,
+               const detail::Plan* before = nullptr) SUPPLE_RT;
+    // Resets those of `x.resets_`. The device callback can share the ones in process with its live
+    // pool.
+    void resetMarked(ExecutorState& x) SUPPLE_RT;
 
     // Epoch leave (ADR-0107 4): one routine for every executor, in one order.
     // (a) The heard end of the epoch it leaves, the caller's: the callback's
@@ -1347,7 +1345,7 @@ struct Engine::Impl {
     // launches it leaves (LaunchQueue::leave), judged only on the callback;
     // the renderer's wait for the callback's end when that is not known
     // (leavePending). (c) Relocate: to the seek's sample, or the heard
-    // position, its nodes located there and what it owns reset (relocateOwn);
+    // position, where its nodes cross the cut (cross());
     // the live region's waits for the renderer to place
     // the epoch (liveRender). (d) Publish the epoch it entered: the callback's rtEpoch_ and
     // rtEpochSeen_. (The renderer hands over the plan made for it first:

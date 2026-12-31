@@ -7,6 +7,7 @@
 #include <supple/test/result.h>
 #include <set>
 #include "engine_fixture.h"
+#include "playback/plan_boundaries.h"
 #include "playback/plan_compile.h"
 #include "playback/plan_process.h"
 #include "playback/playback_fixture.h"
@@ -1405,8 +1406,7 @@ TEST_CASE("racks: Note Out fan-in has distinct note addresses and survives routi
         auto next = requireValue(d::compile(session, pool, 0, 37));
         REQUIRE(d::prepare(next, session));
         start(next);
-        d::carryMix(plan, next, NodeClass::All);
-        d::locate(next, pos, false);
+        d::swapPlan(plan, next, pos);
         plan = std::move(next);
         REQUIRE(d::processBlock(plan, pos, 37));
         pos += 37;
@@ -1444,11 +1444,11 @@ TEST_CASE("racks: Note Out fan-in has distinct note addresses and survives routi
     REQUIRE(d::processBlock(plan, pos, 37, false));
     CHECK(stage(plan, first).voices.empty());
     CHECK(stage(plan, second).voices.empty());
-    d::locate(plan, 0);
+    d::seekPlan(plan, 0);
     REQUIRE(d::processBlock(plan, 0, 37));
     CHECK(stage(plan, first).voices.size() == 2);
     CHECK(stage(plan, second).voices.size() == 1);
-    d::locate(plan, 17);
+    d::seekPlan(plan, 17);
     REQUIRE(d::processBlock(plan, 17, 37));
     CHECK(stage(plan, first).voices.size() == 2);
     CHECK(stage(plan, second).voices.size() == 1);
@@ -2178,8 +2178,7 @@ TEST_CASE("MIDI sends: fan-in addresses, held notes, route mute and source mute 
         auto next = requireValue(d::compile(session, pool, 0, 1024));
         REQUIRE(d::prepare(next, session));
         start(next);
-        d::carryMix(plan, next, NodeClass::All);
-        d::locate(next, pos, false);
+        d::swapPlan(plan, next, pos);
         plan = std::move(next);
         REQUIRE(d::processBlock(plan, pos, 37));
         pos += 37;
@@ -2268,8 +2267,7 @@ TEST_CASE("MIDI sends: adding and removing another relay input preserves existin
         session = commit(edit);
         auto next = requireValue(d::compile(session, pool, 0, 1024));
         REQUIRE(d::prepare(next, session));
-        d::carryMix(plan, next, NodeClass::All);
-        d::locate(next, pos, false);
+        d::swapPlan(plan, next, pos);
         plan = std::move(next);
         REQUIRE(d::processBlock(plan, pos, 37));
     };
@@ -2353,8 +2351,7 @@ TEST_CASE("MIDI sends: an edit to an upstream send releases and retriggers downs
     REQUIRE(d::prepare(next, session));
     for (auto* instance : next.instances)
         if (!instance->processing()) REQUIRE(instance->startProcessing());
-    d::carryMix(plan, next, NodeClass::All);
-    d::locate(next, pos, false);
+    d::swapPlan(plan, next, pos);
     plan = std::move(next);
     run(3000);
     REQUIRE(stage().voices.size() == 1);
@@ -3584,8 +3581,7 @@ TEST_CASE("MIDI bus: held notes survive plan swaps; a removed or bypassed plug-i
     auto next = requireValue(d::compile(session, pool, 0, 512));
     REQUIRE(d::prepare(next, session));
     start(next);
-    d::carryMix(plan, next, NodeClass::All);
-    d::locate(next, pos, false);
+    d::swapPlan(plan, next, pos);
     plan = std::move(next);
     for (int b = 0; b < 4; ++b, pos += 512) REQUIRE(d::processBlock(plan, pos, 512));
     CHECK(keys(source) == own);
@@ -3972,7 +3968,8 @@ TEST_CASE("rack sends: the rack's executor owns its sends' automation cursors") 
                                    supple::engine::NodeClass::Live);  // the callback's loop wrap
     CHECK(send->autoVolume.cursor == volume);
     CHECK(send->autoMute.cursor == mute);
-    supple::engine::detail::locateClass(plan, 0, true);  // the callback's seek
+    supple::engine::detail::seekPlan(plan, 0,
+                                     supple::engine::NodeClass::Live);  // the callback's seek
     CHECK(send->autoVolume.cursor == volume);
     CHECK(send->autoMute.cursor == mute);
     supple::engine::detail::passOn(plan, loop, loop.end - 128, 128,

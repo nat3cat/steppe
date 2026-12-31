@@ -5,6 +5,7 @@
 #include <fstream>
 #include "../../../../tests/file_platform.h"
 #include "playback/native_files.h"
+#include "playback/plan_boundaries.h"
 #include "playback/plan_carry.h"
 #include "playback/plan_compile.h"
 #include "playback/plan_process.h"
@@ -171,8 +172,7 @@ TEST_CASE("unchanged auxiliary latency survives a plan adoption") {
     }
     auto replacement = detail::compile(session, pool, 0, 128).value();
     REQUIRE(detail::prepare(replacement, session));
-    detail::carryMix(old, replacement, NodeClass::All);
-    detail::locate(replacement, 512, false);
+    detail::swapPlan(old, replacement, 512);
     REQUIRE(detail::processBlock(replacement, 512, 128));
     REQUIRE(detail::processBlock(reference, 512, 128));
     const auto& actual = replacement.nodes[replacement.mainMaster].post;
@@ -1370,8 +1370,7 @@ TEST_CASE("parent and route delay history survives label-only adoption") {
         const auto renamed = commit(rename);
         auto next = detail::compile(renamed, pool, 0, 128).value();
         REQUIRE(detail::prepare(next, renamed));
-        detail::carryMix(old, next, NodeClass::All);
-        detail::locate(next, 512, false);
+        detail::swapPlan(old, next, 512);
         REQUIRE(detail::processBlock(next, 512, 128));
         REQUIRE(detail::processBlock(reference, 512, 128));
         CHECK(std::equal(next.nodes[next.mainMaster].post.l.begin(),
@@ -1395,8 +1394,7 @@ TEST_CASE("parent and route delay history survives label-only adoption") {
                 changed.edges[i].delay.init(length);
             }
             REQUIRE(!waiting.empty());
-            detail::carryMix(next, changed, NodeClass::All);
-            detail::locate(changed, 640, false);
+            detail::swapPlan(next, changed, 640);
             auto expected = waiting.begin();
             for (const auto& edge : changed.edges)
                 if (edge.delay.length) {
@@ -1422,8 +1420,7 @@ TEST_CASE("retained timeline notes are released at a loop after adoption") {
     REQUIRE(detail::processBlock(old, 0, 128));
     auto next = detail::compile(session, pool, 0, 128).value();
     REQUIRE(detail::prepare(next, session));
-    detail::carryMix(old, next, NodeClass::All);
-    detail::locate(next, 128, false);
+    detail::swapPlan(old, next, 128);
     auto node =
         std::find_if(next.nodes.begin(), next.nodes.end(), [&](auto& n) { return n.id == tr; });
     REQUIRE(node != next.nodes.end());
@@ -1812,8 +1809,7 @@ TEST_CASE("a latency change after a take's early loop wrap takes only the loop's
     auto next = detail::compile(once, pool, 0, 32).value();
     REQUIRE(detail::prepare(next, once));
     for (auto* instance : next.instances) REQUIRE(instance->startProcessing());
-    detail::carryMix(old, next, NodeClass::All);
-    detail::locate(next, kSwap, false);
+    detail::swapPlan(old, next, kSwap);
     REQUIRE(takeOf(next).latency == 64);
     for (std::int64_t pos = kSwap; pos < 48000; pos += 32) {
         REQUIRE(detail::processBlock(next, pos, 32, true, &loop));
@@ -1981,8 +1977,7 @@ TEST_CASE("voice source identities survive MIDI renumbering and release removed 
         const auto edited = commit(change);
         auto next = detail::compile(edited, pool, 0, 128).value();
         REQUIRE(detail::prepare(next, edited));
-        detail::carryMix(old, next, NodeClass::All);
-        detail::locate(next, 128, false);
+        detail::swapPlan(old, next, 128);
         auto& node = *std::find_if(next.nodes.begin(), next.nodes.end(),
                                    [&](auto& n) { return n.id == track; });
         REQUIRE(detail::processBlock(next, 128, 128));
@@ -2015,8 +2010,7 @@ TEST_CASE("held musical source identities survive an in-span tempo edit") {
     const auto edited = commit(tempo);
     auto next = detail::compile(edited, pool, 0, 128).value();
     REQUIRE(detail::prepare(next, edited));
-    detail::carryMix(old, next, NodeClass::All);
-    detail::locate(next, 48000, false);
+    detail::swapPlan(old, next, 48000);
     REQUIRE(detail::processBlock(next, 48000, 128));
     auto& node =
         *std::find_if(next.nodes.begin(), next.nodes.end(), [&](auto& n) { return n.id == track; });

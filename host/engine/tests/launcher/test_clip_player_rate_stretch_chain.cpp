@@ -223,7 +223,7 @@ TEST_CASE("a take-FX clip's converters carry over a plan swap during its warm-up
         const std::uint64_t start = detail::stretchPrimes();
         std::uint64_t most = live.mostPrimesUntil(128000 - lag - 1500);
         p.run("track.add", R"({"name": "Empty"})");
-        const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).handAt;
+        const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).hand.at;
         INFO("handed over at " << handAt);
         CHECK(handAt > 128000 - kLaunchWarm - 128);
         CHECK(handAt < 128000);
@@ -280,7 +280,7 @@ TEST_CASE("a plan that moves a track's shift during a take-FX clip's warm-up kee
         auto patch = j(R"({"patch": {"params": {"latency": "short"}}})");
         patch["fx"] = added;
         p.runArgs("fx.patch.merge", patch);
-        const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).handAt;
+        const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).hand.at;
         INFO("tr_3's shift " << before << " then " << shiftOf() << ", handed over at " << handAt);
         CHECK(shiftOf() != before);
         CHECK(handAt > 128000 - kLaunchWarm - 128);

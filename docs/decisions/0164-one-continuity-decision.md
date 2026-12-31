@@ -1,6 +1,6 @@
 # ADR-0164: Whether a sound goes on is decided once
 
-The contract is [realtime](../specs/realtime.md#taking-over-a-plan) and
+The contract is [realtime](../specs/realtime.md#what-goes-on-and-what-begins-afresh) and
 [engine](../specs/engine.md#from-one-plan-to-the-next).
 
 ## Decision
@@ -10,8 +10,8 @@ several of them at the same one. At each such boundary, each thing that sounds e
 afresh. That is decided in one place, before anything is changed:
 
 - **What becomes of a node** is one pure function of a few facts (`playback/continuity.h`): it goes on, it
-  rings on (someone is heard through it, and only the song's part ends), it starts, or it begins afresh. All
-  executors ask it, for a plan, a cut and a start alike.
+  rings on (someone is heard through it, and only the song's part ends), or it begins afresh. All executors ask
+  it, for a plan, a cut and a start alike. Boundaries on one frame are crossed one after the other, each whole.
 - **What of the new plan is what of the old** is one match of nodes, edges, plug-ins, takes and what they
   read. It is made once for an adoption. It also says whether what goes on does so in the same way, or with a
   step to be taken off.

@@ -749,7 +749,7 @@ void LaunchQueue::ackSkipped(const Plan* live, const Plan* base, Plan& skipped) 
         n.skipLive = n.live || judged;
         if (!o || o->live || !n.live || judged || !before) continue;
         if (before->launch.now.kind == LaunchState::Kind::Arrangement) continue;
-        ackReturn(Side::Callback, n, skipped.handEpoch, skipped.handAt, skipped.generation);
+        ackReturn(Side::Callback, n, skipped.hand.epoch, skipped.hand.at, skipped.generation);
         any = true;
     }
     if (any) notifyMain();

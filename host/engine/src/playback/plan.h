@@ -136,7 +136,6 @@ struct Edge {
     FaderControl fader;
     Stereo encoded;
     Delay delay;
-    bool preserveDelayOnLocate = false;
     // An audio edge that brings nothing of a monitored input into what one
     // reaches (compileLiveRegion): a transport cut fades what plays here, where it can
     // still be told from the input.
@@ -160,7 +159,6 @@ struct Edge {
     struct AuxLink {
         int from = 0, to = 0;
         MonoDelay delay;
-        bool preserveDelayOnLocate = false;
         CutTail tail;  // where the edge cuts here
         RestartTail restart;
     };
@@ -333,9 +331,8 @@ struct Node {
         LevelMark set;  // its routes and their depths
         // The frames until the first value of a run comes, which is where both begin. -1: it has.
         std::int64_t arrives = -1;
-        bool preserveOnLocate = false;  // a swap just carried it
-        std::vector<double> offsets;    // this block's, per frame
-        int telemetry = -1;             // its Plan::modOffsets slot
+        std::vector<double> offsets;  // this block's, per frame
+        int telemetry = -1;           // its Plan::modOffsets slot
     };
     std::vector<MixMod> mixMods;
     int modVolume = -1, modPan = -1, modWidth = -1;
@@ -457,7 +454,7 @@ struct Node {
     bool hasItems() const SUPPLE_RT { return !clips.empty() || !takeChains.empty(); }
     // Monitored input reaches it (compileLiveRegion), so that what it plays is
     // someone playing: a transport cut leaves its plug-ins or modules, notes and
-    // delays alone (locateNode).
+    // delays alone (becomes()).
     bool heard = false;
     // It has run that way: what it holds is what somebody has been heard through. Until then it is
     // the song's alone, which a cut ends as it does elsewhere (ringsOn).
@@ -566,6 +563,25 @@ struct OutputTap {
     std::size_t node = 0;
     int left = 0, right = 1;
     bool waits = false;  // it was left out of the block before (Plan::waitsForPlace)
+};
+
+// What the renderer offers with a plan that moves nodes of its own into the callback's live region:
+// their state on one frame, from which the callback goes on, or not at all. A plan has its frame
+// whether anything is offered or not: a rate plan's is prepared by the control thread before it is
+// published, a unity plan's is where the renderer adopted it.
+struct Handover {
+    std::int64_t at = 0;  // frames into `epoch`
+    std::uint64_t epoch = 0;
+    // The nodes' state, and their plug-ins not reset: carried there while playing, with no
+    // relocation since.
+    bool state = false;
+    // What it had launched on them, which stays with them however the callback comes to the plan (a
+    // stop, a seek, a late adoption).
+    bool launches = false;
+    // Whether an executor that plays frame `stream` of `now` next goes on from the state.
+    bool goesOnAt(std::uint64_t now, std::int64_t stream) const SUPPLE_RT {
+        return state && now == epoch && stream == at;
+    }
 };
 
 struct Plan {
@@ -797,9 +813,6 @@ struct Plan {
     std::vector<std::size_t> rendererNodes, liveNodes;
     std::unique_ptr<TaskGraph> rendererGraph, liveGraph;
     std::vector<host::Instance*> rendererInstances, liveInstances;
-    // Those of the strips that ring on through a cut (Node::heard), their
-    // takes' own aside; sorted.
-    std::vector<host::Instance*> heardInstances;
     // Pooled rack modules need the same exclusive executor handoff as FX.
     std::vector<rack::Instance*> modules, rendererModules, liveModules;
     // Metering: the metered nodes each executor measures, filled with
@@ -815,23 +828,7 @@ struct Plan {
     std::vector<std::unique_ptr<ChunkRing>> recordRings;
     // Split: the renderer hands the callback something (frontier or record rings).
     bool feedsCallback() const SUPPLE_RT { return !frontier.empty() || !recordRings.empty(); }
-    // Rate plans: prepared by the control thread before publication. Unity
-    // plans: filled by the renderer before its callback handoff. Stream
-    // position is in frames into the transport epoch.
-    std::int64_t handAt = 0;
-    std::uint64_t handEpoch = 0;
-    // The renderer, playing, carried the nodes this plan moves into the live
-    // region at handAt of handEpoch and handed their instances over unreset,
-    // with no relocation since (the renderer's adoptSwap says from which
-    // plans). The callback continues them only if
-    // it also adopts exactly at handAt, playing, in that epoch
-    // (AdoptArgs::continuous); otherwise it starts them afresh.
-    bool handContinuable = false;
-    // The renderer carried the live region from its previous plan into this
-    // one (its continuable carry), whatever the callback's handoff turns out
-    // to be (a stop, a seek, a late adoption): such a join keeps its launch.
-    // Kept when a relocation clears handContinuable.
-    bool liveCarried = false;
+    Handover hand;
     // Two executors at work (anticipative engine with live nodes): frontier
     // edges read their rings, not their sources' taps.
     bool split = false;

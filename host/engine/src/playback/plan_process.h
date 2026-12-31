@@ -56,32 +56,6 @@ bool processCallbackBlock(LiveWorkers* workers, Plan& p, std::int64_t pos, std::
 // Not SUPPLE_RT itself (it wakes the helpers); every node task is.
 bool processRendererBlock(Workers* workers, Plan& p, std::int64_t pos, std::uint32_t frames,
                           const void* self, const LoopRange* loop = nullptr, bool playing = true);
-// Repositions the cursors and clears the delay lines of the live nodes (or
-// of the others) and of the edges into them.
-// `restartConsole` false: an executor continues the nodes (a plan swap, or
-// the live region taking nodes over from the renderer), keeping voices.
-void locateClass(Plan& p, std::int64_t pos, bool live, bool restartConsole = true) SUPPLE_RT;
-// What a node keeps where the song goes on from another position.
-enum class Relocation {
-    Continue,  // everything: another plan or executor plays on (restartConsole false)
-    RingOn,    // what sounds: a cut in a strip someone is heard on (Node::heard)
-    Afresh,    // nothing, as an offline render begins
-};
-// locateClass for one node; a song that jumps has forgotten its passes first.
-void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT;
-// A cut in the strips that ring on: the song's notes end with the next block.
-void endSong(Plan& p, NodeClass cls) SUPPLE_RT;
-// `n` and the racks before it were located afresh while someone is heard through
-// them: the step in its own signal, and in what those racks send it, is taken
-// off (RestartTail). Nothing for a node nobody is heard through.
-void smoothRestart(Plan& p, Node& n) SUPPLE_RT;
-// What `n` keeps of the sound that it and what comes to it played last, to go on from there.
-void forgetPlayed(Plan& p, Node& n) SUPPLE_RT;
-// Audio thread: repositions every playback cursor at `pos` (events,
-// automation) and clears delay lines: locateNode for every node. Plugins
-// are not touched. Plan adoption passes restartConsole=false to preserve
-// console state and mixer ramps.
-void locate(Plan& p, std::int64_t pos, bool restartConsole = true) SUPPLE_RT;
 // Where playback goes on after the block [pos, pos + frames) (ADR-0014): behind the end of `loop`
 // at its start. In what reaches the loop's end here, each node and stage of `cls` as far behind the
 // transport as latency compensation has it (LoopFold), the next pass begins: notes held there get
@@ -102,8 +76,6 @@ void beginPasses(const Plan& p, std::span<Stage> chain, std::int64_t from, std::
                  bool live) SUPPLE_RT;
 // The transport goes on from `pos` in `loop`: the passes of `cls` know what comes (LoopFold).
 void loopWithin(Plan& p, const LoopRange& loop, std::int64_t pos, NodeClass cls) SUPPLE_RT;
-// The song jumps for the nodes of `cls`: what is behind has no pass before to play to its end.
-void forgetPasses(Plan& p, NodeClass cls) SUPPLE_RT;
 // A run starts at the plan's next block (ADR-0096, Stage::modRunStart):
 // locates and wraps start one per node; an offline render calls this
 // before its first block.

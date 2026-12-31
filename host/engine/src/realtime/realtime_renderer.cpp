@@ -238,8 +238,8 @@ class Engine::Impl::RenderLoop {
     bool blockRequested() const;
     // Whether plan_ waits for the renderer to reach its handover frame.
     bool planAhead() const {
-        return queuedRate_ && plan_ && plan_->handEpoch == seen_ && plan_->rateSeekSequence == 0 &&
-               plan_->handAt > rx_.stream_;
+        return queuedRate_ && plan_ && plan_->hand.epoch == seen_ && plan_->rateSeekSequence == 0 &&
+               plan_->hand.at > rx_.stream_;
     }
     bool awaitRoom();
     bool heldForLaunch();
@@ -362,9 +362,9 @@ void Engine::Impl::RenderLoop::followCallback() {
     detail::Plan& p = *rx_.plan_;
     std::int64_t target = (e_.playedStream(seen_) + ahead_ + 63) / 64 * 64;
     detail::Plan* pending = nullptr;
-    if (e_.shared_.handoff.ratePlanRequests_.peek(pending) && pending->handEpoch == seen_ &&
-        pending->rateSeekSequence == 0 && pending->handAt >= rx_.stream_)
-        target = std::min(target, pending->handAt);
+    if (e_.shared_.handoff.ratePlanRequests_.peek(pending) && pending->hand.epoch == seen_ &&
+        pending->rateSeekSequence == 0 && pending->hand.at >= rx_.stream_)
+        target = std::min(target, pending->hand.at);
     for (std::int64_t left = target - rx_.stream_; left > 0;) {
         auto k = detail::rateUntil(
             p, rx_.pos_, static_cast<std::uint32_t>(std::min<std::int64_t>(left, p.block)),
@@ -423,7 +423,7 @@ bool Engine::Impl::RenderLoop::pickPlan() {
     queuedRate_ = false;
     if (scheduling()) {
         while (!queuedRate_ && handoff.ratePlanRequests_.peek(plan_)) {
-            if (plan_->handEpoch >= control_.epoch) {
+            if (plan_->hand.epoch >= control_.epoch) {
                 queuedRate_ = true;
             } else {
                 e_.missedEpoch(*plan_);
@@ -444,7 +444,7 @@ bool Engine::Impl::RenderLoop::adoptable() {
     if (plan_->generation == e_.shared_.rate.rateReseekGeneration_.load(std::memory_order_acquire))
         return false;
     if (plan_->rateSeekSequence != 0) {
-        if (control_.seekSeq < plan_->rateSeekSequence || control_.epoch < plan_->handEpoch)
+        if (control_.seekSeq < plan_->rateSeekSequence || control_.epoch < plan_->hand.epoch)
             return false;
     } else if (rx_.playing_) {
         // On the rate timeline's grid, and past what its sources still read.
@@ -482,7 +482,7 @@ void Engine::Impl::RenderLoop::adoptPlan() {
         step(PassStep::Placing);
     }
     // The callback's nodes have yet to leave the epoch before, and what was carried is theirs.
-    if (placed_ != seen_) plan_->handContinuable = false;
+    if (placed_ != seen_) plan_->hand.state = false;
     args.epoch = seen_;
     e_.adoptSettle(rx_, *plan_, previous, args);
 }
@@ -523,14 +523,14 @@ bool Engine::Impl::RenderLoop::awaitRoom() {
     if (e_.rendererHasRoom(seen_)) return true;
     auto& rendered = e_.shared_.rendered;
     auto target = e_.rendererSpaceTarget(seen_);
-    if (planAhead()) target = std::min(target, std::max<std::int64_t>(0, plan_->handAt - ahead_));
+    if (planAhead()) target = std::min(target, std::max<std::int64_t>(0, plan_->hand.at - ahead_));
     rendered.rendererHeldAtEvent_.store(event_);
     rendered.rendererWakeAt_.store(target);
     // Seq-cst arm/stream handshake: either this observes consumption
     // before arming, or the callback observes the arm after publishing
     // consumption (and ring slots). No callback wakes below threshold.
     if (e_.rendererHasRoom(seen_) ||
-        (planAhead() && e_.playedStream(seen_) + ahead_ >= plan_->handAt))
+        (planAhead() && e_.playedStream(seen_) + ahead_ >= plan_->hand.at))
         return false;
     const auto idleDue = stoppedRenderDeadline(idleNext_, idleLast_, blockRequested());
     rt::waitUntil(rendered.rendererEvent_, event_,
@@ -609,8 +609,8 @@ void Engine::Impl::RenderLoop::render() {
     detail::Plan& p = *rx_.plan_;
     auto frames = block_;
     if (plan_ != &p && planAhead())
-        frames =
-            static_cast<std::uint32_t>(std::min<std::int64_t>(frames, plan_->handAt - rx_.stream_));
+        frames = static_cast<std::uint32_t>(
+            std::min<std::int64_t>(frames, plan_->hand.at - rx_.stream_));
     if (plan_ != &p && plan_ && plan_->rateEnabled && rx_.stream_ % 64 != 0)
         frames = std::min(frames, static_cast<std::uint32_t>(64 - rx_.stream_ % 64));
     // A chunk ends where the transport goes back in its loop, and at a launch. In between, what

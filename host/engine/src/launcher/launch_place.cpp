@@ -173,10 +173,10 @@ void LaunchPlacer::forEachPlan(const Plan& newest, std::uint64_t epoch, std::int
     std::int64_t until = INT64_MAX;
     for (const Plan* p = &newest; p; p = playback_.planOf(p->rateFromGeneration)) {
         each(*p, until);
-        if (!p->rateEnabled || p->handEpoch != epoch || p->rateSeekSequence != 0 ||
-            p->handAt <= stream)
+        if (!p->rateEnabled || p->hand.epoch != epoch || p->rateSeekSequence != 0 ||
+            p->hand.at <= stream)
             return;
-        until = p->handAt;
+        until = p->hand.at;
     }
 }
 
@@ -281,19 +281,19 @@ std::vector<LaunchPlacer::Leg> LaunchPlacer::legsFrom(const Plan& newest, std::u
     const Leg running{nullptr, published.snapshot(), published.device - published.stream};
     std::vector<Leg> out;
     for (const Plan* p = &newest; p;) {
-        const std::int64_t until = out.empty() ? INT64_MAX : out.back().plan->handAt;
+        const std::int64_t until = out.empty() ? INT64_MAX : out.back().plan->hand.at;
         if (heard && p->generation == published.generation) {
             out.push_back({p, running.seed, running.toDevice, until});
             break;
         }
-        if (p->handEpoch != epoch) return {};
+        if (p->hand.epoch != epoch) return {};
         // Its timeline from its hand, which every executor seeds from it.
         out.push_back({p, p->rateControl[side], p->rateOrigin, until});
-        if (p->rateSeekSequence != 0 || p->handAt <= floor) break;
+        if (p->rateSeekSequence != 0 || p->hand.at <= floor) break;
         if (p->rateFromUnity) {  // from whichever plan runs: they all play alike
             const Plan* unity = heard ? playback_.planOf(published.generation) : nullptr;
             if (!unity || unity->rateEnabled) return {};
-            out.push_back({nullptr, running.seed, running.toDevice, p->handAt});
+            out.push_back({nullptr, running.seed, running.toDevice, p->hand.at});
             break;
         }
         p = playback_.planOf(p->rateFromGeneration);
@@ -306,7 +306,7 @@ std::vector<LaunchPlacer::Leg> LaunchPlacer::legsFrom(const Plan& newest, std::u
 std::optional<std::int64_t> LaunchPlacer::deviceOrigin(std::uint64_t epoch) const {
     // (Across a hand from unity the device count can jump by the loop.)
     const Plan* plan = playback_.plan();
-    if (plan && plan->rateEnabled && plan->handEpoch == epoch) return plan->rateOrigin;
+    if (plan && plan->rateEnabled && plan->hand.epoch == epoch) return plan->rateOrigin;
     const auto published = playback_.rateClock();
     if (published.epoch == epoch) return published.device - published.stream;
     return std::nullopt;

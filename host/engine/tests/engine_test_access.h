@@ -156,7 +156,7 @@ struct EngineTestAccess {
     // none).
     static std::int64_t preparedHand(const Engine& e) {
         const detail::Plan* p = e.impl_->control_.ratePreparedTail_;
-        return p ? p->handAt : INT64_MIN;
+        return p ? p->hand.at : INT64_MIN;
     }
     // The song's unwrapped count that an executor played at `stream`: from the
     // newest plan's timeline, which keeps the past it took over. Between manual
@@ -509,7 +509,7 @@ struct EngineTestAccess {
     // The latest plan's handover (a playrate plan's, prepared on the main
     // thread) and the returns to the arrangement the engine recorded.
     static std::int64_t latestHandAt(const Engine& e) {
-        return e.impl_->shared_.handoff.latestPlan_.load()->handAt;
+        return e.impl_->shared_.handoff.latestPlan_.load()->hand.at;
     }
     // An ack drained late, as the callback's can be behind the renderer's
     // (only between manual blocks: the callback is the ring's producer).

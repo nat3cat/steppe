@@ -6,9 +6,11 @@
 
 #include <algorithm>
 #include <cassert>
+#include <span>
 
 #include "launcher/clip_launch.h"
 #include "midi/hardware_midi.h"
+#include "playback/continuity.h"
 #include "playback/item_change.h"
 #include "playback/plan.h"
 #include "playback/plan_carry.h"
@@ -19,6 +21,8 @@
 #include "realtime/device_smoothing.h"
 
 namespace supple::engine {
+
+using detail::Cut;
 
 namespace {
 // The executor's own rack modules and instances in a plan.
@@ -143,41 +147,35 @@ namespace {
 constexpr std::size_t kPoolResetsFrom = 16;
 
 struct PoolResets {
-    const std::vector<host::Instance*>& owned;
-    const std::vector<host::Instance*>* share;   // null: all of them
-    const std::vector<host::Instance*>* spared;  // null: none
+    std::span<host::Instance* const> share;
+    std::span<const bool> marked;
+    const void* owner;
     alignas(64) std::atomic<std::size_t> next{0};
 
-    bool includes(host::Instance* in) const SUPPLE_RT {
-        const auto has = [in](const std::vector<host::Instance*>& list)
-                             SUPPLE_RT { return std::binary_search(list.begin(), list.end(), in); };
-        return (!share || has(*share)) && !(spared && has(*spared));
-    }
+    bool includes(std::size_t i) const SUPPLE_RT { return marked[i] && share[i]->owner() == owner; }
 };
 
 void resetInProcess(void* context, std::uint32_t) SUPPLE_RT {
     auto& job = *static_cast<PoolResets*>(context);
-    detail::drainShared(job.next, job.owned.size(), [&](std::size_t i) SUPPLE_RT {
-        host::Instance* in = job.owned[i];
-        if (!in->isolated() && job.includes(in)) in->reset();
+    detail::drainShared(job.next, job.share.size(), [&](std::size_t i) SUPPLE_RT {
+        if (job.includes(i) && !job.share[i]->isolated()) job.share[i]->reset();
     });
 }
 
 }  // namespace
 
-void Engine::Impl::resetOwned(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_RT {
-    const bool ringOn = cut == Cut::RingOn;
-    const auto& owned = x.processing_;
-    detail::Plan* plan = x.plan_;
-    PoolResets job{owned, plan && cls != NodeClass::All ? &ownInstances(*plan, cls) : nullptr,
-                   plan && ringOn ? &plan->heardInstances : nullptr};
+void Engine::Impl::resetMarked(ExecutorState& x) SUPPLE_RT {
+    detail::Plan& plan = *x.plan_;
+    const auto& share = ownInstances(plan, nodeClass(executorOf(x)));
+    PoolResets job{share, std::span<const bool>(x.resets_).first(share.size()), &x.processing_};
 
     // Use the same graph and helper policy as the following block. Only
     // compare executor identities here. The renderer resets on its own thread.
     detail::TaskGraph* graph = nullptr;
-    if (plan && owned.size() >= kPoolResetsFrom) {
-        if (&x == &exec_[std::size_t(Executor::Callback)]) graph = plan->graph.get();
-        if (&x == &exec_[std::size_t(Executor::Live)]) graph = plan->liveGraph.get();
+    if (static_cast<std::size_t>(std::count(job.marked.begin(), job.marked.end(), true)) >=
+        kPoolResetsFrom) {
+        if (executorOf(x) == Executor::Callback) graph = plan.graph.get();
+        if (executorOf(x) == Executor::Live) graph = plan.liveGraph.get();
     }
     auto* live = graph && graph->parallelism > 1
                      ? shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire)
@@ -185,94 +183,32 @@ void Engine::Impl::resetOwned(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_R
     const bool pooled = live && live->helpers() > 0;
     if (pooled) {
         (void)live->run(*graph, &resetInProcess, &job);
-        assert(job.next.load(std::memory_order_relaxed) >= owned.size());
+        assert(job.next.load(std::memory_order_relaxed) >= share.size());
     }
     // Keep bridged calls on the callback and in order under its deadline.
-    for (host::Instance* in : owned)
-        if ((!pooled || in->isolated()) && job.includes(in)) in->reset();
-    if (!plan) return;
-    auto owns = [&](host::Instance* in) {
-        return in &&
-               (in->owner() == &owned ||
-                (!in->processing() && std::find(owned.begin(), owned.end(), in) != owned.end()));
-    };
-    for (auto& node : plan->nodes) {
-        // (What rings on keeps its notes; its takes' own were located afresh.)
-        if (!inClass(cls, node.live) || (ringOn && node.heard)) continue;
-        detail::forEachStage(node, [&](detail::Stage& st) {
-            if (!owns(st.instance)) return;
-            st.voices.clear();
-            st.pendingVoices.clear();
-            st.sleeping = false;
-        });
-        if (node.noteTarget >= 0 &&
-            owns(node.chain[static_cast<std::size_t>(node.noteTarget)].instance)) {
-            node.held.fill(0);
-            node.liveHeld.fill(0);
-        }
-        for (auto& take : node.takeChains)
-            if (take.noteTarget >= 0 &&
-                owns(take.chain[static_cast<std::size_t>(take.noteTarget)].instance))
-                take.held.fill(0);
-    }
+    for (std::size_t i = 0; i < share.size(); ++i)
+        if (job.includes(i) && (!pooled || share[i]->isolated())) share[i]->reset();
+}
+
+void Engine::Impl::cross(ExecutorState& x, const detail::Boundary& at,
+                         const detail::Plan* before) SUPPLE_RT {
+    if (!x.plan_) return;
+    const NodeClass cls = nodeClass(executorOf(x));
+    const auto& share = ownInstances(*x.plan_, cls);
+    const auto resets = std::span<bool>(x.resets_).first(share.size());
+    std::fill(resets.begin(), resets.end(), false);
+    detail::cross(*x.plan_, cls, at, x.pos_, before, share, resets);
+    resetMarked(x);
+    if (at.kind == detail::Boundary::Kind::Cut) x.rangOn_ = at.cut == Cut::RingOn;
 }
 
 bool Engine::Impl::recordsPlayback(const detail::Plan* p) const SUPPLE_RT {
     return p && p->recordsPlayback && shared_.recording.recorder_.load() != nullptr;
 }
 
-Engine::Impl::Cut Engine::Impl::cutFor(const detail::Plan* p, bool want) const SUPPLE_RT {
+detail::Cut Engine::Impl::cutFor(const detail::Plan* p, bool want) const SUPPLE_RT {
     if (!start_.options_.smoothTransport || (want && recordsPlayback(p))) return Cut::Hard;
     return Cut::RingOn;
-}
-
-namespace {
-// A node that joined the running live region without a continuous handoff, or that somebody is
-// heard through only since a cut: its voices, held notes, delays, console and rack restart at
-// `pos`, and the plug-ins `owner` (the callback) runs are reset.
-void restartJoined(detail::Plan& plan, detail::Node& n, std::int64_t pos,
-                   const void* owner) SUPPLE_RT {
-    detail::forEachStage(n, [&](detail::Stage& st) {
-        st.preserveDryOnLocate = false;
-        if (st.instance && st.instance->owner() == owner) st.instance->reset();
-        st.voices.clear();
-        st.pendingVoices.clear();
-        st.sleeping = false;
-    });
-    n.releaseHeld = false;
-    n.releaseLive = false;
-    n.held.fill(0);
-    n.liveHeld.fill(0);
-    detail::locateNode(plan, n, pos, detail::Relocation::Afresh);
-    detail::hearRingingIns(plan, n);
-}
-
-}  // namespace
-
-void Engine::Impl::relocateOwn(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_RT {
-    detail::Plan& p = *x.plan_;
-    detail::forgetPasses(p, cls);
-    for (const bool live : {false, true})
-        if (inClass(cls, live)) p.ran[live ? 1 : 0] = false;
-    if (cut == Cut::Hard)  // nothing fades in
-        for (detail::OutputTap& o : p.outputs)
-            if (inClass(cls, p.nodes[o.node].live)) o.waits = false;
-    for (detail::Node& n : p.nodes) {
-        if (!inClass(cls, n.live)) continue;
-        const bool ringsOn = cut == Cut::RingOn && n.ringsOn();
-        if (cut == Cut::RingOn && n.heard && !ringsOn) {
-            // The device's own fade ends what was heard of it, and nothing it holds may be heard
-            // beside that.
-            detail::forgetPlayed(p, n);
-            restartJoined(p, n, x.pos_, &x.processing_);
-            continue;
-        }
-        detail::locateNode(p, n, x.pos_,
-                           ringsOn ? detail::Relocation::RingOn : detail::Relocation::Afresh);
-        if (cut == Cut::Afresh) detail::smoothRestart(p, n);
-    }
-    resetOwned(x, NodeClass::All, cut);
-    x.rangOn_ = cut == Cut::RingOn;
 }
 
 // --- the live region ----------------------------------------------------------------------
@@ -296,12 +232,12 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
     // The renderer's carry continues into the live share only while playing,
     // and where x.pos_ below stays put: between two unity plans, or into a
     // rate plan at its prepared boundary without a seek (rateAdoption is Ready
-    // only at stream == handAt, where rateHandDevice is this renderer's own
+    // only at stream == hand.at, where rateHandDevice is this renderer's own
     // position). From a rate plan to unity the device coordinate changes.
-    const bool continuable =
+    const bool offers =
         args.handsOff() && previous && next && previous->rateEnabled <= next->rateEnabled &&
         x.playing_ &&
-        (!next->rateEnabled || (next->rateSeekSequence == 0 && x.stream_ == next->handAt &&
+        (!next->rateEnabled || (next->rateSeekSequence == 0 && x.stream_ == next->hand.at &&
                                 x.pos_ == next->rateHandDevice));
     // Where a tempo comes in that leaves the song at its seconds. (The live region takes the plan
     // where the renderer did.)
@@ -316,7 +252,7 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
         // Only this executor knows the loop it will apply at the first
         // window. A different transport epoch invalidates that prediction.
         const LoopRange* loop = nullptr;
-        if (args.epoch == next->handEpoch)
+        if (args.epoch == next->hand.epoch)
             loop = args.executor == Executor::Renderer ? &x.loop_ : &callback().loopC_;
         detail::carryRateSources(*previous, *next, cls, loop, x.playing_ ? x.pos_ : INT64_MIN);
         detail::carryMix(*previous, *next, cls);
@@ -331,20 +267,20 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
         // from the handoff, where this renderer stopped, with its voices,
         // delay lines, console state and plug-in state (not reset). Its share
         // of `next` is untouched until the handoff is published (adoptSettle).
-        if (continuable) {
+        if (offers) {
             detail::carryMix(*previous, *next, NodeClass::Live, NodeClass::Rendered);
             detail::smoothItemChanges(*previous, *next, NodeClass::Live, NodeClass::Rendered,
                                       x.pos_);
             detail::carryPast(*previous, *next, NodeClass::Live, NodeClass::Rendered, x.pos_);
         }
     }
-    if (next && args.handsOff()) next->handContinuable = next->liveCarried = continuable;
+    if (next && args.handsOff()) next->hand.state = next->hand.launches = offers;
     if (next && args.executor == Executor::Live) shared_.launch.takeBackJoined(*next, args.epoch);
     // (b) Its rack modules, then its share of the instances.
     detail::adoptRackModules(previous ? &ownModules(*previous, cls) : nullptr,
                              next ? &ownModules(*next, cls) : nullptr, &x.processing_);
     adoptShare(x.processing_, next ? &ownInstances(*next, cls) : nullptr, &x.processing_,
-               continuable ? &next->liveInstances : nullptr);
+               offers ? &next->liveInstances : nullptr);
     // (c) The swap and the rate hand position.
     x.plan_ = next;
     if (next && args.takesRateHand() && next->rateEnabled) x.pos_ = next->rateHandDevice;
@@ -355,74 +291,34 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
 
 void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* previous,
                                const AdoptArgs& args) SUPPLE_RT {
-    // (d) Locate at the continuation, or leave it to the region's first block.
-    if (args.executor == Executor::Callback) {
-        // Every node. The first plan starts afresh, as in the live region (placeLive): the pool
-        // keeps plug-ins and rack modules for the next engine, with what they held in this one.
-        detail::locate(next, x.pos_, !previous);
-        if (!previous) resetOwned(x);
-    } else if (args.handsOff()) {
-        detail::locateClass(next, x.pos_, false, false);
-        // The plan's hand position: a rate plan's was prepared (handAt);
+    // (d) Its nodes cross into the plan. (The first plan's begin afresh: the pool keeps plug-ins
+    // and rack modules for the next engine, with what they held in this one.)
+    using Kind = detail::Boundary::Kind;
+    if (args.executor != Executor::Live) {
+        cross(x, {.kind = Kind::Plan}, previous);
+    } else if (next.split) {
+        cross(x, {.kind = Kind::Plan, .placed = x.ready_, .handedOver = args.handedOver}, previous);
+        if (previous && previous->split && !args.handedOver) detail::endLeftIns(next, *previous);
+    } else {
+        x.ready_ = x.ringsOn_ = false;  // the region is gone
+    }
+    if (args.handsOff()) {
+        // The plan's hand position: a rate plan's was prepared (Handover);
         // a unity plan hands over where this renderer is.
         if (next.rateEnabled) {
-            if (!x.playing_) x.stream_ = next.handAt;
+            if (!x.playing_) x.stream_ = next.hand.at;
         } else {
-            next.handAt = x.stream_;  // unity handoff, renderer -> callback only
-            next.handEpoch = args.epoch;
+            next.hand.at = x.stream_;
+            next.hand.epoch = args.epoch;
         }
         if (args.queuedRate) shared_.handoff.ratePlanRequests_.consume();
-    } else if (next.split) {
-        // Nodes joining the live region continue only from an exact handoff; otherwise what the
-        // renderer carried (or left in the instance) belongs elsewhere in time, and the device's
-        // own fade ends what was heard of them.
-        const auto joined = [&](const detail::Node& n) SUPPLE_RT {
-            if (!n.live || args.continuous) return false;
-            const detail::Node* const old =
-                previous && previous->split ? detail::findNode(*previous, n.id) : nullptr;
-            // (One that somebody is heard through only from here on has nothing of theirs to go on
-            // with over a cut.)
-            return !old || !old->live || (!x.ready_ && n.heard && !n.wasHeard);
-        };
-        for (detail::Node& n : next.nodes)
-            if (joined(n)) detail::forgetPlayed(next, n);
-        if (previous && previous->split && (x.ready_ || (x.ringsOn_ && !args.continuous))) {
-            detail::locateClass(next, x.pos_, true, false);  // continue at the switch position
-            for (detail::Node& n : next.nodes)               // they start afresh
-                if (joined(n)) restartJoined(next, n, x.pos_, &x.processing_);
-        } else {
-            x.ready_ = x.ringsOn_ = false;  // entering the live mode: liveRender takes the position
-            // Taken over at the handoff while playing, the renderer's nodes
-            // continue with the state it carried (adoptSwap): held notes play
-            // on. Otherwise (the first plan, stopped, a seek) the live nodes
-            // start afresh.
-            x.entered_ = args.continuous;
-            if (!args.continuous) {
-                next.ran[1] = false;
-                // (Until the region has its place they are heard already, and what the renderer had
-                // them play is not.)
-                for (detail::Node& n : next.nodes)
-                    if (joined(n))
-                        restartJoined(next, n, x.pos_, &x.processing_);
-                    else if (n.live)
-                        detail::forEachStage(
-                            n, [](detail::Stage& st) { st.preserveDryOnLocate = false; });
-                // Let liveRender monitor at the old position while placement
-                // is pending. Reset only when the new position is known.
-                if (callback().placed_ < callback().rtEpoch_)
-                    detail::locateClass(next, x.pos_, true, false);
-            }
-        }
     }
-    if (args.executor == Executor::Live && next.split && previous && previous->split &&
-        !args.continuous)
-        detail::endLeftIns(next, *previous);
     // (e) Its acknowledgements: the live region's class moves, judged on its
     // old plan (the nodes it carried are the callback's own), then the
     // returns; the renderer's before the callback can see the plan. (Only a
     // carry marks a return, carryLaunch, so a first plan has none.)
     if (args.executor == Executor::Live && previous)
-        shared_.launch.ackClassMoves(*previous, args.skipped, next, next.liveCarried, args.epoch,
+        shared_.launch.ackClassMoves(*previous, args.skipped, next, next.hand.launches, args.epoch,
                                      args.stream);
     shared_.launch.ackReturns(previous, next, args.returnsOf(),
                               args.handsOff() ? Side::Renderer : Side::Callback, args.epoch,
@@ -465,10 +361,9 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         cut = Cut::Afresh;  // stopped once more: what still sounds ends
     if (args.defersRelocation()) {
         // Its strips ring on from here, also over a second cut before the
-        // region is placed. One that waits to continue the renderer's nodes
-        // starts them afresh.
+        // region is placed.
         x.ringsOn_ = cut == Cut::RingOn && x.plan_ && x.plan_->split && (x.ready_ || x.ringsOn_);
-        x.ready_ = x.entered_ = false;
+        x.ready_ = false;
         if (x.ringsOn_) detail::endSong(*x.plan_, cls);
     } else {
         if (t.seekSeq != x.seekSeen_) {
@@ -477,10 +372,7 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         } else {
             x.pos_ = args.heardAt;
         }
-        if (x.plan_) {
-            if (cut == Cut::RingOn) detail::endSong(*x.plan_, cls);
-            relocateOwn(x, cls, cut);
-        }
+        cross(x, {.kind = detail::Boundary::Kind::Cut, .cut = cut});
     }
     // (d) Publish the epoch it entered, with the loop it begins with. (The renderer does later:
     // RenderLoop::publishPlaced.)
@@ -530,20 +422,13 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
 
 void Engine::Impl::transition(ExecutorState& x, bool want) SUPPLE_RT {
     x.playing_ = want;
-    // Its non-live nodes: on the in-callback executor, which runs every
-    // node, the rendered class (monitored strips play on); the renderer owns
-    // nothing else.
-    if (want && x.plan_) {
-        // What is recorded of it equals the render from here: nothing of what
-        // rang on since the last cut.
-        if (x.rangOn_ && recordsPlayback(x.plan_)) {
-            relocateOwn(x, NodeClass::All, Cut::Hard);
-            return;
-        }
-        detail::locateClass(*x.plan_, x.pos_, false);
-        resetOwned(x, &x == &exec_[std::size_t(Executor::Callback)] ? NodeClass::Rendered
-                                                                    : NodeClass::All);
-    }
+    if (!want) return;
+    // What is recorded of it equals the render from here: nothing of what
+    // rang on since the last cut.
+    if (x.rangOn_ && recordsPlayback(x.plan_))
+        cross(x, {.kind = detail::Boundary::Kind::Cut, .cut = Cut::Hard});
+    else
+        cross(x, {.kind = detail::Boundary::Kind::Start});
 }
 
 }  // namespace supple::engine

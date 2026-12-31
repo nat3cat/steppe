@@ -368,9 +368,8 @@ struct ModEdge {
     // Compiled but not applied, with a plan warning: a Mod Out whose type is
     // not installed.
     bool inert = false;
-    std::int64_t tap = 0;                // the Mod Out's latency in its rack
-    ModDelay delay;                      // sized by the latency solve
-    bool preserveDelayOnLocate = false;  // a swap just carried it (as Edge's)
+    std::int64_t tap = 0;  // the Mod Out's latency in its rack
+    ModDelay delay;        // sized by the latency solve
     // This block's source values, delayed: what the target reads at each
     // frame. Sized to the block for a route that is not inert.
     std::vector<double> values;

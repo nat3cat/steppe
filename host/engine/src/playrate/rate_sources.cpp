@@ -470,16 +470,16 @@ bool rateWrapped(const Plan& p, std::int64_t from, std::int64_t to, bool live) S
 }
 RateAdoption rateAdoption(const Plan& p, const Plan* previous, std::int64_t stream,
                           std::uint64_t epoch, bool playing) SUPPLE_RT {
-    if (p.handEpoch > epoch) return RateAdoption::Wait;
-    if (!p.ratePrepared || p.handEpoch != epoch) return RateAdoption::Reseek;
+    if (p.hand.epoch > epoch) return RateAdoption::Wait;
+    if (!p.ratePrepared || p.hand.epoch != epoch) return RateAdoption::Reseek;
     if (p.rateSeekSequence != 0 || !playing) return RateAdoption::Ready;
     // The consumed clock can name an older unity plan than the renderer runs
     // (unity plans publish no trajectory of their own); between unity plans
     // the identity trajectory is the same, so either is the predecessor.
     const bool predecessor = p.rateFromGeneration == (previous ? previous->generation : 0) ||
                              (p.rateFromUnity && (!previous || !previous->rateEnabled));
-    if (stream > p.handAt || !predecessor) return RateAdoption::Reseek;
-    return stream == p.handAt ? RateAdoption::Ready : RateAdoption::Wait;
+    if (stream > p.hand.at || !predecessor) return RateAdoption::Reseek;
+    return stream == p.hand.at ? RateAdoption::Ready : RateAdoption::Wait;
 }
 
 namespace {

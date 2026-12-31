@@ -471,9 +471,9 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
     if (plan->rateEnabled) {
         if (plan->rateSafeDevice != INT64_MIN) {
             shared_.rate.rateSafeStream_.store(
-                plan->handAt + plan->rateSafeDevice - plan->rateHandDevice,
+                plan->hand.at + plan->rateSafeDevice - plan->rateHandDevice,
                 std::memory_order_release);
-            shared_.rate.rateSafeEpoch_.store(plan->handEpoch, std::memory_order_release);
+            shared_.rate.rateSafeEpoch_.store(plan->hand.epoch, std::memory_order_release);
         }
         shared_.rate.rateScheduling_.store(true, std::memory_order_release);
     }

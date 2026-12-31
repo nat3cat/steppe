@@ -173,7 +173,6 @@ struct Stage {
     bool rateLive = false;
     double wet = 1.0;
     StageLevels levels;
-    bool preserveDryOnLocate = false;
     // Its plug-in is taken out while this plan plays, to restart: what it hears passes by it.
     bool takenOut = false;
     std::int64_t latency = 0;

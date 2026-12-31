@@ -404,18 +404,10 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
         takeLoop(cx);  // one asked for since that epoch began
     }
     if (const bool want = wantNow() && !stands; want != cx.playing_) {
-        // A pause always resets at the epoch boundary. Only starting a
+        // A pause always cuts at the epoch boundary. Only starting a
         // count-in during playback can stop this executor without one, or a jump that waits.
-        if (stands) {
-            const Cut cut = cutFor(plan, false);
-            if (cut == Cut::RingOn) detail::endSong(*plan, NodeClass::All);
-            relocateOwn(cx, NodeClass::All, cut);
-        } else if (!newEpoch && callback().countHold_) {
-            const Cut cut = plan ? cutFor(plan, false) : Cut::Hard;
-            if (cut == Cut::RingOn) detail::endSong(*plan, NodeClass::All);
-            resetOwned(cx, NodeClass::All, cut);
-            cx.rangOn_ = cut == Cut::RingOn;
-        }
+        if (stands || (!newEpoch && callback().countHold_))
+            cross(cx, {.kind = detail::Boundary::Kind::Cut, .cut = cutFor(plan, false)});
         transition(cx, want);
     }
     if (plan) {
@@ -462,19 +454,19 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t& frames) SUPPLE_RT {
     }
     bool taken = false;
     for (detail::Plan* candidate = nullptr; shared_.handoff.planHandoffs_.peek(candidate);) {
-        if (candidate->handEpoch < epoch) {
+        if (candidate->hand.epoch < epoch) {
             missedEpoch(*candidate);
             shared_.handoff.planHandoffs_.consume();
             continue;
         }
-        if (candidate->handEpoch > epoch) break;
+        if (candidate->hand.epoch > epoch) break;
         const auto stream = playedStream(epoch);
         const bool immediate = !wantNow() || candidate->rateSeekSequence != 0;
-        if (!immediate && candidate->handAt > stream) {
+        if (!immediate && candidate->hand.at > stream) {
             // Also the one after a plan that is taken here: edits made at once are prepared for
             // places closer to each other than a cycle is long.
             frames = static_cast<std::uint32_t>(
-                std::min<std::int64_t>(frames, candidate->handAt - stream));
+                std::min<std::int64_t>(frames, candidate->hand.at - stream));
             break;
         }
         if (taken) break;
@@ -976,7 +968,7 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
     takeLoopMoves();
     for (detail::Plan* hand = nullptr; shared_.handoff.planHandoffs_.peek(hand);) {
         takeLoopMoves();  // those the renderer passed on before it
-        const bool oldEpoch = hand->handEpoch < e;
+        const bool oldEpoch = hand->hand.epoch < e;
         // Unity plans have no epoch-specific prepared source state. A seek/loop
         // between renderer adoption and the first callback must not discard the
         // only graph for live monitoring. Rate plans keep the strict epoch
@@ -990,33 +982,37 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
             shared_.handoff.planHandoffs_.consume();
             continue;
         }
-        if (hand->handEpoch > e) break;
+        if (hand->hand.epoch > e) break;
         // (A new epoch that is not placed yet waits with it, liveRender.) What a plug-in still has
         // on its way goes with the plan, where the renderer runs the strip from then on.
-        const bool cuts = !playing || (!lx.ready_ && !lx.entered_);
+        const bool cuts = !playing || !lx.ready_;
         const std::int64_t onTheWay = lx.plan_ ? lx.plan_->latest : 0;
         callback().fadesFirst_ = cuts && fadesFirst(lx.plan_, *hand, false, playing ? 0 : onTheWay);
         if (callback().fadesFirst_) break;
-        const auto here = lx.plan_ && lx.plan_->split && lx.ready_ ? lx.stream_ : playedStream(e);
-        if (!oldEpoch && playing && here < hand->handAt)
-            return static_cast<std::uint32_t>(std::min<std::int64_t>(k, hand->handAt - here));
+        const auto here = lx.ready_ ? lx.stream_ : playedStream(e);
+        if (!oldEpoch && playing && here < hand->hand.at)
+            return static_cast<std::uint32_t>(std::min<std::int64_t>(k, hand->hand.at - here));
         // A start doesn't wait for what is on the way, which ends there.
         if (playing && here == 0 && fadesFirst(lx.plan_, *hand, false, onTheWay))
             callback().smoother_->leave();
         // Exactly at the handoff, playing, in its epoch: the renderer's carried
-        // state is the callback's here (adopt()).
+        // state is the callback's here (adopt()). It was offered with the epoch placed, and a cut
+        // that the region still owes there comes before the plan.
+        const bool handedOver = playing && hand->hand.goesOnAt(e, here);
+        if (handedOver && !lx.ready_) {
+            callback().placed_ = shared_.rendered.epochDone_.load(std::memory_order_acquire);
+            (void)placeLive();
+            assert(lx.ready_);
+        }
         const AdoptArgs args{
             .executor = Executor::Live,
             .epoch = e,
             .stream = here,
             .skipped = callback().classBase_,
-            .continuous = !oldEpoch && playing && hand->handContinuable && here == hand->handAt,
+            .handedOver = handedOver,
         };
         callback().classBase_ = nullptr;
         adopt(lx, hand, args);
-        // One that goes on from the renderer is placed at once: another plan may begin at the same
-        // frame, and carries on from here what this one has not played yet.
-        if (lx.entered_) (void)placeLive(*hand);
         shared_.handoff.planHandoffs_.consume();
         wakeRenderer();
     }
@@ -1078,13 +1074,8 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     callback().rtReprime_ = 0;  // pullAhead's alone: the split clock never holds for it
     // While the renderer places a seek or pause, process monitored input
     // as on a stopped transport. Hold position and leave playback, capture
-    // and clicks idle. An exact handoff must preserve the renderer's state.
-    const bool placing = !lx.ready_ && (callback().fadesFirst_ || !placeLive(p));
-    if (placing && lx.entered_) {
-        silence(out, 0, k);
-        smoothDevice(&p, out, 0, k, 0, prepareCut(p, k, 0, 0));
-        return k;
-    }
+    // and clicks idle.
+    const bool placing = !lx.ready_ && (callback().fadesFirst_ || !placeLive());
     const void* self = &lx.processing_;
     detail::claimRackModules(p.liveModules, self);
     startFree(lx.processing_, &p.liveInstances, self);  // let go by the renderer
@@ -1093,7 +1084,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     // What is recorded of the live nodes equals the render from here: nothing of
     // what rang on since the last cut.
     if (playing && lx.stream_ == 0 && lx.rangOn_ && recordsPlayback(&p))
-        relocateOwn(lx, NodeClass::Live, Cut::Hard);
+        cross(lx, {.kind = detail::Boundary::Kind::Cut, .cut = detail::Cut::Hard});
     if (start_.options_.benchProbe && playing && callback().rtPrimed_ && p.feedsCallback() &&
         shared_.rendered.epochDone_.load(std::memory_order_acquire) == callback().rtEpoch_)
         start_.options_.benchProbe->observeAhead(
@@ -1154,31 +1145,22 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     return k;
 }
 
-bool Engine::Impl::placeLive(detail::Plan& p) SUPPLE_RT {
+bool Engine::Impl::placeLive() SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);
-    if (callback().placed_ < callback().rtEpoch_) {
-        if (!lx.entered_) lx.stream_ = playedStream(callback().rtEpoch_);  // none of it played yet
-        return false;
-    }
-    lx.pos_ = playedPosition(callback().rtEpoch_, shared_.rendered.epochStart_.load());
     lx.stream_ = playedStream(callback().rtEpoch_);
+    if (callback().placed_ < callback().rtEpoch_) return false;
+    lx.pos_ = playedPosition(callback().rtEpoch_, shared_.rendered.epochStart_.load());
     // The heard clock's count from the epoch's start (publishRateClock, without
     // a playrate): the consumed first chunk sets it too, but may come after
     // this cycle's publish.
     if (lx.stream_ == 0) callback().rateEpochStart_ = double(lx.pos_);
-    // The first plan, or a new epoch, starts afresh, but for what rings on; a
-    // plan taking over from the renderer mid-epoch continues (adopt()).
-    if (lx.entered_) {
-        detail::locateClass(p, lx.pos_, true, false);
-    } else {
-        Cut cut = cutFor(&p, wantNow());
-        if (cut == Cut::RingOn && !lx.ringsOn_) cut = Cut::Afresh;
-        // Once more, for a strip that somebody is heard through only since the transport moved.
-        if (cut == Cut::RingOn) detail::endSong(p, NodeClass::Live);
-        relocateOwn(lx, NodeClass::Live, cut);
+    if (lx.plan_ && lx.plan_->split) {
+        detail::Cut cut = cutFor(lx.plan_, wantNow());
+        if (cut == detail::Cut::RingOn && !lx.ringsOn_) cut = detail::Cut::Afresh;
+        cross(lx, {.kind = detail::Boundary::Kind::Cut, .cut = cut});
     }
     lx.ready_ = true;
-    lx.entered_ = lx.ringsOn_ = false;
+    lx.ringsOn_ = false;
     return true;
 }
 

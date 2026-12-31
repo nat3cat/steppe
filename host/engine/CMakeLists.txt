@@ -179,6 +179,7 @@ supple_add_library(engine
     src/playback/metronome.cpp
     src/playback/mix_runtime.cpp
     src/playback/offline.cpp
+    src/playback/continuity.cpp
     src/playback/plan.cpp
     src/playback/plan_compile.cpp
     src/playback/plan_events.cpp
@@ -491,6 +492,7 @@ set(_engine_test_sources
   tests/playback/test_channel_links.cpp
   tests/playback/test_chase.cpp
   tests/playback/test_compensated_loop.cpp
+  tests/playback/test_continuity.cpp
   tests/playback/test_dsp.cpp
   tests/playback/test_edited_controllers.cpp
   tests/playback/test_instrument_joins.cpp

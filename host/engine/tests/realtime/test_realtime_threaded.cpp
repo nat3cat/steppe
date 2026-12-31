@@ -459,8 +459,8 @@ TEST_CASE("threaded device: a renderer that really falls behind plays silence, n
 // Play start: both executors start every node outside the live region afresh, as
 // an offline render from the play position does, and let the live region
 // (monitored strips) play on. Both run one start (Engine::Impl::transition): the
-// non-live nodes re-located (locateClass), which clears their voices and held
-// notes, and what the executor owns on them reset (resetOwned): every running
+// non-live nodes cross it (Engine::Impl::cross), which clears their voices and held
+// notes, and what the executor owns on them is reset: every running
 // plug-in on a non-live node for the in-callback executor, every plug-in it owns
 // for the renderer, which owns exactly those. The live region has no start of
 // its own and resets nothing at a play start.

@@ -340,7 +340,7 @@ Status Engine::Impl::prepareRateHandover(detail::Plan& p, detail::Plan& previous
         const auto from = hand.stream;
         hand.stream = (std::max(rateFrontier(epoch), reached) + lead + 63) / 64 * 64;
         hand.device += hand.stream - from;
-        p.handAt = hand.stream;
+        p.hand.at = hand.stream;
     }
     return Error("playrate.prepare_late", "the audio for the new playrate was not ready in time",
                  {}, "stop playback and try again");
@@ -349,7 +349,7 @@ Status Engine::Impl::prepareRateHandover(detail::Plan& p, detail::Plan& previous
 Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
     const auto transport = transportSnapshot();
     const auto& seek = control().rateSeekTarget_;
-    p.handEpoch = transport.epoch + (seek ? 1 : 0);
+    p.hand.epoch = transport.epoch + (seek ? 1 : 0);
     p.rateSeekSequence = seek ? transport.seekSeq + 1 : 0;
     const auto published = readRateClock();
     auto seed = published.snapshot();
@@ -396,7 +396,7 @@ Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
         hand.stream = (hand.stream + 63) / 64 * 64;
         hand.device = seed.device + hand.stream - baseStream;
     }
-    p.handAt = hand.stream;
+    p.hand.at = hand.stream;
     Status result;
     try {
         if (seek || !playing) {
@@ -410,7 +410,7 @@ Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
             result = prepareRateHandover(p, *previous, seed, transport.epoch, granularity, hand);
         }
         p.rateHandDevice = hand.device;
-        p.preparedRateBoundary = {hand.stream, p.handEpoch};
+        p.preparedRateBoundary = {hand.stream, p.hand.epoch};
     } catch (const std::exception& error) {
         return Error("playrate.prepare", error.what(), {},
                      "reduce source/FX count and retry the transport request");

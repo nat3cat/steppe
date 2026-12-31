@@ -58,7 +58,7 @@ void Engine::Impl::takeLoopMoves() SUPPLE_RT {
         if (move.epoch > e) return;  // the renderer is ahead in the next epoch
         shared_.xport.loopMoves_.consume();
         if (move.epoch < e) continue;
-        const bool own = lx.plan_ && lx.plan_->split && lx.ready_;
+        const bool own = lx.ready_;
         const std::int64_t here = own ? lx.stream_ : playedStream(e);
         bool fits = !callback().loopLost_;
         if (fits && here > 0) {

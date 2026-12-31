@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include "playback/plan.h"
+#include "playback/plan_boundaries.h"
 #include "playback/plan_carry.h"
 #include "playback/plan_compile.h"
 #include "playback/plan_mix.h"
@@ -113,9 +114,9 @@ TEST_CASE("Console 9: unity staging, level matched off, correlated summing and s
     // Unity staging under the default 0 dB law: a centred hop is unity.
     CHECK(std::fabs(20 * std::log10(static_cast<double>(a[100]) / .001)) < 1e-4);
     CHECK(std::abs(a[100] - b[100]) < 1e-9f);
-    locate(on, 0);
+    seekPlan(on, 0);
     CHECK(run(on, .001f, 17) == a);
-    locate(off, 0);
+    seekPlan(off, 0);
     const auto twice = run(off, .002f, 256);
     CHECK(twice[100] == 2 * b[100]);
     auto sumOn = plan(monitored(true, 2, true), pool);
@@ -135,7 +136,7 @@ TEST_CASE("Console 9: unity staging, level matched off, correlated summing and s
         static_cast<double>(std::abs(a[100] - b[100])),
         20 * std::log10(static_cast<double>(c[100]) / static_cast<double>(d[100])),
         20 * std::log10(static_cast<double>(peak)));
-    locate(quiet, 0);
+    seekPlan(quiet, 0);
     CHECK(run(quiet, 0, 127) == silence);
 }
 
@@ -806,7 +807,7 @@ TEST_CASE("console summing: all 64 encode × decode pairs run their curves, leve
             const auto hot = run(direct, .5f, 128, 256);
             CHECK(static_cast<double>(hot[200]) ==
                   doctest::Approx(curve(false, decode, curve(true, encode, .5))).epsilon(1e-5));
-            locate(direct, 0);
+            seekPlan(direct, 0);
             // Small signals are level-matched for every pair (Unity staging).
             const auto quiet = run(direct, .001f, 128, 256);
             const double db = 20 * std::log10(static_cast<double>(quiet[200]) / .001);

@@ -24,6 +24,7 @@
 #include "engine_fixture.h"
 #include "engine_test_access.h"
 #include "playback/plan.h"
+#include "playback/plan_boundaries.h"
 #include "playback/plan_carry.h"
 #include "playback/plan_compile.h"
 #include "playback/plan_process.h"
@@ -2839,7 +2840,7 @@ TEST_CASE("rack inputs: pooled modules have one executor across overlapping plan
         // Adoption and even a restart may precede release by the callback.
         // Neither is allowed to bind/reset the old executor's Notes or ports.
         engine::detail::adoptRackModules(&old.rendererModules, &next->rendererModules, &renderer);
-        engine::detail::locateClass(*next, 0, false);
+        engine::detail::seekPlan(*next, 0, NodeClass::Rendered);
         std::binary_semaphore ready{0}, go{0};
         bool callbackOk = true, held = true;
         std::thread cycle([&] {
@@ -2872,8 +2873,7 @@ TEST_CASE("rack inputs: pooled modules have one executor across overlapping plan
         auto pending = engine::detail::compile(f.app->head(), f.app->instances(), 0, 37);
         REQUIRE(pending);
         REQUIRE(engine::detail::prepare(*pending, f.app->head()));
-        engine::detail::carryMix(*next, *pending, NodeClass::Rendered);
-        engine::detail::locateClass(*pending, 0, false, false);
+        engine::detail::swapPlan(*next, *pending, 0, NodeClass::Rendered);
         CHECK(rackNode(*pending).rack->resetNotes);
         next = std::move(pending);
         // Once the callback adopts, the renderer can claim the retained modules
@@ -2962,7 +2962,7 @@ TEST_CASE("rack inputs: hosted plugins retain undelivered gates and modulation d
             plugin->setOwner(nullptr);
             REQUIRE(plugin->claimOwner(&callback));
             REQUIRE(plugin->startProcessing());
-            engine::detail::locate(plan, 64);
+            engine::detail::seekPlan(plan, 64);
             REQUIRE(engine::detail::processCallbackBlock(nullptr, plan, 64, 32, false, false,
                                                          &renderer));
             if (reattack) {

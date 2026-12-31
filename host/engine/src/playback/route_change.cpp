@@ -66,19 +66,16 @@ void restart(std::array<RestartTail, 2>& tails, double rate, std::int64_t silent
 
 // An edge that is new in a plan that plays on: what it brings has been playing, or is silent.
 void begin(Plan& to, Edge& edge, Edge* was) SUPPLE_RT {
-    const auto fill = [&](auto& line, bool& preserve, auto* waiting) SUPPLE_RT {
-        if (!waiting) return line.length;
-        preserve = true;
-        return carryWaiting(line, *waiting);
+    const auto fill = [&](auto& line, auto* waiting) SUPPLE_RT {
+        return waiting ? carryWaiting(line, *waiting) : line.length;
     };
-    restart(edge.restartTails, to.rate,
-            fill(edge.delay, edge.preserveDelayOnLocate, was ? &was->delay : nullptr));
+    restart(edge.restartTails, to.rate, fill(edge.delay, was ? &was->delay : nullptr));
     for (Edge::AuxLink& link : edge.auxLinks) {
         MonoDelay* waiting = nullptr;
         if (was)
             for (Edge::AuxLink& other : was->auxLinks)
                 if (other.from == link.from && other.to == link.to) waiting = &other.delay;
-        link.restart.restart(to.rate, true, fill(link.delay, link.preserveDelayOnLocate, waiting));
+        link.restart.restart(to.rate, true, fill(link.delay, waiting));
     }
 }
 
@@ -153,8 +150,7 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
         const std::size_t oi = old ? matchInEdge(edge, n, from, *old) : kNoEdge;
         if (oi == kNoEdge) {
             // (One from a strip that is new too starts with it.)
-            if (ran && !edge.midi && !edge.preserveDelayOnLocate)
-                begin(to, edge, elsewhere(from, edge, fromClass));
+            if (ran && !edge.midi) begin(to, edge, elsewhere(from, edge, fromClass));
             continue;
         }
         Edge& was = from.edges[oi];
@@ -171,7 +167,6 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
         edge.keyMark = was.keyMark;
         const bool longer = edge.delay.length != was.delay.length;
         const std::int64_t silent = carryWaiting(edge.delay, was.delay);
-        edge.preserveDelayOnLocate = true;
         const bool alike = bringsAlike(edge, was);
         if (ran && (longer || !alike)) restart(edge.restartTails, to.rate, silent);
         for (Edge::AuxLink& link : edge.auxLinks) {
@@ -188,7 +183,6 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
             link.restart = before->restart;
             const bool moves = link.delay.length != before->delay.length;
             const std::int64_t gap = carryWaiting(link.delay, before->delay);
-            link.preserveDelayOnLocate = true;
             if (ran && (moves || !alike)) link.restart.restart(to.rate, true, gap);
         }
         for (const Edge::AuxLink& link : was.auxLinks)

@@ -233,17 +233,17 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   modEpoch, modRunStart, modArrives, bypass, instrument,
                                   autoBypassOnSilence, sleeping, processed, toldSong, songNext,
                                   slept, faultCleared, badInput, inputLatency, rateLive, wet,
-                                  stageLevels, preserveDryOnLocate, takenOut, latency, reported,
-                                  activation, dry, out, keyed, keyChannels, key, keyMore, keyGone,
-                                  keyPtr, inPin, outPin, inPins, outPins, unpinnedHint, inMore,
-                                  inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin, wetOuts,
-                                  auxOut, auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
-                                  noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
-                                  ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
-                                  outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
-                                  group, groupEnd, before, branch, groupChannels, steps, arrives,
-                                  enters, lacks, letsGo, leaves, groupIn, groupOut, os, osPad, osIn,
-                                  osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
+                                  stageLevels, takenOut, latency, reported, activation, dry, out,
+                                  keyed, keyChannels, key, keyMore, keyGone, keyPtr, inPin, outPin,
+                                  inPins, outPins, unpinnedHint, inMore, inPtr, keyPins, pinned,
+                                  chanDelay, pinBuf, auxOutPin, wetOuts, auxOut, auxOutPtr,
+                                  auxWritten, blockEvents, voices, pendingVoices, noteSources,
+                                  noteSourceIndex, turns, sourceIds, nextNoteId, ownNoteIds,
+                                  releases, voiceDropped, modDeferred, outStorage, outEvents,
+                                  blocks, openGesture, openGestures, pdcIgnore, parallel, group,
+                                  groupEnd, before, branch, groupChannels, steps, arrives, enters,
+                                  lacks, letsGo, leaves, groupIn, groupOut, os, osPad, osIn, osKey,
+                                  osOut, osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -759,8 +759,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
 void dumpModEdge(Dump& d, std::string_view a, const ModEdge& e) {
     [[maybe_unused]] const auto& [route, from, to, fromId, toId, modOut, input, target, stage,
                                   inputStage, takeChain, takeStage, unplayed, clapId, viaLane,
-                                  depth, enabled, inert, tap, delay, preserveDelayOnLocate,
-                                  values] = e;
+                                  depth, enabled, inert, tap, delay, values] = e;
     d.put(a, "route", e.route);
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
@@ -787,16 +786,16 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
                                   stripPanBoost, stripVolume, stripPan, stripMute, encode,
                                   followPan, muted, holdVolume, holdPan, holdStripVolume,
                                   holdStripPan, holdStripWidth, holdStripPanLeft, holdStripPanRight,
-                                  holdStripPanBoost, encoder, fader, encoded, delay,
-                                  preserveDelayOnLocate, cutsHere, tails, late, restartsHere,
-                                  restartTails, keyMark, goesOn, auxLinks, auxOnly, auxTmp,
-                                  linkGain, linkFader, rackIn, rackOut, rackLatency, rackSend,
-                                  homeMute, homeSilenced, rackHome, modVolume, midi, rackNotes,
-                                  midiNotes, midiFrom, midiTo, midiSourceBase, midiQueue, midiHead,
-                                  midiCount, midiClock, midiVoices, midiAddresses, midiReconcile,
-                                  midiNextVoice, midiEpoch, midiStarted, midiRelease, midiMuted,
-                                  midiSilent, midiCame, midiMoved, midiPlayed, midiValues, frontier,
-                                  ring, frontierBuf] = e;
+                                  holdStripPanBoost, encoder, fader, encoded, delay, cutsHere,
+                                  tails, late, restartsHere, restartTails, keyMark, goesOn,
+                                  auxLinks, auxOnly, auxTmp, linkGain, linkFader, rackIn, rackOut,
+                                  rackLatency, rackSend, homeMute, homeSilenced, rackHome,
+                                  modVolume, midi, rackNotes, midiNotes, midiFrom, midiTo,
+                                  midiSourceBase, midiQueue, midiHead, midiCount, midiClock,
+                                  midiVoices, midiAddresses, midiReconcile, midiNextVoice,
+                                  midiEpoch, midiStarted, midiRelease, midiMuted, midiSilent,
+                                  midiCame, midiMoved, midiPlayed, midiValues, frontier, ring,
+                                  frontierBuf] = e;
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
     d.put(a, "fromId", e.fromId);
@@ -834,7 +833,7 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
     d.put(a, "late", e.late);
     for (std::size_t i = 0; i < e.auxLinks.size(); ++i) {
         const Edge::AuxLink& l = e.auxLinks[i];
-        [[maybe_unused]] const auto& [lfrom, lto, ldelay, lpreserve, ltail, lrestart] = l;
+        [[maybe_unused]] const auto& [lfrom, lto, ldelay, ltail, lrestart] = l;
         d.put(at(a, "aux", i), "link", std::array<std::int64_t, 3>{l.from, l.to, l.delay.length});
     }
     d.put(a, "auxOnly", e.auxOnly);
@@ -908,12 +907,11 @@ std::string dumpPlan(const Plan& p) {
                                   gestureHolds, projectDir, preparedSources, awaitsMedia, media,
                                   streams, diskMiss, instances, graph, anyLive, heldLive,
                                   rendererNodes, liveNodes, rendererGraph, liveGraph,
-                                  rendererInstances, liveInstances, heardInstances, modules,
-                                  rendererModules, liveModules, rendererMeterNodes, liveMeterNodes,
-                                  meterNodes, frontier, rateOutput, frontierRings, recordTaps,
-                                  recordRings, handAt, handEpoch, handContinuable, liveCarried,
-                                  split, deviceIn, deviceInChannels, deviceRecording, cutAhead, cut,
-                                  recordsPlayback, hardwareMidi, midiInputsSettings,
+                                  rendererInstances, liveInstances, modules, rendererModules,
+                                  liveModules, rendererMeterNodes, liveMeterNodes, meterNodes,
+                                  frontier, rateOutput, frontierRings, recordTaps, recordRings,
+                                  hand, split, deviceIn, deviceInChannels, deviceRecording,
+                                  cutAhead, cut, recordsPlayback, hardwareMidi, midiInputsSettings,
                                   midiOutputsSettings, hardwareLead, hardwareLeadBase, deviceMidi,
                                   deviceMidiOffset, processedInputs, processErrors] = p;
     Dump d;
@@ -996,7 +994,6 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "instances", names.list(p.instances));
     d.put(a, "rendererInstances", names.list(p.rendererInstances));
     d.put(a, "liveInstances", names.list(p.liveInstances));
-    d.put(a, "heardInstances", names.list(p.heardInstances));
     d.put(a, "modules", names.list(p.modules));
     d.put(a, "rendererModules", names.list(p.rendererModules));
     d.put(a, "liveModules", names.list(p.liveModules));

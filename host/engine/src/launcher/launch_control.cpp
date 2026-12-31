@@ -610,7 +610,7 @@ void LaunchControl::logReturn(const LaunchAck& ack) {
 void LaunchControl::placeReturns() {
     // A track whose newest launch the newest plan cannot play goes back to the
     // arrangement in the executors as they adopt it (carryLaunch), which they
-    // ack. Under a playrate that is at the plan's handAt: its song frame is
+    // ack. Under a playrate that is at the plan's hand.at: its song frame is
     // worked out now, before the song passes it.
     if (!std::exchange(acksAdded_, false) && playback_.planGeneration() == returnsPlacedFor_)
         return;
@@ -624,10 +624,10 @@ void LaunchControl::placeReturns() {
             continue;
         // On the node's timeline, where its ack will be.
         const Node* n = findNode(*plan, track);
-        const std::int64_t at = plan->handAt - (n ? n->timelineShift : 0);
+        const std::int64_t at = plan->hand.at - (n ? n->timelineShift : 0);
         if (auto placed =
-                placer_.placeOnRate(*plan, plan->handEpoch, at, model::LaunchQuantize::None))
-            returnPlaces_.push_back({track, plan->generation, plan->handEpoch, at, *placed});
+                placer_.placeOnRate(*plan, plan->hand.epoch, at, model::LaunchQuantize::None))
+            returnPlaces_.push_back({track, plan->generation, plan->hand.epoch, at, *placed});
     }
 }
 
@@ -883,7 +883,7 @@ void LaunchControl::voidOldTrajectory(const Plan& plan) {
         plan.rateControlsChanged && controls.points.empty() && clock.from != clock.target;
     if (controls == rateControls_ && !cutsGlide) return;
     rateControls_ = std::move(controls);
-    voidFrom(plan.handAt);
+    voidFrom(plan.hand.at);
 }
 
 void LaunchControl::voidFrom(std::int64_t stream) {
@@ -901,7 +901,7 @@ void LaunchControl::voidMoved(const LaunchRetime& retime, const Plan& plan) {
         const std::uint64_t st = s.state.load(std::memory_order_acquire);
         if (LaunchSlot::undecided(st) && s.epoch.load() == epoch &&
             s.quantize != model::LaunchQuantize::None &&
-            !(plan.rateEnabled && s.target.load() < plan.handAt) &&
+            !(plan.rateEnabled && s.target.load() < plan.hand.at) &&
             retime.sampleOf(s.anchorBeat.load() + retime.shift()) != s.anchorSample.load())
             (void)voidSlot(s, st);
     }

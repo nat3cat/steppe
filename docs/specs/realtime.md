@@ -166,6 +166,22 @@ limit, as a share of their own length.
 All masters reach the device together ([latency compensation](engine.md#latency-compensation)). A master on a
 channel the device doesn't have is skipped, with a warning.
 
+### What goes on, and what begins afresh
+
+A plan, a start or a cut (a stop, a seek) can come between any two frames. What becomes of a node there is decided
+in one place, `becomes()` in `playback/continuity.h`, for every executor alike ([why](../decisions/0164-one-continuity-decision.md)):
+
+| | goes on with all it holds | rings on | begins afresh |
+| --- | --- | --- | --- |
+| a new plan | what the executor ran, and what it is handed | | what it did not run |
+| a start | live nodes | | the others |
+| a cut | | what someone has been heard through | the others |
+
+*Rings on* means that the song's part ends and what sounds plays on. *Afresh* means that the node holds nothing any more, as
+where an offline render begins, and that its plug-ins are reset. `cross()` carries that out for the executor's nodes, and is
+the only thing that does. Where two boundaries fall on one frame they are crossed one after the other, each whole: a cut
+that the callback still owes comes before a plan it goes on with.
+
 ### Cuts and monitoring
 
 **Cuts don't click.** Where program audio stops or jumps (a stop, a seek, a gap), each output channel fades
@@ -197,7 +213,7 @@ position until its tails have ended (`host/engine/tests/realtime/test_realtime_p
 - **What nobody is heard through begins again only where the song goes on.** The renderer needs a while to get there. What
   such a strip in the callback plays by itself until then reaches no other strip and no device (`Plan::placing`), or it
   would be heard twice.
-- **What somebody is heard through only from the cut on begins afresh** (`Node::ringsOn`): a track that is armed as the
+- **What somebody is heard through only from the cut on begins afresh** (`Node::wasHeard`): a track that is armed as the
   song jumps holds nothing yet but the song, and that has faded at the output. What rings on into such a strip through a new send
   fades in there.
 - **What is recorded equals the render.** While a master or a rack's Out is being recorded, every strip and rack
@@ -227,9 +243,10 @@ block whenever one is due, so that tails and the plug-ins' displays go on.
 [Editing a running plan](engine.md#editing-a-running-plan).
 
 **Going live in the middle of a song.** When a track is armed, its nodes move from the renderer to the
-callback. The renderer renders up to the frame of the handoff, and the nodes go over with their voices, held
-notes, delays and effect tails. The callback continues them only if it adopts the plan exactly on that frame,
-in the same epoch, playing. In every other case they start afresh: a held note is cut, and nothing hangs.
+callback. The renderer renders up to the frame of the handoff, and offers the nodes' state there with the plan
+(`Handover`): voices, held notes, delays and effect tails. The callback accepts it as a whole if it adopts the plan
+exactly on that frame, in the same epoch, playing. In every other case the nodes begin afresh: a held note is cut, and nothing
+hangs.
 
 ## Helpers
 
@@ -296,7 +313,7 @@ function, in this order:
 1. carry the old plan's running state into the nodes it will run: ramps, held notes, delays, converters,
    launches;
 2. claim the plug-ins and modules it needs, release the others;
-3. switch to the plan, and locate where the state doesn't carry on;
+3. switch to the plan, whose nodes cross into it ([what goes on](#what-goes-on-and-what-begins-afresh));
 4. report launches that the new plan ended;
 5. publish the plan's generation.
 

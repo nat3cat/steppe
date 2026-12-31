@@ -7,6 +7,7 @@
 #include <supple/test/result.h>
 #include "engine_test_access.h"
 #include "launcher/clip_player_support.h"
+#include "playback/plan_boundaries.h"
 #include "playback/plan_compile.h"
 #include "playback/plan_process.h"
 #include "playrate/rate_sources.h"
@@ -197,7 +198,7 @@ TEST_CASE("a converter primed for a start is taken only for the reading it was p
                          : reads == Reads::Launched  ? hand
                                                      : 12000;
         detail::applyLaunch(node, a);
-        if (reads != Reads::Launched) detail::locate(plan, hand, true);
+        if (reads != Reads::Launched) detail::seekPlan(plan, hand);
         const LoopRange loop = reads == Reads::OtherLoop ? LoopRange{48000, 100001, true}
                                : reads == Reads::NoLoop  ? LoopRange{}
                                                          : prepared;

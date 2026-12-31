@@ -436,7 +436,7 @@ TEST_CASE("a plan that moves a track's shift during its launch's warm-up keeps t
         p.run("fx.patch.merge", R"({"fx": "fx_3", "patch": {"params": {"latency": "short"}}})");
         // The swap moves the shift and is handed over inside the warm-up,
         // else the case says nothing.
-        const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).handAt;
+        const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).hand.at;
         INFO("tr_3's shift " << before << " then " << shiftOf() << ", handed over at " << handAt);
         CHECK(before > 0);
         CHECK(shiftOf() == 0);
@@ -497,7 +497,7 @@ TEST_CASE("a shift that moves between a launch's warm-up and its switch marks th
             if (moved)
                 p.run("fx.patch.merge",
                       R"({"fx": "fx_3", "patch": {"params": {"latency": "short"}}})");
-            const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).handAt;
+            const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).hand.at;
             INFO("tr_3's shift " << before << " then " << shiftOf() << ", handed over at "
                                  << handAt);
             CHECK(before > 0);

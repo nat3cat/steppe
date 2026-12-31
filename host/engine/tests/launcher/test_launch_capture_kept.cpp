@@ -719,7 +719,7 @@ TEST_CASE("a clip removed as its capture began returns where the executor took t
 
 TEST_CASE("under a master playrate a removed clip's return is where its plan hands over") {
     // A MIDI clip, so the capture runs under the playrate: the executor
-    // returns the track at the plan's handAt, which it waits for, not at an
+    // returns the track at the plan's hand.at, which it waits for, not at an
     // immediate launch's earlier floor; its song frame was placed when the
     // plan was published.
     Project p;

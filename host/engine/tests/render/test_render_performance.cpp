@@ -702,7 +702,7 @@ TEST_CASE("a join the renderer carried keeps its clip when the callback takes it
               R"({"track": "tr_1", "armed": true, "record_midi": "*", "monitor": "on"})");
         while (!e.awaitPlan()) {
         }  // queued for the callback; no callback cycle since
-        REQUIRE(EngineTestAccess::latestPlan(e).liveCarried);
+        REQUIRE(EngineTestAccess::latestPlan(e).hand.launches);
         if (seek)
             p.run("transport.seek", R"({"seconds": 1})");
         else
@@ -775,17 +775,17 @@ TEST_CASE("a rate handoff the callback skips leaves each class move acked once")
             REQUIRE(ahead > kBlock);
             // The renderer reaches B's hand once the callback has played to
             // hand - ahead; the callback would take B itself at the hand.
-            while (EngineTestAccess::played(e) < b.handAt - ahead) {
+            while (EngineTestAccess::played(e) < b.hand.at - ahead) {
                 while (!e.awaitRendered(kBlock)) {
                 }
                 live.backend.run(1);
                 ++live.cycles;
             }
-            REQUIRE(EngineTestAccess::played(e) < b.handAt);
+            REQUIRE(EngineTestAccess::played(e) < b.hand.at);
             while (!e.awaitPlan()) {
             }
             REQUIRE(&EngineTestAccess::latestPlan(e) == &b);
-            REQUIRE(b.liveCarried);
+            REQUIRE(b.hand.launches);
         } else {
             // Stopped, the callback takes the stop's plans: A. Then B.
             REQUIRE(p.app->transport().stop());
@@ -803,9 +803,9 @@ TEST_CASE("a rate handoff the callback skips leaves each class move acked once")
                 CHECK_FALSE(liveIn(queued("track.set", monitorOff)));
             }
         }
-        const std::uint64_t old = EngineTestAccess::latestPlan(e).handEpoch;
+        const std::uint64_t old = EngineTestAccess::latestPlan(e).hand.epoch;
         const detail::Plan* c = queued("transport.seek", R"({"seconds": 1})");
-        REQUIRE(c->handEpoch > old);
+        REQUIRE(c->hand.epoch > old);
         live.until(live.cycles * kBlock + 100 * kBlock);
         REQUIRE(EngineTestAccess::callbackGeneration(e) == c->generation);
         const detail::Node* n = detail::findNode(*c, id("tr_1"));
