@@ -224,9 +224,9 @@ bool differs(Sounding before, Sounding after, const Node& n) SUPPLE_RT {
     }
     return std::any_of(after.begin(), after.end(), [&](const SoundingItem& x) SUPPLE_RT {
         if (!x.audio || !x.taken) return x.audio != nullptr;
+        if (!n.reads.clock) return false;
         const Clip& reader = *x.audio->reader;
-        return n.reads.clock && reader.rateState->preserve &&
-               n.reads.converters[indexOf(n, &reader)] < 0;
+        return reader.rateState->preserve && n.reads.converters[indexOf(n, &reader)] < 0;
     });
 }
 
