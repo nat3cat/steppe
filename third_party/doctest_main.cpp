@@ -22,6 +22,7 @@ namespace {
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 
 namespace {
 // Doctest names the test that crashed, no more. The machine that ran it is gone by the time
@@ -94,6 +95,12 @@ LONG WINAPI onException(EXCEPTION_POINTERS* what) {
         CloseHandle(writer);
     }
     if (crash.thread) CloseHandle(crash.thread);
+    // Doctest reports it next, and leaves through exit(): what the crash left locked or half done
+    // may hold that up until the test's time is over.
+    std::atexit([] {
+        std::fflush(nullptr);
+        std::_Exit(EXIT_FAILURE);
+    });
     return EXCEPTION_CONTINUE_SEARCH;
 }
 [[maybe_unused]] void* const kTraced = AddVectoredExceptionHandler(1, onException);
