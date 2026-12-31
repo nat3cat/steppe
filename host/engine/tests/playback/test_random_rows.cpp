@@ -276,14 +276,16 @@ Song songOf(std::uint64_t seed) {
         s.hears = d.below(s.mics);
         for (Row& r : s.rows)
             if (s.mics > 1 && d.one(5)) r.missing = 1 << d.below(s.mics);
-        // (Loops that don't last equally long aren't stretched together, so where one of them meets
-        // a file does matter to the others.)
-        for (Row& r : s.rows)
-            if (s.mics > 1 && r.sound.loop &&
-                secondsOf(r.sound.file, 0) != secondsOf(r.sound.file, 1)) {
-                r.sound.loop = false;
-                r.length = r.sound.pass() * s.bpm / 60;
-            }
+        // (Of loops that don't last equally long, and of copies in a row of which one track has
+        // fewer, each is stretched by itself. Where one of them meets a file does matter to the
+        // others.)
+        for (std::size_t i = 0; s.mics > 1 && i < s.rows.size(); ++i) {
+            Sound& x = s.rows[i].sound;
+            const double passes = s.rows[i].length / x.pass();
+            if (x.loop && secondsOf(x.file, 0) != secondsOf(x.file, 1)) x.loop = false;
+            if (i > 0 && x.file == s.rows[i - 1].sound.file) x.file = x.file == 8 ? 10 : 8;
+            s.rows[i].length = x.pass() * (x.loop ? passes : s.bpm / 60);
+        }
     }
     return s;
 }
@@ -454,11 +456,12 @@ double lasts(const Song& s) {  // in seconds of the song
 using Spans = std::vector<std::pair<std::int64_t, std::int64_t>>;
 
 constexpr std::int64_t kMadeUp = 5;
+constexpr std::int64_t kTurned = 64;  // by more, where a join turns what is heard, or doesn't
 
 // How far `x` is from frame k of `b`, if it may be early or late there.
-double besides(double x, const std::vector<float>& b, std::int64_t k) {
-    const auto from = b.begin() + std::max<std::int64_t>(k - kMadeUp, 0);
-    const auto to = b.begin() + std::min<std::int64_t>(k + kMadeUp + 1, std::ssize(b));
+double besides(double x, const std::vector<float>& b, std::int64_t k, std::int64_t by) {
+    const auto from = b.begin() + std::max<std::int64_t>(k - by, 0);
+    const auto to = b.begin() + std::min<std::int64_t>(k + by + 1, std::ssize(b));
     const auto [low, high] = std::minmax_element(from, to);
     // (Between two frames it may be further out than both, and where one clip goes over into
     // another each is early or late by itself.)
@@ -468,7 +471,8 @@ double besides(double x, const std::vector<float>& b, std::int64_t k) {
 
 // The first frame of [from, to) further apart than `most`, told in words.
 std::string apart(const std::vector<float>& a, const std::vector<float>& b, std::int64_t from,
-                  std::int64_t to, double most, std::int64_t shift = 0, const Spans& about = {}) {
+                  std::int64_t to, double most, std::int64_t shift = 0, const Spans& about = {},
+                  const Spans& turned = {}) {
     std::int64_t first = -1, last = -1, count = 0;
     double worst = 0;
     for (std::int64_t k = std::max<std::int64_t>(from, 0); k < to; ++k) {
@@ -476,8 +480,13 @@ std::string apart(const std::vector<float>& a, const std::vector<float>& b, std:
         const double x = double(a[std::size_t(k + shift)]);
         double d = std::abs(x - double(b[std::size_t(k)]));
         if (d <= most) continue;
-        if (std::ranges::any_of(about, [&](const auto& s) { return k >= s.first && k < s.second; }))
-            d = std::min(besides(x, b, k), besides(double(b[std::size_t(k)]), a, k + shift));
+        const auto in = [k](const Spans& spans) {
+            return std::ranges::any_of(spans,
+                                       [&](const auto& s) { return k >= s.first && k < s.second; });
+        };
+        if (const std::int64_t by = in(turned) ? kTurned : in(about) ? kMadeUp : 0)
+            d = std::min(besides(x, b, k, by),
+                         besides(double(b[std::size_t(k)]), a, k + shift, by));
         if (d <= most) continue;
         if (first < 0) first = k;
         last = k;
@@ -689,19 +698,20 @@ Spans loopEnds(const Song& s, const model::Session& session, const std::vector<L
     return out;
 }
 
-// Where a stretched item sounds as it does alone once what was launched lies over the place where
-// it met another one. The rest of it was heard to go on into that before.
+// Where a stretched item sounds as it does alone, or turns sooner, once what was launched lies over
+// the place where it met another one, or over most of what there is before that or after. The rest
+// of it was heard to go on into that before.
 Spans coveredJoins(const Song& s, const model::Session& session,
                    const std::vector<LaunchLogEntry>& log) {
     Spans out;
     if (std::ranges::none_of(s.rows, [](const Row& r) { return r.sound.keep; })) return out;
-    const double reach = .43 * s.rate, near = double(fadeAt(s.rate) + 2);
+    const double reach = .43 * s.rate;
     for (const auto& e : session.items) {
         const double join = model::itemSpan(session, *e.value).startSec * s.rate;
         for (std::size_t i = 0; i < log.size(); ++i)
             if (log[i].action != LaunchLogEntry::Action::Arrangement &&
-                double(log[i].runningFrame) < join + near &&
-                (i + 1 == log.size() || double(log[i + 1].runningFrame) > join - near))
+                double(log[i].runningFrame) < join + reach &&
+                (i + 1 == log.size() || double(log[i + 1].runningFrame) > join - reach))
                 out.emplace_back(std::int64_t((join - reach) / s.master),
                                  std::int64_t((join + reach) / s.master));
     }
@@ -793,7 +803,6 @@ std::string commitsAsHeard(const Song& s) {
     const double loose = !rated ? 1e-3 : sudden ? 1.8e-2 : 4e-3;
     const double close = rated ? 1e-3 : drawn ? 3e-4 : 0;
     Spans about = loopEnds(s, p.app->head(), log, frames);
-    about.insert(about.end(), unmet.begin(), unmet.end());
     for (std::size_t i = 0; i < log.size(); ++i) {
         const LaunchLogEntry& e = log[i];
         const auto at = std::int64_t(double(e.runningFrame) / s.master);
@@ -804,7 +813,7 @@ std::string commitsAsHeard(const Song& s) {
             if (auto w =
                     apart(laid.audio, played.audio, at - 2,
                           std::min({at + std::int64_t(switchedBy(s.rate) / s.master), next, last}),
-                          loose, 0, about);
+                          loose, 0, about, unmet);
                 !w.empty())
                 return "at a switch: " + w;
         // (A converter reads on into what the clip's item is laid over, and into its fade.)
@@ -813,12 +822,12 @@ std::string commitsAsHeard(const Song& s) {
             if (converts && edge.second * s.rate > double(e.runningFrame))
                 until = std::min(until, (edge.first * s.rate - hears(s)) / s.master);
         if (auto w = apart(laid.audio, played.audio, from, std::min(std::int64_t(until), last),
-                           close, 0, about);
+                           close, 0, about, unmet);
             !w.empty())
             return "away from the switches: " + w;
         from = at + std::int64_t(switchedBy(s.rate) / s.master);
     }
-    if (auto w = apart(laid.audio, played.audio, from, last, close, 0, about); !w.empty())
+    if (auto w = apart(laid.audio, played.audio, from, last, close, 0, about, unmet); !w.empty())
         return "after the switches: " + w;
     return {};
 }
@@ -1025,7 +1034,7 @@ std::string printsUnderPlayrate(const Song& song) {
     const model::Id chosen = items[std::size_t(s.chosen) % items.size()];
     const auto now = p.app->head();
     const model::Item item = *now.items.find(chosen);
-    const double speed = now.takes.find(*item.activeTake)->playrate;
+    const model::Take take = *now.takes.find(*item.activeTake);
     auto span = model::itemSpan(now, item);
     const double end = lasts(s);
     Heard before = heard(p, 0, end);
@@ -1048,7 +1057,7 @@ std::string printsUnderPlayrate(const Song& song) {
             if (before.audio[std::size_t(at)] != 0) return false;
         return true;
     };
-    if (std::abs(speed * s.master - 1) < 1e-9) {
+    if (std::abs(take.playrate * s.master - 1) < 1e-9 && model::keepsPitch(take) == s.keep) {
         leaveOut(from, to);  // it was read as it was recorded, which no print is
     } else if (quiet(from, to)) {
         // It may be too short for a stretcher. Then nothing was there for the next item to go on
@@ -1456,9 +1465,33 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
           .master = 1.25,
           .keep = true,
           .part = .66675011916516191}},
+        // The same where a pass isn't a whole number of frames, of one file and of two that were
+        // recorded together.
+        {"splits",
+         {.rows = {row(1.25, {.speed = .8, .keep = true, .loop = true})},
+          .master = 1.25,
+          .keep = true,
+          .part = .5,
+          .rate = 88200}},
+        {"splits",
+         {.rows = {row(2.5, {.speed = .8, .keep = true, .loop = true})},
+          .master = 1.25,
+          .keep = true,
+          .part = .7,
+          .rate = 88200,
+          .mics = 2}},
+        // Printed, before one that hears it as it is played at other rates.
+        {"prints under a playrate",
+         {.rows = {{.sound = {.speed = .8, .keep = true, .loop = true},
+                    .length = 1.515625,
+                    .splits = {.5}},
+                   row(2.25, {.speed = .8})},
+          .bpm = 97,
+          .master = 1.25,
+          .keep = true,
+          .way = 30}},
         // Printed at one rate and played at others: behind another part of its item, before one,
-        // and
-        // as an item that keeps its loop.
+        // and as an item that keeps its loop.
         {"prints for other rates",
          {.rows =
               {{.sound = {.file = 6, .speed = .8}, .length = 1, .splits = {.94085291176747743}}},

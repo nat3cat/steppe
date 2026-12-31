@@ -38,17 +38,15 @@ struct Source {
         if (song < double(gateFrom) || song >= double(gateUntil)) return {};
         const double k = song - double(clip.start - clip.deviceShift);
         if (k <= -1 || k >= double(clip.length) + 1) return {};
-        // A pass is as long as in the audio that is read at any other rate, whose frames are the
-        // song's: to a frame its own length.
-        const double pass = clip.loop ? double(clip.data->frames()) : 0;
+        const double pass = recorded->pass, into = recorded->into;
         // (The next one begins on its first frame, whichever way the clock's last digits go.)
-        const double before =
-            pass > 0 ? std::floor((double(clip.offset) + k + 1e-4) / pass) * pass : 0;
+        const double before = pass > 0 ? std::floor((into + k + 1e-4) / pass) * pass : 0;
         frame += std::llround((song - project - before) * recorded->speed);
         RecordedPlace out;
         if (pass > 0) {
-            out.first = before <= double(clip.offset);
-            out.last = before + pass >= double(clip.offset + clip.length);
+            out.first = before <= into;
+            // (Its last frame is in the last pass, however the length of the item was rounded.)
+            out.last = before + pass > into + double(clip.length - 1);
         }
         const std::int64_t begin = recorded->begins && out.first ? recorded->from : 0,
                            last = (recorded->ends && out.last ? recorded->to

@@ -24,6 +24,7 @@
 #include "rack/rack_latency.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/plugin_layout.h"
+#include "supple/model/clip_window.h"
 #include "supple/model/freeze.h"
 
 namespace supple::engine::detail {
@@ -946,6 +947,14 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                         data.recordedTo,
                         data.recordedBegins,
                         data.recordedEnds};
+                    // As long as in the audio that is read at any other rate.
+                    if (c.loop) {
+                        c.recorded.pass = static_cast<double>(c.data->frames());
+                        c.recorded.into = static_cast<double>(c.offset);
+                    } else if (it.loop) {
+                        c.recorded.pass = model::sourceSeconds(s, *take) / *speed * p.rate;
+                        c.recorded.into = c.recorded.offset / *speed;
+                    }
                 }
             }
             c.mode = take->channelMode;

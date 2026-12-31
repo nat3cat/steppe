@@ -193,8 +193,9 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
     those of the next, on whatever tracks, one stretch reads them all side by side, and each frequency turns by one angle
     for all of them: they stay in phase with each other over the join as they are elsewhere. The files of both recordings
     that don't meet there have their say as well, so nothing changes for the others if one of them is muted, deleted,
-    printed or frozen. A microphone that breaks off there, or begins, turns with the others and has no say. (Loops that
-    don't last equally long are stretched each by itself. There it does matter to the others which of them meet.)
+    printed or frozen. A microphone that breaks off there, or begins, turns with the others and has no say. (What is
+    stretched apart there, as loops that don't last equally long are, turns each by itself. Then it does matter to the
+    others which of them meet.)
   - A loop whose last pass ends with the file, or whose first begins with it, is joined there as well, and so is a take
     that is warped with markers: the short stretch reads through its map. A warp that doesn't keep the pitch isn't turned.
     It hears the other file where it would hear silence, as a resampled file does (`joinTape`), and what meets it hears

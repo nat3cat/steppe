@@ -157,7 +157,7 @@ void itemRuns(const Clip& clip, const Window& w, Visit&& visit) SUPPLE_RT {
         // A frame more on either side for the rounding.
         const auto first = static_cast<std::int64_t>(std::floor(own.offset + from * own.speed)) - 1;
         const auto count = static_cast<std::int64_t>(std::ceil((to - from) * own.speed)) + 3;
-        if (!clip.loop) return visit(first, count, ahead);
+        if (own.pass <= 0) return visit(first, count, ahead);
         return eachPass(first, count, own.audio->frames(),
                         [&](std::int64_t at, std::int64_t run, std::int64_t in) SUPPLE_RT {
                             visit(at, run, ahead + static_cast<std::int64_t>(in / own.speed));

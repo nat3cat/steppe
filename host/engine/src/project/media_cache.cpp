@@ -2330,15 +2330,11 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     // (docs/specs/playrate.md#stretched-together).
     const model::StretchedTogether together(s);
     const detail::SplicedTakes spliced(s, owners, rate);
-    // An item whose speed the playrate undoes is heard from `recorded`. A clip never is.
-    const auto heardRecorded = [&](model::Id id) {
-        return ownerOf(s, owners, id) && playsRecorded(s, *s.takes.find(id));
-    };
-    const auto loops = [&](model::Id id) { return spliced.loops(id) && !heardRecorded(id); };
+    const auto loops = [&](model::Id id) { return spliced.loops(id); };
     // Of a take that is stretched without markers and goes round, though not in whole frames: where
     // in the round it begins.
     const auto roundOf = [&](model::Id id) {
-        return heardRecorded(id) || spliced.loops(id) ? std::nullopt : spliced.goesRound(id);
+        return spliced.loops(id) ? std::nullopt : spliced.goesRound(id);
     };
     const auto spanOf = [&](model::Id take) {  // in the song, or of a clip from its start
         const auto* item = ownerOf(s, owners, take);
@@ -2662,7 +2658,6 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     const auto inputIn = [&](const Side& side, bool first) -> std::optional<Through::In> {
         for (const auto& part : side.parts) {
             if (part.print) continue;
-            if (heardRecorded(part.take)) return std::nullopt;  // it isn't made
             for (std::size_t b = 0; b < bundles.size(); ++b)
                 for (const auto& play : bundles[b].plays)
                     if (play.take == part.take && !bundles[b].whole)
