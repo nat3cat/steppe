@@ -761,14 +761,9 @@ void NodeBlock::trackMidi() SUPPLE_RT {
     const bool cut = std::exchange(node.releaseSong, false);
     if (wrapped || cut) {
         node.midiReleaseTimeline = true;
-        if (node.noteTarget >= 0) {
-            const bool routeChanged =
-                wrapped && std::all_of(node.liveHeld.begin(), node.liveHeld.end(),
-                                       [](auto count) { return count == 0; });
-            releaseVoices(node.chain[static_cast<std::size_t>(node.noteTarget)], routeChanged,
-                          false, 0, endDevice);
-        }
-        node.held.fill(0);
+        if (node.noteTarget >= 0)
+            releaseVoices(node.chain[static_cast<std::size_t>(node.noteTarget)], false, false, 0,
+                          endDevice);
     } else if (node.noteTarget >= 0) {
         releaseVoices(node.chain[static_cast<std::size_t>(node.noteTarget)], true, true,
                       static_cast<std::int64_t>(mappedAt(p, node.live, pos, node.timelineShift)),
@@ -976,9 +971,9 @@ bool NodeBlock::runChain() SUPPLE_RT {
     for (std::size_t k = 0; k < node.chain.size(); ++k) {
         Stage& st = node.chain[k];
         if (static_cast<int>(k) == node.noteTarget)
-            trackVoices(st, &node.held, &node.liveHeld);
+            trackVoices(st, true);
         else if (st.instance && st.instance->acceptsNotes())
-            trackVoices(st, nullptr);  // the bus's other listeners
+            trackVoices(st, false);  // the bus's other listeners
     }
     return true;
 }

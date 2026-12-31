@@ -594,7 +594,6 @@ struct TakeRunning {
     // On a unity plan, where in the song its input goes on, as long as it runs: it finds itself
     // before that where a pass of the loop has begun there.
     std::int64_t inputNext = INT64_MIN;
-    std::array<std::uint8_t, 16 * 128> held{};  // the notes its instrument holds
     // Its pair as it leaves the chain: a new plan's step there, or the end of the silence of one
     // that could not catch up, is taken off.
     std::array<RestartTail, 2> ends{};

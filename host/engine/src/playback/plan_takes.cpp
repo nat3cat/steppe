@@ -179,9 +179,7 @@ class ItemRun {
 bool takeJoins(TakeChain& tc, const void* self) SUPPLE_RT {
     if (tc.noteTarget < 0) return false;
     Stage& st = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
-    if (stageUnavailable(st, self) || !beginsToHear(st)) return false;
-    tc.held.fill(0);
-    return true;
+    return !stageUnavailable(st, self) && beginsToHear(st);
 }
 
 // What an edit has changed of the notes and the controllers that a take chain's instrument holds.
@@ -249,7 +247,6 @@ void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
         for (ParamLane& ln : st.lanes) ln.forget(false);
         if (!stageUnavailable(st, self)) st.instance->reset();
     }
-    tc.held.fill(0);
     tc.chasing.moved.fill(0);
 }
 
@@ -266,7 +263,7 @@ bool runTakeChain(Plan& p, TakeChain& tc, std::size_t count, const SongClock& so
             addKeyPins(st, tc.audio(), n);
         }
         if (!runChainStage(p, tc.chain, st, tc.audio(), n, transport, song, self)) return false;
-        if (static_cast<int>(k) == tc.noteTarget) trackVoices(st, &tc.held);
+        if (static_cast<int>(k) == tc.noteTarget) trackVoices(st, false);
     }
     return true;
 }
@@ -364,10 +361,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
         if (!stageQuarantined(target)) {
             // What it held ends where its input switched (heard at the switch).
-            if (launched && tc.inputPlayer >= 0) {
-                releaseVoices(target, true);
-                tc.held.fill(0);
-            }
+            if (launched && tc.inputPlayer >= 0) releaseVoices(target, true);
             // On a playrate plan its first frame reaches back to a new anchor.
             const ClipWindow from = launched            ? ClipWindow::Anchor
                                     : starting || joins ? ClipWindow::Here

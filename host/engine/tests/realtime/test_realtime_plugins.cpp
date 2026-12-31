@@ -562,11 +562,8 @@ TEST_CASE("pause resets DSP and its owned voice tracker together") {
     }));
     engine.pause();
     backend.run(1);
-    for (const auto& node : plan.nodes) {
+    for (const auto& node : plan.nodes)
         for (const auto& stage : node.chain) CHECK(stage.voices.empty());
-        CHECK(
-            std::all_of(node.held.begin(), node.held.end(), [](auto count) { return count == 0; }));
-    }
 }
 
 TEST_CASE(

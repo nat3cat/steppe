@@ -389,15 +389,6 @@ void carryStrip(Plan& to, Node& n) SUPPLE_RT {
     }
 }
 
-// The notes that the node's instrument holds. Another one holds none.
-void carryHeldNotes(Node& n) SUPPLE_RT {
-    const auto target = [](const Node& x) SUPPLE_RT {
-        return x.noteTarget < 0 ? nullptr : &x.chain[static_cast<std::size_t>(x.noteTarget)];
-    };
-    const Stage* const st = target(n);
-    if (!st || st->runs == Stage::Runs::Anew || st->was != target(*n.was)) n.held.fill(0);
-}
-
 // A device's notes that sound where the track no longer hears it as before end with the next block,
 // and only they: no note hangs when monitoring goes off, and the song's play on. (Auto monitoring
 // doesn't hear the device while the song plays, so a change of mode may stop it.)
@@ -406,9 +397,10 @@ void carryLiveNotes(Node& n) SUPPLE_RT {
     if (!was || (now && now->ports == was->ports && now->fromChannel == was->fromChannel &&
                  now->toChannel == was->toChannel && n.tapeAuto == n.was->tapeAuto))
         return;
-    n.releaseLive |= std::any_of(n.liveHeld.begin(), n.liveHeld.end(),
-                                 [](std::uint8_t count) SUPPLE_RT { return count != 0; });
-    n.liveHeld.fill(0);
+    const int target = n.was->noteTarget;
+    if (target < 0) return;
+    const auto& voices = n.was->chain[static_cast<std::size_t>(target)].voices;
+    n.releaseLive |= std::any_of(voices.begin(), voices.end(), ofDevice);
 }
 
 // What a stage's plug-in was last sent, and by CLAP id the modulation and
@@ -629,7 +621,6 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
                 tail.last = 0;  // a cut from now on ends what was heard of them further on
             }
         carryStrip(to, n);
-        carryHeldNotes(n);
         // A rack's plug-in stages have no voices: their notes are their
         // modules', which the rack pool keeps.
         carryStages(n.rackStages);

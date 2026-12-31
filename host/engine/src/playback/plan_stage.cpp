@@ -52,13 +52,11 @@ void noteInput(Plan& p, Stage& st, const void* self, bool bad) noexcept SUPPLE_R
 }
 
 // The plug-in no longer holds any note it was sent: none is tracked, nor
-// this block's, which it heard before it forgot. `processed` lets
-// trackVoices recount the held keys from nothing.
+// this block's, which it heard before it forgot.
 void forgetVoices(Stage& st) SUPPLE_RT {
     st.voices.clear();
     st.blockEvents.clear();
     st.releases = 0;
-    st.processed = true;
 }
 
 // A quarantined stage, once: what its output held ends at the block's start

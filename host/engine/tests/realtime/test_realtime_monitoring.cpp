@@ -391,6 +391,68 @@ TEST_CASE("a monitored MIDI route change releases held notes" * doctest::descrip
         }
 }
 
+TEST_CASE("a note sent to a track plays on where the loop wraps as the track's own input changes" *
+          doctest::description("rt")) {
+    // The keyboard plays a track without an instrument, which sends to "Keys". That one has an
+    // input of its own, whose notes would end.
+    const model::Session base = keyboardSession();
+    model::EditTxn t(base, 2);
+    model::Track player;
+    player.name = "Player";
+    player.parent = kMaster;
+    const Id from = t.create(player);
+    t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(from); });
+    Id own;
+    for (const auto& e : base.routes)
+        if (e.value->from.midiDevice) own = e.id;
+    model::Route in = *base.routes.find(own);
+    const Id keys = in.to.track.value();
+    in.to.track = from;
+    const Id input = t.create(in);
+    t.modify<model::Track>(from, [&](model::Track& x) {
+        x.record.input = input;
+        x.record.armed = true;
+        x.record.monitor = model::Monitor::On;
+    });
+    model::Route send;
+    send.from.track = from;
+    send.to.track = keys;
+    send.midi = model::MidiRouting{};
+    t.create(send);
+    t.modify<model::Route>(own, [](model::Route& r) { r.from.midiDevice = "pads"; });
+    const model::Session s = requireValue(t.commit());
+    model::EditTxn edit(s, 3);
+    edit.modify<model::Route>(own, [](model::Route& r) { r.midi->fromChannel = 2; });
+    const model::Session changed = requireValue(edit.commit());
+
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        // The loop ends with the 30th block, and the song's notes with the start of the next.
+        for (const int blocks : {29, 30, 31}) {
+            INFO("anticipative " << options.anticipative << ", edit after " << blocks);
+            auto [pool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true},
+                          keyboard({{500, 0x90, 60, 100}}, 20480));
+            REQUIRE(engine.load(s));
+            engine.setLoop(0, 0.16, true);
+            REQUIRE(engine.awaitPlan());
+            engine.play();
+            REQUIRE(engine.awaitTransport());
+            backend.run(blocks);
+            REQUIRE(engine.load(changed));
+            REQUIRE(engine.awaitPlan());
+            backend.run(80 - blocks);
+            engine.stop();
+            const auto& audio = backend.capture().channels[0];
+            for (std::size_t block = 4; block < 80; ++block) {
+                double peak = 0;
+                for (std::size_t i = block * 256; i < (block + 1) * 256; ++i)
+                    peak = std::max(peak, std::fabs(double(audio[i])));
+                INFO("block " << block);
+                CHECK(peak > 0.1);
+            }
+        }
+}
+
 TEST_CASE("monitoring off while playing: the track plays on live, with its instance" *
           doctest::description("rt")) {
     // A monitored instrument track (live) playing short notes every ~1025

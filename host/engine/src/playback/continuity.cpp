@@ -49,7 +49,6 @@ void locateTakes(Node& n, bool jumps) SUPPLE_RT {
         if (!jumps) continue;
         for (Stage& st : tc.chain) restartStage(st);
         tc.chasing.restart();
-        tc.held.fill(0);
         tc.active = false;
     }
 }
@@ -181,8 +180,6 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Goes goes) SUPPLE_RT {
         for (auto* chain : {&n.rackStages, &n.inputChain, &n.chain})
             for (Stage& st : *chain) restartStage(st);
         resetTrackMidi(n);
-        n.held.fill(0);
-        n.liveHeld.fill(0);
         n.releaseHeld = n.releaseLive = n.releaseSong = false;
         n.controls.forget();
         n.encoder.reset();

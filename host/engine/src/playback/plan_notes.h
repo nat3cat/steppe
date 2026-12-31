@@ -125,6 +125,11 @@ inline constexpr std::int32_t kNotTargetNote = INT32_MIN;
 // adoption remaps the bus id (carryRackMidi).
 inline constexpr std::uint64_t kBusNoteOrigin = UINT64_MAX - 1;
 inline constexpr std::int32_t kBusNoteBase = kRoutedNoteBase + (1 << 29);
+// Whether someone holds the note down on the track's MIDI device.
+inline bool ofDevice(const HeldVoice& voice) SUPPLE_RT {
+    return voice.live && voice.origin.item != kRackNoteOrigin &&
+           voice.origin.item != kBusNoteOrigin;
+}
 inline constexpr std::size_t kBusVoices = 256;  // held notes per note-output plug-in
 // A note-output plug-in's output sink: the bridge arena's room, so every
 // isolation accepts and refuses the same pushes.

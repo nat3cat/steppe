@@ -209,10 +209,9 @@ void prepareNoteIds(Stage& st) SUPPLE_RT {
     }
 }
 
-// Merge input-note and output-end clocks before updating the held counters.
-// The plug-in may finish one overlapping voice while another remains held.
-void trackVoices(Stage& st, std::array<std::uint8_t, 16 * 128>* held,
-                 std::array<std::uint8_t, 16 * 128>* liveHeld) SUPPLE_RT {
+// Merges the input notes' and the output ends' clocks: the plug-in may finish one overlapping
+// voice while another remains held.
+void trackVoices(Stage& st, bool hearsDevice) SUPPLE_RT {
     if (!st.processed) return;  // input events not delivered during a compensated bypass
     auto remove = [&](std::int16_t port, std::int16_t channel, std::int16_t key, std::int32_t id) {
         std::erase_if(st.voices,
@@ -233,7 +232,7 @@ void trackVoices(Stage& st, std::array<std::uint8_t, 16 * 128>* held,
                     continue;
                 if (st.voices.size() < st.voices.capacity()) {
                     HeldVoice voice{event.noteId, event.port, event.channel, event.key,
-                                    liveHeld && event.noteId == -1};
+                                    hearsDevice && event.noteId == -1};
                     voice.sourceId = sourceIndex < st.sourceIds.size() ? st.sourceIds[sourceIndex]
                                                                        : event.noteId;
                     if (voice.sourceId >= kBusNoteBase) {
@@ -264,15 +263,6 @@ void trackVoices(Stage& st, std::array<std::uint8_t, 16 * 128>* held,
                 remove(event.port, event.channel, event.key, event.noteId);
         }
     }
-    if (!held) return;
-    held->fill(0);
-    if (liveHeld) liveHeld->fill(0);
-    for (const auto& voice : st.voices) {
-        if (voice.channel < 0 || voice.channel > 15 || voice.key < 0 || voice.key > 127) continue;
-        auto& counts = voice.live && liveHeld ? *liveHeld : *held;
-        auto& count = counts[static_cast<std::size_t>(voice.channel * 128 + voice.key)];
-        if (count < 255) ++count;
-    }
 }
 
 // Releases preserve note ids so an end for an old loop does not terminate
@@ -282,8 +272,7 @@ void releaseVoices(Stage& st, bool includeLive, bool onlyPending, std::int64_t p
     for (const auto& voice : st.voices) {
         // `endDevice`: the device input is no longer heard (carryLiveNotes);
         // its voices end, the timeline's and the racks' play on.
-        const bool device = endDevice && voice.live && voice.origin.item != kRackNoteOrigin &&
-                            voice.origin.item != kBusNoteOrigin;
+        const bool device = endDevice && ofDevice(voice);
         bool pending = voice.release || device;
         if (onlyPending && voice.sourceId >= 0 &&
             static_cast<std::size_t>(voice.sourceId) < st.noteSources.size()) {

@@ -90,10 +90,9 @@ void takePast(const Plan& p, const Node& node, const TakeChain& tc, std::int64_t
 void feedPast(const Plan& p, const Node& node, const NotesFeed& feed, std::int64_t device,
               StreamPast& past) SUPPLE_RT;
 
-// Updates what `st` holds from the block it processed; `held` and `liveHeld`
-// (the device's) are counted by channel and key.
-void trackVoices(Stage& st, std::array<std::uint8_t, 16 * 128>* held,
-                 std::array<std::uint8_t, 16 * 128>* liveHeld = nullptr) SUPPLE_RT;
+// Updates what `st` holds from the block it processed. `hearsDevice`: its notes without an id are
+// the MIDI device's.
+void trackVoices(Stage& st, bool hearsDevice) SUPPLE_RT;
 // Ends the notes `st` holds at the block's start.
 void releaseVoices(Stage& st, bool includeLive, bool onlyPending = false, std::int64_t pos = 0,
                    bool endDevice = false) SUPPLE_RT;

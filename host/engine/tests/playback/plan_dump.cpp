@@ -416,7 +416,7 @@ void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
                                   chasing, past, noteTarget, chain, volume, pan, mute, buf, more,
                                   asks, refused, clipChain, player, delay, delayAt, inputSteps,
                                   clipReader, clipWarm] = static_cast<const TakePlan&>(tc);
-    [[maybe_unused]] const auto& [active, inputNext, held, ends, inputPlayer, inputAnchor,
+    [[maybe_unused]] const auto& [active, inputNext, ends, inputPlayer, inputAnchor,
                                   inputUnanchored] = static_cast<const TakeRunning&>(tc);
     d.put(a, "item", tc.item);
     d.put(a, "take", tc.take);
@@ -620,9 +620,9 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   autoPanBoost, holdWidth, holdPanLeft, holdPanRight, holdPanBoost,
                                   holdVolume, holdPan, vcas, postLink, meterSlot, meterGeneration,
                                   meterPeak, meterSumSq] = static_cast<const NodePlan&>(n);
-    [[maybe_unused]] const auto& [wasHeard, held, liveHeld, releaseHeld, releaseLive, releaseSong,
-                                  controls, midiEpoch, midiLeft, postReached, fader, keyFader,
-                                  utility, goneEncoded, itemTails, itemSteps, played] =
+    [[maybe_unused]] const auto& [wasHeard, releaseHeld, releaseLive, releaseSong, controls,
+                                  midiEpoch, midiLeft, postReached, fader, keyFader, utility,
+                                  goneEncoded, itemTails, itemSteps, played] =
         static_cast<const NodeRunning&>(n);
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);

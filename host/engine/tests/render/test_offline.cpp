@@ -112,6 +112,14 @@ constexpr double kCentre = 1.0;
 constexpr double kStrip = 1.0;
 constexpr double kHardStrip = 1.0;
 
+// How many of the song's notes at one key the instrument of a strip holds.
+std::int64_t songNotes(const detail::Node& node, int key, int channel = 0) {
+    const auto& voices = node.chain[static_cast<std::size_t>(node.noteTarget)].voices;
+    return std::count_if(voices.begin(), voices.end(), [&](const detail::HeldVoice& v) {
+        return !v.live && v.channel == channel && v.key == key;
+    });
+}
+
 }  // namespace
 
 TEST_CASE("muted routes still order their source before their destination") {
@@ -1424,10 +1432,10 @@ TEST_CASE("retained timeline notes are released at a loop after adoption") {
     auto node =
         std::find_if(next.nodes.begin(), next.nodes.end(), [&](auto& n) { return n.id == tr; });
     REQUIRE(node != next.nodes.end());
-    CHECK(node->held[69] == 1);
+    CHECK(songNotes(*node, 69) == 1);
     REQUIRE(detail::passOn(next, {0, 128, true}, 0, 128, NodeClass::All) == 0);
     REQUIRE(detail::processBlock(next, 0, 128));
-    CHECK(node->held[69] == 1);  // off for the retained voice, then the new loop's on
+    CHECK(songNotes(*node, 69) == 1);  // off for the retained voice, then the new loop's on
     CHECK(node->chain[static_cast<std::size_t>(node->noteTarget)].blockEvents.size() >= 2);
     if (node->chain[static_cast<std::size_t>(node->noteTarget)].blockEvents.size() >= 2) {
         CHECK(node->chain[static_cast<std::size_t>(node->noteTarget)].blockEvents[0].kind ==
@@ -1441,7 +1449,7 @@ TEST_CASE("retained timeline notes are released at a loop after adoption") {
         if (n.id == tr) n.chain[static_cast<std::size_t>(n.noteTarget)].instance = nullptr;
     detail::carryMix(next, changed, NodeClass::All);
     for (const auto& n : changed.nodes)
-        if (n.id == tr) CHECK(n.held[69] == 0);
+        if (n.id == tr) CHECK(songNotes(n, 69) == 0);
     pool.find(synth)->stopProcessing();
 }
 
@@ -1700,9 +1708,9 @@ TEST_CASE("NoteEnd matches overlapping voices by id tuple and wildcards") {
         const auto node = std::find_if(plan.nodes.begin(), plan.nodes.end(),
                                        [&](auto& n) { return n.id == track; });
         REQUIRE(node != plan.nodes.end());
-        CHECK(node->held[69] == (mask == 0 ? 1 : 0));
-        CHECK(node->held[128 + 69] == (mask >= 7 ? 0 : 1));
-        CHECK(node->held[128 + 72] == (mask == 15 ? 0 : 1));
+        CHECK(songNotes(*node, 69) == (mask == 0 ? 1 : 0));
+        CHECK(songNotes(*node, 69, 1) == (mask >= 7 ? 0 : 1));
+        CHECK(songNotes(*node, 72, 1) == (mask == 15 ? 0 : 1));
         instance->stopProcessing();
     }
     const detail::HeldVoice voice{42, 2, 3, 69, false};
@@ -1981,12 +1989,12 @@ TEST_CASE("voice source identities survive MIDI renumbering and release removed 
         auto& node = *std::find_if(next.nodes.begin(), next.nodes.end(),
                                    [&](auto& n) { return n.id == track; });
         REQUIRE(detail::processBlock(next, 128, 128));
-        CHECK(node.held[69] == (remove ? 0 : 1));
+        CHECK(songNotes(node, 69) == (remove ? 0 : 1));
         if (!remove) {
             REQUIRE(node.chain[0].voices.size() == 1);
             CHECK(node.chain[0].voices[0].sourceId == 1);  // the compiled source was renumbered
             REQUIRE(detail::processBlock(next, 48000, 128));
-            CHECK(node.held[69] == 0);
+            CHECK(songNotes(node, 69) == 0);
             CHECK(node.chain[0].voices.empty());
         }
         for (auto* instance : old.instances) instance->stopProcessing();
@@ -2014,9 +2022,9 @@ TEST_CASE("held musical source identities survive an in-span tempo edit") {
     REQUIRE(detail::processBlock(next, 48000, 128));
     auto& node =
         *std::find_if(next.nodes.begin(), next.nodes.end(), [&](auto& n) { return n.id == track; });
-    CHECK(node.held[69] == 1);  // onset sample changed, but the musical note is still current
+    CHECK(songNotes(node, 69) == 1);  // onset sample changed, but the musical note is still current
     REQUIRE(detail::processBlock(next, 160000, 128));
-    CHECK(node.held[69] == 0);
+    CHECK(songNotes(node, 69) == 0);
     for (auto* instance : old.instances) instance->stopProcessing();
 }
 

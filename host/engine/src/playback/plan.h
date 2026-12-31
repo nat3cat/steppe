@@ -541,11 +541,7 @@ struct NodeRunning {
     // It has run heard (Node::heard): what it holds is what somebody has been heard through. Until
     // then it is the song's alone, which a cut ends as it does elsewhere (ringsOn).
     bool wasHeard = false;
-    // Notes delivered and not yet ended, per MIDI channel and key; a loop
-    // wrap ends them (note-offs at the start of the next block).
-    std::array<std::uint8_t, 16 * 128> held{};
-    std::array<std::uint8_t, 16 * 128> liveHeld{};  // and those of the device among them
-    bool releaseHeld = false;
+    bool releaseHeld = false;  // the song's notes end at the start of the next block (a loop wrap)
     bool releaseLive = false;  // the device's notes end (its input is no longer heard)
     // A cut the strip plays through (`heard`): the song's notes end at the
     // start of the next block, and the controllers it moved go back.
