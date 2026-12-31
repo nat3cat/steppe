@@ -36,7 +36,7 @@ struct Folder {
         fs::remove_all(path, ec);
     }
     fs::path write(const fs::path& name, const std::string& text) const {
-        const fs::path file = path / name;
+        const fs::path file = (path / name).make_preferred();
         fs::create_directories(file.parent_path());
         std::ofstream(file, std::ios::binary) << text;
         return file;
