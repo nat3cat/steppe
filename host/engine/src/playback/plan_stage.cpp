@@ -732,11 +732,16 @@ host::Instance::ProcessResult processOrRest(const Plan& p, Stage& st, const host
 // level: it adds what it plays to what came in. False where nobody hears the plug-in, nor is to.
 bool moveLevels(const Plan& p, Stage& st, SongClock song, std::uint32_t n) SUPPLE_RT {
     StageLevels& v = st.levels;
-    const bool wetDrawn = v.wet.active() && !v.holdWet && !st.instrument;
+    // (A curve of one point is a level that was set: a hand that moves it moves the point.)
+    const bool wetCurve = v.wet.active() && !v.holdWet && !st.instrument;
+    const bool wetDrawn = wetCurve && v.wet.points().size() > 1;
     // (One that is about to restart fades out as a bypassed one does.)
     const bool leaves = st.instance->leaving();
     const bool gateDrawn = v.bypass.active() && !v.holdBypass && !leaves;
-    const double wet = st.instrument ? 1.0 : st.wet, gate = st.bypass || leaves ? 0.0 : 1.0;
+    const double wet = st.instrument ? 1.0
+                       : wetCurve    ? std::clamp(v.wet.at(song, 0) / 100.0, 0.0, 1.0)
+                                     : st.wet;
+    const double gate = st.bypass || leaves ? 0.0 : 1.0;
     const double frames = std::max(1.0, double(p.smoothFrames)), step = 1.0 / frames;
     const auto wetAt = [&](std::uint32_t i) SUPPLE_RT {
         return wetDrawn ? std::clamp(v.wet.at(song, i) / 100.0, 0.0, 1.0) : wet;

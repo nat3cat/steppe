@@ -446,6 +446,35 @@ TEST_CASE("an edit of ways that nothing takes is not heard" * doctest::descripti
         }
 }
 
+TEST_CASE("a wet level that is set fades alike, whatever plan has it" *
+          doctest::description("rt")) {
+    // It has an envelope of one point, which moves with it: the running plan takes the level as a
+    // hand's, and the next has a curve that stands elsewhere.
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        const auto played = [&](const Steps& edit) {
+            Playing f;
+            f.run("track.add", "{}");
+            f.add("tr_1", 0);
+            f.run("fx.add", R"({"track": "tr_1", "plugin": "Test Key Mix"})");
+            f.run("env.add", R"({"fx": "fx_1", "param": "host.wet",
+                                 "points": [{"beat": 0, "value": 85}]})");
+            f.play(options);
+            f.to(kSecond);
+            // The renderer is as far as it goes, so that all of it comes at one frame.
+            engine_fixture::settle(*f.app->engine());
+            for (const auto& [name, args] : edit) f.run(name, args);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            return f.stop();
+        };
+        const std::pair<const char*, const char*> set = {"fx.set", R"({"fx": "fx_1", "wet": 50})"};
+        const auto plain = played({set});
+        CHECK((plain != played({})));
+        CHECK((plain == played({set, {"track.add", "{}"}})));  // too long to print
+    }
+}
+
 TEST_CASE("an edit elsewhere on a lane is not heard" * doctest::description("rt")) {
     const Steps drawn = {{"route.add", R"({"from": "tr_1", "to": "tr_2"})"},
                          {"env.add", R"({"track": "tr_1", "param": "volume", "points": [
