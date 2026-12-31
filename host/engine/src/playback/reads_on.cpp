@@ -391,9 +391,9 @@ void decideReads(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
             const bool reading = pos != INT64_MIN;
             for (TakeChain& tc : n.takeChains)
                 if (tc.was && tc.was->active && !tc.clipChain)
-                    enterTakeChain(
-                        tc, reading && moved(n, tc, *old, *tc.was,
-                                             songAt(from, old->live, pos - old->inputShift(*tc.was))));
+                    enterTakeChain(tc, reading && moved(n, tc, *old, *tc.was,
+                                                        songAt(from, old->live,
+                                                               pos - old->inputShift(*tc.was))));
             reads.clock = clock;
             if (clock) decideLaunchReaders(to, n);
             if (clock && reading) Converters(from, to, *old, n, pos).decide();
