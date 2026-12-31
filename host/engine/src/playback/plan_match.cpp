@@ -132,8 +132,7 @@ bool samePlace(const Edge& edge, const Node& n, const Edge& was) SUPPLE_RT {
 bool bringsAlike(const Edge& edge, const Edge& was) SUPPLE_RT {
     return edge.mono == was.mono && edge.invert == was.invert && edge.encode == was.encode &&
            edge.auxOnly == was.auxOnly && edge.mapped == was.mapped &&
-           (!edge.mapped || std::equal(&edge.map[0][0], &edge.map[0][0] + 4, &was.map[0][0])) &&
-           (edge.stage < 0 || edge.muted == was.muted);
+           (!edge.mapped || edge.map == was.map) && (edge.stage < 0 || edge.muted == was.muted);
 }
 
 Edge::Brings brings(const Plan& from, const Plan& to, const Edge& edge, const Edge& was,

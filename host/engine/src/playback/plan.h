@@ -105,7 +105,7 @@ struct EdgePlan {
     // The route's channel map as a matrix: destination
     // channel × source channel. Off: identity.
     bool mapped = false;
-    float map[2][2] = {{1.0f, 0.0f}, {0.0f, 1.0f}};
+    std::array<std::array<float, 2>, 2> map{{{1.0f, 0.0f}, {0.0f, 1.0f}}};
     void applyMap(float& l, float& r) const SUPPLE_RT {
         if (!mapped) return;
         const float a = l, b = r;

@@ -526,7 +526,8 @@ void EdgeCompiler::audio(Id id, const model::Route& r) {
 // links.
 void EdgeCompiler::mapChannels(Edge& ed, const model::Route& r, Id id, int fromChannels,
                                int toChannels) {
-    float m[2][2] = {{0.0f, 0.0f}, {0.0f, 0.0f}};
+    auto& m = ed.map;
+    m = {};
     bool anyMain = false;
     for (std::size_t k = 0; k < r.channels.from.size() && k < r.channels.to.size(); ++k) {
         const int from = r.channels.from[k], to = r.channels.to[k];
@@ -542,12 +543,11 @@ void EdgeCompiler::mapChannels(Edge& ed, const model::Route& r, Id id, int fromC
             ed.auxLinks.push_back(std::move(link));
             continue;
         }
-        m[to - 1][from - 1] += 1.0f;
+        m[static_cast<std::size_t>(to - 1)][static_cast<std::size_t>(from - 1)] += 1.0f;
         anyMain = true;
     }
     ed.auxOnly = !anyMain && !ed.auxLinks.empty();
     ed.mapped = !(m[0][0] == 1 && m[0][1] == 0 && m[1][0] == 0 && m[1][1] == 1);
-    std::copy(&m[0][0], &m[0][0] + 4, &ed.map[0][0]);
 }
 
 void compileEdges(Plan& p, const Session& s, const std::map<Id, std::size_t>& index) {
