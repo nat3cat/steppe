@@ -670,9 +670,15 @@ Failure Player::loops() const {
             return {"loop-end-blocks", why};
         // A track that waits for others begins as much earlier in the song, and so does what an
         // effect of it still rings with, or the filters of one that runs faster.
-        // What modulates is read at every 32nd frame, which are others then, and may jump there.
-        if (song.rings || song.runs || otherwise(session) || !session.modulations.empty())
+        // What goes round a rack's cable back is weaker by `share` at each frame, or stays for
+        // ever. What modulates is read at every 32nd frame, which are others then, and may jump
+        // there.
+        const double share = fedBack(session);
+        if (song.rings || song.runs || share >= 1 || otherwise(session) ||
+            !session.modulations.empty())
             return {};
+        const auto gone =
+            share > 0 ? std::int64_t(std::ceil(std::log(1e-12) / std::log(share))) : 0;
         const bool faster = runsFaster(session);
         const auto early = render(punctual(session), in, 72000, 512);
         if (!early) return {"render", "in a loop: " + early.error().message};
@@ -680,7 +686,9 @@ Failure Player::loops() const {
         print("loop-early", early->audio.channels);
         const bool moved = !session.envelopes.empty();  // these are read at such frames too
         if (auto why = differs(one->audio.channels, 0, early->audio.channels, 72000,
-                               faster ? 1000 : 0, moved ? 1e-3 : 0);
+                               std::max<std::int64_t>(faster ? 1000 : 0, gone),
+                               std::max(moved ? 1e-3 : 0,
+                                        share > 0 ? rounding(session, early->audio.channels) : 0));
             !why.empty())
             return {"loop-late", why};
         return {};
