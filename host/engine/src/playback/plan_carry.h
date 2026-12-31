@@ -14,16 +14,12 @@ namespace supple::engine::detail {
 // a written address, including their key before harmony was applied.
 const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t id) SUPPLE_RT;
 
-// A plan swap (engine.md): the
-// Console state, fader ramps, stage wet levels and matching dry/channel
-// delay histories carry into the new
-// one's matching nodes (by track) and stages (by instance), so a changed
-// value ramps from where the old plan left it. `cls` as for passOn.
-void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT;
-// The same from `from`'s nodes of `fromClass` into `to`'s of `toClass`: the
-// renderer hands a node moving into the live region over with its state
-// (toClass Live, fromClass Rendered), where the callback continues it.
+// What `from`'s nodes of `fromClass`, which the executor ran, have come to goes on in those nodes
+// of `to` in `toClass` that are the same (matchPlans), and what changes on the way there is
+// smoothed. The renderer carries what it ran into the live region too, where the callback can go on
+// with it (Handover).
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
+void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT;
 // After it, with `from` left at frame `device`: what the streams of notes and controllers that play
 // on have told those that hear them, who hear then what an edit has changed of it
 // (StreamPast::mend).

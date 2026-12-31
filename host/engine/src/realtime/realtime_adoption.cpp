@@ -258,23 +258,18 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
         if (args.epoch == next->hand.epoch)
             loop = args.executor == Executor::Renderer ? &x.loop_ : &callback().loopC_;
         detail::carryRateSources(*previous, *next, cls, loop, x.playing_ ? x.pos_ : INT64_MIN);
-        detail::carryMix(*previous, *next, cls);
-        shared_.launch.joinFeeds(*next, cls, args.epoch, args.handsOff() ? x.stream_ : args.stream,
-                                 x.wrappedAt_, args.handsOff() ? Side::Renderer : Side::Callback);
-        // (The live region has a place in the song once it plays its first block.)
-        if (args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_) {
-            detail::smoothItemChanges(*previous, *next, cls, cls, x.pos_);
-            detail::carryPast(*previous, *next, cls, x.pos_);
-        }
         // A node moving into the live region: the callback may continue it
         // from the handoff, where this renderer stopped, with its voices,
         // delay lines, console state and plug-in state (not reset). Its share
         // of `next` is untouched until the handoff is published (adoptSettle).
-        if (offers) {
-            detail::carryMix(*previous, *next, NodeClass::Live, NodeClass::Rendered);
-            detail::smoothItemChanges(*previous, *next, NodeClass::Live, NodeClass::Rendered,
-                                      x.pos_);
-            detail::carryPast(*previous, *next, NodeClass::Live, x.pos_);
+        const NodeClass into = offers ? NodeClass::All : cls;
+        detail::carryMix(*previous, *next, into, cls);
+        shared_.launch.joinFeeds(*next, cls, args.epoch, args.handsOff() ? x.stream_ : args.stream,
+                                 x.wrappedAt_, args.handsOff() ? Side::Renderer : Side::Callback);
+        // (The live region has a place in the song once it plays its first block.)
+        if (args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_) {
+            detail::smoothItemChanges(*previous, *next, into, cls, x.pos_);
+            detail::carryPast(*previous, *next, into, x.pos_);
         }
     }
     if (next && args.handsOff()) next->hand.state = next->hand.launches = offers;
