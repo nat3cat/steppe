@@ -253,11 +253,10 @@ Goes becomes(const Boundary& at, const Plan* before, const Node& n) SUPPLE_RT {
 
 // The edges into `n`, which goes on or begins afresh with a plan. An edge goes on where both of its
 // ends do. From a source that alone goes on, what it brings has been playing and is new here; from
-// one that alone begins afresh, what it brought ends. (But for what the cut has ended that is owed
-// yet: that of the sources which this executor didn't run.)
+// one that alone begins afresh, what it brought ends. (Where a cut is owed, that has ended what the
+// sources played that this executor didn't run.)
 void crossEdges(Plan& p, Node& n, Goes goes, NodeClass cls, const Boundary& at,
                 const Plan& before) SUPPLE_RT {
-    const bool joins = goes == Goes::Afresh || n.changesHands;
     const bool ran = p.ran[n.live ? 1 : 0];  // carried over: only what was heard can step
     for (const std::size_t ei : n.in) {
         Edge& e = p.edges[ei];
@@ -269,10 +268,12 @@ void crossEdges(Plan& p, Node& n, Goes goes, NodeClass cls, const Boundary& at,
         const bool ranHere = was && inClass(cls, was->live);
         // (What another executor runs goes on there, unless it was run here.)
         const bool goesOn = own ? becomes(at, &before, source) == Goes::On : !ranHere;
-        if (joins && goesOn && ran && (own ? ranHere : goes == Goes::Afresh))
+        // (A node that was handed over has brought its edges, but for those from here.)
+        const bool begins = goes == Goes::Afresh || (n.changesHands && ranHere);
+        if (goesOn && begins && ran)
             beginEdge(p, e, n.changesHands);
-        else if (!joins && !goesOn && (at.placed || ranHere))
-            breakEdge(p, e, at.handedOver);
+        else if (!goesOn && goes == Goes::On)
+            breakEdge(p, e, at.handedOver, at.placed || ranHere);
     }
 }
 

@@ -76,7 +76,8 @@ struct Layout {
     bool own = false;       // the item is on the monitoring track itself
     bool empty = false;     // no item
     std::int64_t at = 0;    // the item's first frame
-    enum class Late : std::uint8_t { None, Track, Master } late = Late::None;  // by 512 frames
+    // By 512 frames. Beside: in a buss that the track feeds too, for which its own way out waits.
+    enum class Late : std::uint8_t { None, Track, Master, Beside } late = Late::None;
 };
 
 // A track playing `file` from `layout.at` to its end, at unity.
@@ -134,7 +135,15 @@ model::Session dcSession(const fs::path& file, Layout layout = {}) {
         fx.state = "sha256:" + sha256Hex(state);
         t.putBlob(*fx.state, std::make_shared<const model::Blob>(model::Blob{state}));
         const Id made = t.create(fx);
-        const Id on = layout.late == Layout::Late::Master ? master : layout.own ? mic : play;
+        Id on = layout.late == Layout::Late::Master ? master : layout.own ? mic : play;
+        if (layout.late == Layout::Late::Beside) {
+            model::Route send;
+            send.from.track = on;
+            on = add("Late", master);
+            t.modify<model::Track>(on, [](model::Track& x) { x.type = model::StripType::Buss; });
+            send.to.track = on;
+            t.create(send);
+        }
         t.modify<model::Track>(on, [&](model::Track& x) { x.chain.push_back(made); });
     }
     return t.commit().value();
@@ -552,7 +561,7 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
     // The renderer still plays the track when the callback cuts, and its playback goes on in the
     // callback, joined to an input there: neither may start or end at once, nor sound twice. The
     // same with an input on another track, before the edit or from it on, and where a plug-in on
-    // the track or behind it still holds what played.
+    // the track or behind it still holds what played, or it waits for a late track beside it.
     engine_fixture::ProcessTempDir dir("supple-transitions-", true);
     const fs::path file = dcFile(dir.path, kFile);
     double rate = 1;  // the master's
@@ -633,7 +642,10 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
                   {5., 1., false, Layout::Late::Track},
                   {2., 1.5, false, Layout::Late::Track},
                   {-1., 1., false, Layout::Late::Master},
-                  {2., 1., false, Layout::Late::Master}}) {
+                  {2., 1., false, Layout::Late::Master},
+                  {-1., 1., false, Layout::Late::Beside},
+                  {2., 1., false, Layout::Late::Beside},
+                  {5., 1., false, Layout::Late::Beside}}) {
                 // A stop, or to where it plays or is over.
                 rate = playrate;
                 keepsPitch = pitch;

@@ -828,10 +828,11 @@ struct Plan {
     bool waitsForPlace(const Node& source) const SUPPLE_RT {
         return source.live && !source.heard && placing;
     }
-    // The same for what an audio edge brings: a frozen strip that notes go through plays the song.
+    // The same for what an audio edge brings: a frozen strip that notes go through plays the song,
+    // and what still waits in the delay behind the renderer is of before the jump.
     bool waitsForPlace(const Edge& e) const SUPPLE_RT {
         const Node& source = nodes[e.from];
-        return waitsForPlace(source) || (source.live && e.cutsHere && placing);
+        return waitsForPlace(source) || ((source.live ? e.cutsHere : e.frontier) && placing);
     }
     // Where the song is in a block of an executor's nodes.
     SongClock songAt(std::int64_t pos, bool playing, bool live) const SUPPLE_RT {

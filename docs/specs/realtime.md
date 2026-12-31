@@ -216,7 +216,7 @@ position until its tails have ended (`host/engine/tests/realtime/test_realtime_p
   was played into them ([a module's state](rack.md#a-modules-state)).
 - **What nobody is heard through begins again only where the song goes on.** The renderer needs a while to get there. What
   such a strip in the callback plays by itself until then reaches no other strip and no device (`Plan::placing`), or it
-  would be heard twice.
+  would be heard twice. Nor does what the renderer had played before and is still in a delay on its way there.
 - **What somebody is heard through only from the cut on begins afresh** (`Node::wasHeard`): a track that is armed as the
   song jumps holds nothing yet but the song, and that has faded at the output. What rings on into such a strip through a new send
   fades in there.

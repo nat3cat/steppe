@@ -205,8 +205,9 @@ void beginEdge(Plan& to, Edge& edge, bool takes) SUPPLE_RT {
     begin(to, edge, takes ? elsewhere(edge) : nullptr);
 }
 
-void breakEdge(Plan& p, Edge& edge, bool playsOn) SUPPLE_RT {
+void breakEdge(Plan& p, Edge& edge, bool playsOn, bool fades) SUPPLE_RT {
     const auto ends = [&](auto& line, RestartTail& tail) SUPPLE_RT {
+        if (!fades) return;
         if (playsOn && line.length > 0)
             tail.restartBehind(p.rate, line.length);
         else
