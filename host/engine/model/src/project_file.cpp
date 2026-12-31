@@ -403,7 +403,7 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, const Reader
             if (const auto* extra = inv.find("extra")) {
                 auto ids = idMapAt(*extra, r.base + "/invocations/" + std::to_string(i) + "/extra");
                 if (!ids) return std::move(ids).error();
-                step.extra = std::move(*ids);
+                step.extra.assign(ids->begin(), ids->end());
             }
             if (check)
                 if (Status allowed = check(step); !allowed)
