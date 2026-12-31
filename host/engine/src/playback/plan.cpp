@@ -546,7 +546,7 @@ void carryTake(const Node& n, TakeChain& tc, double rate) SUPPLE_RT {
     // A clip chain: its delay back to the switch while that keeps its length.
     if (tc.inputPlayer >= 0) tc.inputPlayer = tc.player;
     if (tc.delay.l.size() == otc.delay.l.size()) {
-        tc.delay.copyFrom(otc.delay, static_cast<std::uint32_t>(otc.delay.l.size()));
+        std::swap(tc.delay, otc.delay);
         tc.delayAt = otc.delayAt;
     }
     // And where a relaunch glides to its start from.
