@@ -223,6 +223,9 @@ class FlacDecoder final : public Decoder {
     bool jump(std::uint64_t frame) override {
         // dr_flac takes a length the file does not say for none.
         if (frame > 0 && frame >= declared) return false;
+        // Where a seek failed, as it does beyond the end of a file cut off, dr_flac may stand
+        // anywhere and take itself to be at the first frame, to which it then doesn't go.
+        if (frame == 0) flac_->currentPCMFrame = declared + 1;
         return drflac_seek_to_pcm_frame(flac_, frame) == DRFLAC_TRUE;
     }
     std::FILE* file() const override { return input_.file.get(); }

@@ -1636,6 +1636,41 @@ TEST_CASE("SeekReader knows where the audio ended, and stops when it is told to"
     }
 }
 
+TEST_CASE("SeekReader finds its way back from a place that a file cut off half way doesn't have") {
+    const fs::path dir = supple::test::uniqueTempDir("supple-audio-cut-");
+    fs::create_directories(dir);
+    const auto sound = tone(300000, 48000, 2);
+    REQUIRE(writeWav(dir / "cut.wav", sound));
+    REQUIRE(writeFlac(dir / "cut.flac", sound));
+    auto once = requireValue(supple::readFile(kData / "sine440.mp3"));
+    once.erase(once.begin(), once.begin() + 417);  // its LAME tag
+    std::vector<std::uint8_t> repeated;
+    for (int i = 0; i < 40; ++i) repeated.insert(repeated.end(), once.begin(), once.end());
+    REQUIRE(supple::writeFileAtomic(dir / "cut.mp3", repeated));
+    for (const char* name : {"cut.wav", "cut.flac", "cut.mp3"}) {
+        const auto file = dir / name;
+        CAPTURE(file.string());
+        const auto whole = requireValue(readAudio(file));
+        const auto frames = static_cast<std::int64_t>(whole.frames());
+        REQUIRE(frames >= 300000);
+        fs::resize_file(file, fs::file_size(file) / 2);
+        for (std::int64_t far = frames - 1; far > frames * 3 / 5; far -= frames / 20) {
+            CAPTURE(far);
+            auto reader = requireValue(SeekReader::open(file, 1));
+            std::vector<float> got(1000);
+            float* into[] = {got.data()};
+            for (const std::int64_t back : {std::int64_t{0}, frames / 4, std::int64_t{0}}) {
+                CAPTURE(back);
+                REQUIRE(reader.read(far, 1, into));
+                CHECK(got[0] == 0.f);
+                REQUIRE(reader.read(back, got.size(), into));
+                CHECK(std::equal(got.begin(), got.end(), whole.channels[0].begin() + back));
+            }
+        }
+    }
+    fs::remove_all(dir);
+}
+
 TEST_CASE("a WAV written to a pipe runs to the end of its file") {
     const fs::path dir = supple::test::uniqueTempDir("supple-audio-endless-");
     fs::remove_all(dir);

@@ -185,6 +185,16 @@ TEST_CASE("a distant place in an MP3 or Ogg file is what decoding up to it gives
             for (std::size_t c = 0; c < got.size(); ++c)
                 CHECK(std::equal(got[c].begin(), got[c].end(), whole.channels[c].begin() + first));
         }
+        // And back from a place that it doesn't have, once it is cut off.
+        std::filesystem::resize_file(dir / kind.name, kind.bytes.size() / 2);
+        auto cut = requireValue(audio::SeekReader::open(dir / kind.name));
+        for (const std::int64_t first : {std::int64_t{0}, frames / 4, std::int64_t{0}}) {
+            CAPTURE(first);
+            REQUIRE(cut.read(frames - 1, 1, into.data()));
+            REQUIRE(cut.read(first, 3000, into.data()));
+            for (std::size_t c = 0; c < got.size(); ++c)
+                CHECK(std::equal(got[c].begin(), got[c].end(), whole.channels[c].begin() + first));
+        }
     }
     std::filesystem::remove_all(dir);
 }
