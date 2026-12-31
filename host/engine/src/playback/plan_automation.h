@@ -346,6 +346,7 @@ struct VcaControls {
 // carries no audio.
 struct ModEdge {
     Id route;                      // mr_*
+    ModEdge* was = nullptr;        // in an adoption: the same route's before (matchPlans)
     std::size_t from = 0, to = 0;  // node indices: the source rack, the target's node
     Id fromId{}, toId{};
     int modOut = -1;  // the source rack's Mod Out (RackNode::modOuts); -1: not installed

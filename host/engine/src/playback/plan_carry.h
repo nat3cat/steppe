@@ -39,11 +39,10 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
 // After it, with `from` left at frame `device`: what the streams of notes and controllers that play
 // on have told those that hear them, who hear then what an edit has changed of it
 // (StreamPast::mend).
-void carryPast(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
-               std::int64_t device) SUPPLE_RT;
-// The carries' lookups. The compile indexes a plan last
-// (indexForCarry, main thread); on the audio thread the lookups only read
-// it: binary searches, no allocation, whichever earlier plan is `from`.
+void carryPast(Plan& from, Plan& to, NodeClass toClass, std::int64_t device) SUPPLE_RT;
+// The compile indexes a plan last (main thread); on the audio thread
+// matchPlans and the lookups below only read it, whichever earlier plan is
+// `from`.
 void indexForCarry(Plan& p);
 // `node`'s counterpart in `from` that carries into it: the same id, of
 // `fromClass` (All: either).
@@ -51,11 +50,5 @@ Node* carriedNode(Plan& from, const Node& node, NodeClass fromClass) SUPPLE_RT;
 // `old`'s in-edges from the node with id `source`, in `old.in` order.
 std::span<const std::uint32_t> inEdgesFrom(const Plan& from, const Node& old, Id source) SUPPLE_RT;
 inline constexpr std::size_t kNoEdge = std::numeric_limits<std::size_t>::max();
-// The in-edge of `old` (in `from`) that `edge`, an in-edge of `n`, continues:
-// the first in `old.in` order with the same source, route, tap and kind, a
-// key route into the same FX, a send to a rack into the same In (carryMix).
-// kNoEdge: none.
-std::size_t matchInEdge(const Edge& edge, const Node& n, const Plan& from,
-                        const Node& old) SUPPLE_RT;
 
 }  // namespace supple::engine::detail

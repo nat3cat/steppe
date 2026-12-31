@@ -5,6 +5,7 @@
 #include "launcher/clip_launch.h"
 #include "playback/plan_carry.h"
 #include "playback/plan_internal.h"
+#include "playback/plan_match.h"
 #include "playback/plan_mix.h"
 #include "playback/plan_process.h"
 #include "playback/plan_takes.h"
@@ -274,25 +275,6 @@ std::span<const std::uint32_t> inEdgesFrom(const Plan& from, const Node& old, Id
     return {first, last};
 }
 
-std::size_t matchInEdge(const Edge& edge, const Node& n, const Plan& from,
-                        const Node& old) SUPPLE_RT {
-    const auto rackIn = [](const Edge& e, const Node& at) SUPPLE_RT {
-        return e.rackIn < 0 || !at.rack ? Id{} : at.rack->inIds[static_cast<std::size_t>(e.rackIn)];
-    };
-    for (const std::uint32_t oi : inEdgesFrom(from, old, edge.fromId)) {
-        const Edge& previous = from.edges[oi];
-        if (edge.route != previous.route || edge.tap != previous.tap ||
-            edge.midi != previous.midi || (edge.stage >= 0) != (previous.stage >= 0) ||
-            rackIn(edge, n) != rackIn(previous, old))
-            continue;
-        if (edge.stage >= 0 && n.chain[static_cast<std::size_t>(edge.stage)].fx !=
-                                   old.chain[static_cast<std::size_t>(previous.stage)].fx)
-            continue;
-        return oi;
-    }
-    return kNoEdge;
-}
-
 void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT {
     for (Node& old : from.nodes) {
         if (!old.midiIn) continue;
@@ -372,16 +354,6 @@ bool carryDelay(Line& to, Line& from) SUPPLE_RT {
     return true;
 }
 
-// The first of `from` running the same plug-in as `st`; null when none does.
-template <class Chain>
-auto* samePlugin(Chain& from, const Stage& st) SUPPLE_RT {
-    const auto it = st.instance
-                        ? std::find_if(from.begin(), from.end(),
-                                       [&](const Stage& os) { return os.instance == st.instance; })
-                        : from.end();
-    return it == from.end() ? nullptr : &*it;
-}
-
 // A locate may still be waiting for pooled module ownership: that reset stays
 // through another plan adoption by this executor. And what its Mod Outs last
 // held, by module and input: a handover holds it.
@@ -408,32 +380,26 @@ void carryRack(RackNode& now, RackNode& was, double rate) SUPPLE_RT {
             }
 }
 
-// The modulation reaching a node: its routes' delays, and its mixer targets'
-// interpolation by object and parameter.
-void carryModulation(Plan& to, Node& n, Plan& from, Node& old) SUPPLE_RT {
+// The modulation reaching a node: its routes' delays, and its mixer targets' interpolation.
+void carryModulation(Plan& to, Node& n, const Plan& from) SUPPLE_RT {
     // How late in the song what a route reaches plays.
     const auto plays = [](const Plan& p, const ModEdge& me) SUPPLE_RT {
         return p.nodes[me.from].timelineShift + me.tap + me.delay.length;
     };
-    for (std::size_t mi : n.modIn) {
+    for (const std::size_t mi : n.modIn) {
         ModEdge& me = to.modEdges[mi];
-        for (std::size_t oi : old.modIn) {
-            ModEdge& was = from.modEdges[oi];
-            if (was.route != me.route) continue;
-            const std::int64_t later = plays(to, me) - plays(from, was);
-            if (later != 0 || !carryDelay(me.delay, was.delay)) me.delay.takeFrom(was.delay, later);
-            me.delay.last = was.delay.last;
-            break;
-        }
+        if (!me.was) continue;
+        ModDelay& was = me.was->delay;
+        const std::int64_t later = plays(to, me) - plays(from, *me.was);
+        if (later != 0 || !carryDelay(me.delay, was)) me.delay.takeFrom(was, later);
+        me.delay.last = was.last;
     }
-    for (Node::MixMod& mm : n.mixMods)
-        for (const Node::MixMod& was : old.mixMods)
-            if (was.object == mm.object && was.param == mm.param) {
-                mm.prev = was.prev;
-                mm.next = was.next;
-                mm.arrives = was.arrives;
-                break;
-            }
+    for (Node::MixMod& mm : n.mixMods) {
+        if (!mm.was) continue;
+        mm.prev = mm.was->prev;
+        mm.next = mm.was->next;
+        mm.arrives = mm.was->arrives;
+    }
 }
 
 // The curves of a strip or of an edge, each from its own in the plan before.
@@ -443,8 +409,10 @@ void carryCurves(T& now, const T& was) SUPPLE_RT {
     now.vcas.carry(was.vcas);
 }
 
-// The strip's own state: faders, polarity and mono, and the console's.
-void carryStrip(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT {
+// The strip's own state: faders, polarity and mono, and the console's. And that of its sends,
+// wherever they go.
+void carryStrip(Plan& to, Node& n) SUPPLE_RT {
+    const Node& old = *n.was;
     if (n.type != old.type) return;
     n.fader = old.fader;
     n.utility = old.utility;
@@ -453,19 +421,15 @@ void carryStrip(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT 
     n.keyFader = old.keyFader;
     n.decoder.carry(old.decoder, to.smoothFrames);
     carryCurves(n, old);
-    for (std::size_t ei : n.out)
-        for (std::size_t oi : old.out) {
-            Edge& e = to.edges[ei];
-            const Edge& oe = from.edges[oi];
-            if (e.route == oe.route && e.tap == oe.tap) {
-                carryCurves(e, oe);
-                e.linkFader = oe.linkFader;
-                if (e.encode != oe.encode) break;  // the other never ran
-                e.fader = oe.fader;
-                e.encoder.carry(oe.encoder, to.smoothFrames);
-                break;
-            }
-        }
+    for (const std::size_t ei : n.out) {
+        Edge& e = to.edges[ei];
+        if (!e.was) continue;
+        carryCurves(e, *e.was);
+        e.linkFader = e.was->linkFader;
+        if (e.encode != e.was->encode) continue;  // the other never ran
+        e.fader = e.was->fader;
+        e.encoder.carry(e.was->encoder, to.smoothFrames);
+    }
 }
 
 void carryHeldNotes(Node& n, const Node& old) SUPPLE_RT {
@@ -564,11 +528,14 @@ void carryResamplers(std::vector<OversampledChannel>& to,
     }
 }
 
-// Each stage of `chain` from the one that ran its plug-in.
-void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE_RT {
+// Each stage of `chain` from the one that ran its plug-in. One that ran in another chain starts
+// afresh: only what it was sent goes along, so that a route removed with the move still sends its
+// 0.
+void carryStages(std::vector<Stage>& chain) SUPPLE_RT {
     for (Stage& st : chain) {
-        Stage* const os = samePlugin(oldChain, st);
-        if (!os) continue;
+        if (st.elsewhere) carrySent(st, *st.elsewhere);
+        if (!st.instance || st.runs == Stage::Runs::Anew) continue;
+        Stage* const os = st.was;
         st.nextNoteId = os->nextNoteId;
         st.told = os->told;
         st.toldResets = os->toldResets;
@@ -604,14 +571,6 @@ void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE
     }
 }
 
-// What the plug-ins of `chain` were sent, from another chain that ran them:
-// an FX or a take moved there starts afresh otherwise, but a route removed
-// with the move still sends its 0.
-void carryMoved(std::vector<Stage>& chain, const std::vector<Stage>& oldChain) SUPPLE_RT {
-    for (Stage& st : chain)
-        if (const Stage* os = samePlugin(oldChain, st)) carrySent(st, *os);
-}
-
 // Whether an item with a chain of its own plays something else at the same place in the song. (A
 // split may round its own by a frame.)
 bool moved(const Node& n, const TakeChain& tc, const Node& old, const TakeChain& otc) SUPPLE_RT {
@@ -628,10 +587,11 @@ bool moved(const Node& n, const TakeChain& tc, const Node& old, const TakeChain&
 }
 
 // A take chain playing on keeps playing (no reset at the swap).
-void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc,
-               double rate) SUPPLE_RT {
+void carryTake(const Node& n, TakeChain& tc, double rate) SUPPLE_RT {
+    const Node& old = *n.was;
+    TakeChain& otc = *tc.was;
     tc.active = otc.active;
-    if (otc.active && !tc.clipChain) carryTakeChain(tc, otc, moved(n, tc, old, otc), rate);
+    if (otc.active && !tc.clipChain) carryTakeChain(tc, moved(n, tc, old, otc), rate);
     tc.held = otc.held;
     // An instrument that goes back hears its notes from elsewhere on, which is not another pass.
     if (otc.inputNext != INT64_MIN && tc.noteTarget >= 0 && otc.noteTarget >= 0) {
@@ -653,7 +613,7 @@ void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc,
     // And where a relaunch glides to its start from.
     std::copy_n(otc.inputSteps.begin(), std::min(tc.inputSteps.size(), otc.inputSteps.size()),
                 tc.inputSteps.begin());
-    carryStages(tc.chain, otc.chain);
+    carryStages(tc.chain);
     // The plug-in that heard its notes, if another does now. (It is told anew should they come
     // back.)
     const auto hears = [](const TakeChain& chain) SUPPLE_RT {
@@ -661,38 +621,20 @@ void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc,
                                     : &chain.chain[static_cast<std::size_t>(chain.noteTarget)];
     };
     for (Stage& st : tc.chain) {
-        const Stage* const was = samePlugin(otc.chain, st);
-        if (!was || &st == hears(tc)) continue;
-        const bool left = was == hears(otc);
-        st.letsGo = left || was->letsGo;
-        st.leaves = left ? otc.chasing.moved : was->leaves;
+        if (!st.instance || st.runs == Stage::Runs::Anew || &st == hears(tc)) continue;
+        const bool left = st.was == hears(otc);
+        st.letsGo = left || st.was->letsGo;
+        st.leaves = left ? otc.chasing.moved : st.was->leaves;
         if (left) st.told = nullptr;
     }
 }
 
-// The take chain of `node` that runs the take of `tc`; null: none.
-template <class Of>
-auto* chainOf(Of& node, const TakeChain& tc) SUPPLE_RT {
-    const auto it = std::find_if(node.takeChains.begin(), node.takeChains.end(),
-                                 [&](const TakeChain& x) { return x.take == tc.take; });
-    return it == node.takeChains.end() ? nullptr : &*it;
-}
-
-void carryTakes(Node& n, Plan& from, Node& old, NodeClass fromClass, double rate) SUPPLE_RT {
-    for (TakeChain& tc : n.takeChains) {
-        if (TakeChain* otc = chainOf(old, tc)) {
-            carryTake(n, tc, old, *otc, rate);
-            continue;
-        }
-        // Moved here from another track. Only modulated chains look, so the
-        // search stays short.
-        if (std::none_of(tc.chain.begin(), tc.chain.end(),
-                         [](const Stage& st) { return !st.mods.empty(); }))
-            continue;
-        for (Node& other : from.nodes)
-            if (&other != &old && inClass(fromClass, other.live))
-                if (const TakeChain* otc = chainOf(other, tc)) carryMoved(tc.chain, otc->chain);
-    }
+void carryTakes(Node& n, double rate) SUPPLE_RT {
+    for (TakeChain& tc : n.takeChains)
+        if (tc.was)
+            carryTake(n, tc, rate);
+        else
+            carryStages(tc.chain);
 }
 
 }  // namespace
@@ -714,15 +656,15 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
             to.stood[live ? 1 : 0] = from.stood[was ? 1 : 0];
             to.ran[live ? 1 : 0] = from.ran[was ? 1 : 0];
         }
+    matchPlans(from, to, toClass, fromClass);
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live)) continue;
-        // Only what this executor processed (the other one writes the rest).
-        Node* const counterpart = carriedNode(from, n, fromClass);
-        if (!counterpart) {
-            if (!findNode(from, n.id)) carryInEdges(to, n, from, nullptr, fromClass);
+        if (!n.was) {
+            if (!n.changesHands) carryInEdges(to, n, from, fromClass);
             continue;
         }
-        Node& old = *counterpart;
+        // Only what this executor processed (the other one writes the rest).
+        Node& old = *n.was;
         n.wasHeard = old.wasHeard;
         n.chasing.carry(old.chasing);
         n.postReached = old.postReached;
@@ -735,10 +677,10 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
             n.launch.now.fade = LaunchState::Fade::None;
         if (n.rack && old.rack) {
             carryRack(*n.rack, *old.rack, to.rate);
-            carryRackOuts(to, n, from, old);
+            carryRackOuts(to, n, from);
         }
-        carryModulation(to, n, from, old);
-        carryInEdges(to, n, from, &old, fromClass);
+        carryModulation(to, n, from);
+        carryInEdges(to, n, from, fromClass);
         n.itemTails = old.itemTails;
         if (n.cutsItems != old.cutsItems)
             for (CutTail& tail : n.itemTails) {
@@ -746,31 +688,27 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
                 tail.last = 0;  // a cut from now on ends what was heard of them further on
             }
         n.itemSteps = old.itemSteps;
-        carryStrip(to, n, from, old);
+        carryStrip(to, n);
         carryHeldNotes(n, old);
         // A rack's plug-in stages have no voices: their notes are their
         // modules', which the rack pool keeps.
-        carryStages(n.rackStages, old.rackStages);
-        carryStages(n.inputChain, old.inputChain);
+        carryStages(n.rackStages);
+        carryStages(n.inputChain);
         const auto beside = std::min(n.inputMoreDelay.size(), old.inputMoreDelay.size());
         for (std::size_t c = 0; c < beside; ++c)
             carryDelay(n.inputMoreDelay[c], old.inputMoreDelay[c]);
-        carryStages(n.chain, old.chain);
-        carryChainSteps(to, n, from, old);
-        carryMoved(n.inputChain, old.chain);
-        carryMoved(n.chain, old.inputChain);
-        carryTakes(n, from, old, fromClass, to.rate);
+        carryStages(n.chain);
+        carryChainSteps(to, n, from);
+        carryTakes(n, to.rate);
     }
     carryRackMidi(to, from, toClass, fromClass);
     carryOutputs(to, from, toClass, fromClass);
 }
 
-void carryPast(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
-               std::int64_t device) SUPPLE_RT {
+void carryPast(Plan& from, Plan& to, NodeClass toClass, std::int64_t device) SUPPLE_RT {
     for (Node& n : to.nodes) {
-        if (!inClass(toClass, n.live)) continue;
-        Node* const old = carriedNode(from, n, fromClass);
-        if (!old) continue;
+        Node* const old = n.was;
+        if (!inClass(toClass, n.live) || !old) continue;
         if (n.rack && old->rack) {
             for (NotesFeed& feed : n.rack->notes)
                 for (NotesFeed& was : old->rack->notes)
@@ -783,7 +721,7 @@ void carryPast(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
         n.past.carry(old->past, old->chasing,
                      [&](StreamPast& past) SUPPLE_RT { ownPast(from, *old, device, past); });
         for (TakeChain& tc : n.takeChains)
-            if (TakeChain* const was = chainOf(*old, tc);
+            if (TakeChain* const was = tc.was;
                 was && was->active && tc.noteTarget >= 0 && was->noteTarget >= 0)
                 tc.past.carry(was->past, was->chasing, [&](StreamPast& past) SUPPLE_RT {
                     takePast(from, *old, *was, device, past);

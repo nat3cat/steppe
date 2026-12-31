@@ -104,6 +104,16 @@ struct ChainStep {
 };
 
 struct Stage {
+    // In an adoption (matchPlans): the stage of the plan before that it goes on from, in the same
+    // chain; or, where its plug-in came from another chain, that one's.
+    Stage* was = nullptr;
+    const Stage* elsewhere = nullptr;
+    enum class Runs : std::uint8_t {
+        Anew,   // the plug-in was not in the chain; `was` had the same effect with another, or null
+        Again,  // it was, and has been restarted since
+        On,     // it still holds what is on its way through it, but is heard otherwise
+        Alike,  // and is heard as before
+    } runs = Runs::Anew;
     int rackMidiBase = -1;  // kRoutedNoteBase on a track's note target
     // The MIDI bus (ADR-0068): a note-output stage's ordinal among them
     // (-1: none), its first bus id, its held output notes, and whether it is

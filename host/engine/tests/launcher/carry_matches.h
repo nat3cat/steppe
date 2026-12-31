@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-// The carries' lookups (findNode, carriedNode, matchInEdge, matchSend) pair
-// exactly what pairwise scans would. The scans below are the reference.
+// An adoption's match (matchPlans) and the lookups beside it (findNode, matchSend) pair exactly
+// what pairwise scans would. The scans below are the reference.
 #include <cstdint>
 #include <initializer_list>
 #include <utility>
@@ -10,6 +10,7 @@
 #include "midi/track_midi.h"
 #include "playback/plan.h"
 #include "playback/plan_carry.h"
+#include "playback/plan_match.h"
 
 namespace supple::engine::carry_test {
 struct CarryMatches {
@@ -26,6 +27,8 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
     using detail::Node;
     for (const auto& [toClass, fromClass] :
          {std::pair{-1, -1}, std::pair{0, 0}, std::pair{1, 1}, std::pair{1, 0}}) {
+        detail::matchPlans(from, to, static_cast<NodeClass>(toClass),
+                           static_cast<NodeClass>(fromClass));
         for (Node& n : to.nodes) {
             if (toClass >= 0 && n.live != (toClass == 1)) continue;
             Node* scanned = nullptr;
@@ -34,12 +37,13 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
                     if (fromClass < 0 || old.live == (fromClass == 1)) scanned = &old;
                     break;
                 }
-            out.wrong += detail::carriedNode(from, n, static_cast<NodeClass>(fromClass)) != scanned;
+            out.wrong += n.was != scanned;
             if (!scanned) continue;
             ++out.nodes;
             out.live += toClass == 1;
             for (std::size_t ei : n.in) {
                 const Edge& edge = to.edges[ei];
+                const bool goesOn = edge.brings >= Edge::Brings::Otherwise;
                 std::size_t audio = detail::kNoEdge, send = detail::kNoEdge;
                 for (std::size_t oi : scanned->in) {
                     const Edge& previous = from.edges[oi];
@@ -56,9 +60,12 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
                     audio = oi;
                     break;
                 }
-                out.wrong += detail::matchInEdge(edge, n, from, *scanned) != audio;
                 out.edges += audio != detail::kNoEdge;
-                if (!edge.midi) continue;
+                if (!edge.midi) {
+                    out.wrong += goesOn != (audio != detail::kNoEdge) ||
+                                 (goesOn && edge.was != &from.edges[audio]);
+                    continue;
+                }
                 for (std::size_t oi : scanned->in)
                     if (detail::sameSend(to, edge, from, from.edges[oi])) {
                         send = oi;

@@ -547,6 +547,7 @@ struct LaunchUndos {
 // take gain, pan, fades and the take's envelopes there.
 struct TakeChain {
     Id item, take;
+    TakeChain* was = nullptr;  // in an adoption: the same take's on the node before (matchPlans)
     ItemLevel level;
     std::int64_t start = 0, end = 0;  // the item's span, track timeline (PDC-shifted)
     std::int64_t latency = 0;         // the chain's

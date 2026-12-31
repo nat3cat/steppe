@@ -183,6 +183,7 @@ supple_add_library(engine
     src/playback/plan.cpp
     src/playback/plan_compile.cpp
     src/playback/plan_events.cpp
+    src/playback/plan_match.cpp
     src/playback/plan_modulation.cpp
     src/playback/plan_notes.cpp
     src/playback/plan_prepare.cpp

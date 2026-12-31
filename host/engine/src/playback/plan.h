@@ -54,6 +54,16 @@ using model::Session;
 struct RackNode;  // rack_node.h
 
 struct Edge {
+    // In an adoption (matchPlans): the edge of the plan before that brought the same signal, by the
+    // same route from the same tap, and what becomes of it where this one goes.
+    Edge* was = nullptr;
+    enum class Brings : std::uint8_t {
+        Anew,       // nothing of it waits in `was`, if there is one
+        Elsewhere,  // it went somewhere else: what waits in its delays comes here now
+        Otherwise,  // it came here already, treated in another way
+        Alike,      // or in the same
+    } brings = Brings::Anew;
+    bool goesOn = false;      // the next plan brings it to the same place
     std::size_t from = 0;     // node index
     std::size_t to = 0;       // node index of the destination
     Id fromId{};              // the source node's id (indexForCarry)
@@ -150,7 +160,6 @@ struct Edge {
     std::array<RestartTail, 2> restartTails{};
     // LevelMark of a key route, whose level has no ramp of its own; 0: it has not played.
     std::uint64_t keyMark = 0;
-    bool goesOn = false;  // adoption: the new plan has it too
     // Channel pairs that touch a strip's auxiliary channels (0-based channels:
     // 0/1 the main pair): linear, at the route's level, mute and polarity, but
     // not panned. A source's auxiliary channel is read after its chain; a main
@@ -158,6 +167,8 @@ struct Edge {
     // route maps nothing between main pairs.
     struct AuxLink {
         int from = 0, to = 0;
+        AuxLink* was = nullptr;  // as Edge::was and goesOn
+        bool goesOn = false;
         MonoDelay delay;
         CutTail tail;  // where the edge cuts here
         RestartTail restart;
@@ -283,6 +294,10 @@ struct Node {
     bool postReached = false, postJoins = false;
 
     Id id;  // a track's, or a rack's (rk_*)
+    // In an adoption (matchPlans): the node of the plan before that it goes on from. Null: it is
+    // new, or `changesHands`: it was the other executor's.
+    Node* was = nullptr;
+    bool changesHands = false;
     // What edges that a new plan lacks last brought here, fading out: `gone` with the inputs of
     // each channel of the strip, before the decode for the pair of those that are encoded
     // (`goneEncoded`), and `goneIn` for each In module of a rack.
@@ -324,6 +339,7 @@ struct Node {
         std::vector<std::uint32_t> routes;  // Plan::modEdges indices, summed
         Id object{};                        // the track or route
         std::string param;                  // volume, pan, width
+        MixMod* was = nullptr;              // in an adoption: the same before (matchPlans)
         // The sum at the current grid interval's start and end: a route
         // delivers each value one interval early (`before` less 32), so the
         // end is known when the interval plays.

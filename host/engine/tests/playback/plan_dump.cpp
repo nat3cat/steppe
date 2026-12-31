@@ -226,11 +226,11 @@ void dumpEvents(Dump& d, std::string_view a, const std::vector<TimedEvent>& even
 }
 
 void dumpStage(Dump& d, std::string_view a, const Stage& st) {
-    [[maybe_unused]] const auto& [rackMidiBase, busPart, busMerge, busLive, dryThrough, told,
-                                  toldResets, toldActivations, reached, joins, hears, busBase,
-                                  busHeld, busControllers, instance, fx, lanes, returns,
-                                  laneModRoutes, laneSlot, mods, modRoutes, modEvents, modHeard,
-                                  modEpoch, modRunStart, modArrives, bypass, instrument,
+    [[maybe_unused]] const auto& [was, elsewhere, runs, rackMidiBase, busPart, busMerge, busLive,
+                                  dryThrough, told, toldResets, toldActivations, reached, joins,
+                                  hears, busBase, busHeld, busControllers, instance, fx, lanes,
+                                  returns, laneModRoutes, laneSlot, mods, modRoutes, modEvents,
+                                  modHeard, modEpoch, modRunStart, modArrives, bypass, instrument,
                                   autoBypassOnSilence, sleeping, processed, toldSong, songNext,
                                   slept, faultCleared, badInput, inputLatency, rateLive, wet,
                                   stageLevels, takenOut, latency, reported, activation, dry, out,
@@ -396,11 +396,11 @@ void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
 }
 
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
-    [[maybe_unused]] const auto& [item, take, level, start, end, latency, clip, events, inputNext,
-                                  chase, chasing, past, noteTarget, held, chain, volume, pan, mute,
-                                  buf, more, active, ends, asks, refused, clipChain, player, delay,
-                                  delayAt, inputPlayer, inputAnchor, inputUnanchored, inputSteps,
-                                  clipReader, clipWarm] = tc;
+    [[maybe_unused]] const auto& [item, take, was, level, start, end, latency, clip, events,
+                                  inputNext, chase, chasing, past, noteTarget, held, chain, volume,
+                                  pan, mute, buf, more, active, ends, asks, refused, clipChain,
+                                  player, delay, delayAt, inputPlayer, inputAnchor, inputUnanchored,
+                                  inputSteps, clipReader, clipWarm] = tc;
     d.put(a, "item", tc.item);
     d.put(a, "take", tc.take);
     d.put(a, "span", std::array{tc.start, tc.end});
@@ -582,29 +582,29 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   midiLiveBase, midiRoutedBase, midiLeft, midiTakeSources,
                                   midiEpoch, midiDropped, midiEventRate, midiBurst, midiWindow,
                                   midiReleaseTimeline, midiSends, hardwareMidiSource, past,
-                                  pastRoom, postReached, postJoins, id, gone, goneEncoded, goneIn,
-                                  recordedAs, inBySource, rack, rackOuts, rackIns, rackStages,
-                                  freeze, frozenAudio, auxCount, aux, in, sends, out, modIn,
-                                  mixMods, modVolume, modPan, modWidth, chain, inputChain,
-                                  recordInputs, recordRack, inputLatency, inputBuf, inputMore,
-                                  inputMoreDelay, latIn, latChain, timelineShift, sum, preFx,
-                                  preFader, post, postKey, preFxMore, rackInput, events, nextEvent,
-                                  chase, chasing, held, releaseHeld, releaseLive, releaseSong,
-                                  controls, ownControls, clips, beside, takeChains, players,
-                                  retiring, launch, launchUndos, launchLead, launchReturned,
-                                  skipLive, launchFadeFrames, arrangementGain, arrangementGains,
-                                  launchBuf, launchReaders, launchSpares, launchWarm, clipVoices,
-                                  clipWindow, postItems, itemShift, items, mix, silent, dropItems,
-                                  heard, wasHeard, chainEnd, inputEnd, printSteps, cutsItems,
-                                  itemTails, itemSteps, readsAnew, sounding, noteTarget, volumeDb,
-                                  pan, staticGain, panSettings, panCache, type, mute, master,
-                                  decodeInput, phaseInvert, mono, utility, soloSilenced, postKeyed,
-                                  postLinked, stageSlot, decoder, encoder, fader, keyEncoder,
-                                  keyFader, monitorInputs, tapeAuto, midiIn, liveHeld, live,
-                                  autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
-                                  autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
-                                  holdPanBoost, holdVolume, holdPan, vcas, postLink, played,
-                                  meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
+                                  pastRoom, postReached, postJoins, id, was, changesHands, gone,
+                                  goneEncoded, goneIn, recordedAs, inBySource, rack, rackOuts,
+                                  rackIns, rackStages, freeze, frozenAudio, auxCount, aux, in,
+                                  sends, out, modIn, mixMods, modVolume, modPan, modWidth, chain,
+                                  inputChain, recordInputs, recordRack, inputLatency, inputBuf,
+                                  inputMore, inputMoreDelay, latIn, latChain, timelineShift, sum,
+                                  preFx, preFader, post, postKey, preFxMore, rackInput, events,
+                                  nextEvent, chase, chasing, held, releaseHeld, releaseLive,
+                                  releaseSong, controls, ownControls, clips, beside, takeChains,
+                                  players, retiring, launch, launchUndos, launchLead,
+                                  launchReturned, skipLive, launchFadeFrames, arrangementGain,
+                                  arrangementGains, launchBuf, launchReaders, launchSpares,
+                                  launchWarm, clipVoices, clipWindow, postItems, itemShift, items,
+                                  mix, silent, dropItems, heard, wasHeard, chainEnd, inputEnd,
+                                  printSteps, cutsItems, itemTails, itemSteps, readsAnew, sounding,
+                                  noteTarget, volumeDb, pan, staticGain, panSettings, panCache,
+                                  type, mute, master, decodeInput, phaseInvert, mono, utility,
+                                  soloSilenced, postKeyed, postLinked, stageSlot, decoder, encoder,
+                                  fader, keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn,
+                                  liveHeld, live, autoVolume, autoPan, autoMute, autoWidth,
+                                  autoPanLeft, autoPanRight, autoPanBoost, holdWidth, holdPanLeft,
+                                  holdPanRight, holdPanBoost, holdVolume, holdPan, vcas, postLink,
+                                  played, meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);
@@ -757,7 +757,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
 
 // A modulation edge; its delay's contents are runtime state.
 void dumpModEdge(Dump& d, std::string_view a, const ModEdge& e) {
-    [[maybe_unused]] const auto& [route, from, to, fromId, toId, modOut, input, target, stage,
+    [[maybe_unused]] const auto& [route, was, from, to, fromId, toId, modOut, input, target, stage,
                                   inputStage, takeChain, takeStage, unplayed, clapId, viaLane,
                                   depth, enabled, inert, tap, delay, values] = e;
     d.put(a, "route", e.route);
@@ -780,14 +780,14 @@ void dumpModEdge(Dump& d, std::string_view a, const ModEdge& e) {
 }
 
 void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
-    [[maybe_unused]] const auto& [from, to, fromId, route, stage, tap, volumeDb, pan, staticGain,
-                                  source, panCache, mono, invert, mapped, map, autoVolume, autoPan,
-                                  autoMute, vcas, stripWidth, stripPanLeft, stripPanRight,
-                                  stripPanBoost, stripVolume, stripPan, stripMute, encode,
-                                  followPan, muted, holdVolume, holdPan, holdStripVolume,
-                                  holdStripPan, holdStripWidth, holdStripPanLeft, holdStripPanRight,
-                                  holdStripPanBoost, encoder, fader, encoded, delay, cutsHere,
-                                  tails, late, restartsHere, restartTails, keyMark, goesOn,
+    [[maybe_unused]] const auto& [was, brings, goesOn, from, to, fromId, route, stage, tap,
+                                  volumeDb, pan, staticGain, source, panCache, mono, invert, mapped,
+                                  map, autoVolume, autoPan, autoMute, vcas, stripWidth,
+                                  stripPanLeft, stripPanRight, stripPanBoost, stripVolume, stripPan,
+                                  stripMute, encode, followPan, muted, holdVolume, holdPan,
+                                  holdStripVolume, holdStripPan, holdStripWidth, holdStripPanLeft,
+                                  holdStripPanRight, holdStripPanBoost, encoder, fader, encoded,
+                                  delay, cutsHere, tails, late, restartsHere, restartTails, keyMark,
                                   auxLinks, auxOnly, auxTmp, linkGain, linkFader, rackIn, rackOut,
                                   rackLatency, rackSend, homeMute, homeSilenced, rackHome,
                                   modVolume, midi, rackNotes, midiNotes, midiFrom, midiTo,
@@ -833,7 +833,7 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
     d.put(a, "late", e.late);
     for (std::size_t i = 0; i < e.auxLinks.size(); ++i) {
         const Edge::AuxLink& l = e.auxLinks[i];
-        [[maybe_unused]] const auto& [lfrom, lto, ldelay, ltail, lrestart] = l;
+        [[maybe_unused]] const auto& [lfrom, lto, lwas, lgoesOn, ldelay, ltail, lrestart] = l;
         d.put(at(a, "aux", i), "link", std::array<std::int64_t, 3>{l.from, l.to, l.delay.length});
     }
     d.put(a, "auxOnly", e.auxOnly);

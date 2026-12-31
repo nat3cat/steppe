@@ -284,7 +284,7 @@ void crossEdges(Plan& p, Node& n, Goes goes, const Crossing& c) SUPPLE_RT {
         const bool own = inClass(c.cls, source.live);
         const bool goesOn = own ? c.of(source) == Goes::On : !c.ranHere(*old);
         if (joins && goesOn && ran && (own ? c.ranHere(*old) : goes == Goes::Afresh))
-            beginEdge(p, e, c.before, c.cls);
+            beginEdge(p, e, true);
         else if (!joins && !goesOn && (c.at.placed || c.ranHere(*old)))
             breakEdge(p, e, c.at.handedOver);
     }
@@ -295,7 +295,7 @@ void hearRinging(Plan& p, Node& n) SUPPLE_RT {
     if (!n.heard) return;
     for (const std::size_t ei : n.in)
         if (Edge& e = p.edges[ei]; !e.midi && !e.cutsHere && p.nodes[e.from].ringsOn())
-            beginEdge(p, e, nullptr, NodeClass::All);
+            beginEdge(p, e, false);
 }
 }  // namespace
 

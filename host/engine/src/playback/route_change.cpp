@@ -31,33 +31,10 @@ std::int64_t carryWaiting(Line& to, Line& from) SUPPLE_RT {
     return std::max<std::int64_t>(to.length - from.length, 0);
 }
 
-// The edge that brought `edge`'s signal somewhere else in `from`: a strip moved into another
-// folder, a send to another track. Null: none did.
-Edge* elsewhere(Plan& from, const Edge& edge, NodeClass fromClass) SUPPLE_RT {
-    const auto& index = from.edgesBySource;
-    const auto source = [&](std::uint32_t e) SUPPLE_RT { return from.edges[e].fromId; };
-    auto it = std::partition_point(index.begin(), index.end(), [&](std::uint32_t e) SUPPLE_RT {
-        return source(e) < edge.fromId;
-    });
-    for (; it != index.end() && source(*it) == edge.fromId; ++it) {
-        Edge& was = from.edges[*it];
-        if (!was.midi && was.route == edge.route && was.tap == edge.tap &&
-            was.encode == edge.encode && (was.stage >= 0) == (edge.stage >= 0) &&
-            inClass(fromClass, from.nodes[was.to].live))
-            return &was;
-    }
-    return nullptr;
-}
-
-// Whether the edge treats its source as its predecessor did. (Levels move on their own.)
-bool bringsAlike(const Edge& edge, const Edge& was) SUPPLE_RT {
-    return !(
-        edge.mono != was.mono || edge.invert != was.invert || edge.encode != was.encode ||
-        edge.auxOnly != was.auxOnly || edge.mapped != was.mapped ||
-        (edge.mapped && !std::equal(std::begin(edge.map), std::end(edge.map), std::begin(was.map),
-                                    [](const auto& a, const auto& b)
-                                        SUPPLE_RT { return a[0] == b[0] && a[1] == b[1]; })) ||
-        (edge.stage >= 0 && edge.muted != was.muted));
+// The edge whose delays `edge` goes on with, although it went somewhere else: a strip moved into
+// another folder, a send to another track. Null: there is none.
+Edge* elsewhere(const Edge& edge) SUPPLE_RT {
+    return edge.brings == Edge::Brings::Elsewhere ? edge.was : nullptr;
 }
 
 void restart(std::array<RestartTail, 2>& tails, double rate, std::int64_t silent) SUPPLE_RT {
@@ -86,9 +63,9 @@ FadingStep* placeOf(Node& n, const Node& old, const Edge& was, int channel, bool
     const auto in = [&](std::vector<FadingStep>& steps)
                         SUPPLE_RT { return c < steps.size() ? &steps[c] : nullptr; };
     if (was.stage >= 0) {
-        const Id fx = old.chain[static_cast<std::size_t>(was.stage)].fx;
+        const Stage* const keyed = &old.chain[static_cast<std::size_t>(was.stage)];
         const auto st = std::find_if(n.chain.begin(), n.chain.end(),
-                                     [&](const Stage& x) SUPPLE_RT { return x.fx == fx; });
+                                     [&](const Stage& x) SUPPLE_RT { return x.was == keyed; });
         return st == n.chain.end() ? nullptr : in(st->keyGone);
     }
     if (was.rackIn >= 0) {
@@ -120,7 +97,8 @@ void carrySteps(Steps& to, const Steps& from) SUPPLE_RT {
 
 }  // namespace
 
-void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass) SUPPLE_RT {
+void carryInEdges(Plan& to, Node& n, Plan& from, NodeClass fromClass) SUPPLE_RT {
+    const Node* const old = n.was;
     const bool ran = old ? from.ran[old->live ? 1 : 0]
                          : (inClass(fromClass, false) && from.ran[0]) ||
                                (inClass(fromClass, true) && from.ran[1]);
@@ -128,12 +106,10 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
         n.goneEncoded = old->goneEncoded;
         carrySteps(n.gone, old->gone);
         for (Stage& st : n.chain)
-            for (const Stage& was : old->chain)
-                if (was.fx == st.fx) carrySteps(st.keyGone, was.keyGone);
+            if (st.was) carrySteps(st.keyGone, st.was->keyGone);
         for (std::size_t i = 0; n.rack && old->rack && i < n.goneIn.size(); ++i)
             for (std::size_t k = 0; k < old->goneIn.size(); ++k)
                 if (old->rack->inIds[k] == n.rack->inIds[i]) n.goneIn[i] = old->goneIn[k];
-        for (const std::size_t ei : old->in) from.edges[ei].goesOn = false;
     }
     // What faded behind the old edge fades here, or the other way round. (Where nobody was heard
     // through the strip, it faded behind that, at the device, which knows what was last.)
@@ -147,15 +123,13 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
                               };
     for (const std::size_t ei : n.in) {
         Edge& edge = to.edges[ei];
-        const std::size_t oi = old ? matchInEdge(edge, n, from, *old) : kNoEdge;
-        if (oi == kNoEdge) {
+        if (edge.midi) continue;
+        if (edge.brings < Edge::Brings::Otherwise) {
             // (One from a strip that is new too starts with it.)
-            if (ran && !edge.midi) begin(to, edge, elsewhere(from, edge, fromClass));
+            if (ran) begin(to, edge, elsewhere(edge));
             continue;
         }
-        Edge& was = from.edges[oi];
-        was.goesOn = true;
-        if (edge.midi) continue;
+        Edge& was = *edge.was;
         edge.tails = was.tails;
         for (std::size_t c = 0; c < 2; ++c) {
             // (What the renderer brings fades by a clock of its own, CutFade.)
@@ -167,14 +141,11 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
         edge.keyMark = was.keyMark;
         const bool longer = edge.delay.length != was.delay.length;
         const std::int64_t silent = carryWaiting(edge.delay, was.delay);
-        const bool alike = bringsAlike(edge, was);
+        const bool alike = edge.brings == Edge::Brings::Alike;
         if (ran && (longer || !alike)) restart(edge.restartTails, to.rate, silent);
         for (Edge::AuxLink& link : edge.auxLinks) {
-            const auto before = std::find_if(was.auxLinks.begin(), was.auxLinks.end(),
-                                             [&](const Edge::AuxLink& x) SUPPLE_RT {
-                                                 return x.from == link.from && x.to == link.to;
-                                             });
-            if (before == was.auxLinks.end()) {
+            Edge::AuxLink* const before = link.was;
+            if (!before) {
                 if (ran) link.restart.restart(to.rate, true, link.delay.length);
                 continue;
             }
@@ -186,10 +157,7 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
             if (ran && (moves || !alike)) link.restart.restart(to.rate, true, gap);
         }
         for (const Edge::AuxLink& link : was.auxLinks)
-            if (ran && std::none_of(edge.auxLinks.begin(), edge.auxLinks.end(),
-                                    [&](const Edge::AuxLink& x) SUPPLE_RT {
-                                        return x.from == link.from && x.to == link.to;
-                                    }))
+            if (ran && !link.goesOn)
                 if (FadingStep* step = placeOf(n, *old, was, link.to, true))
                     step->add(link.restart.last, FadingStep::framesAt(to.rate));
     }
@@ -198,20 +166,8 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
         if (const Edge& was = from.edges[ei]; !was.goesOn && !was.midi) end(to, n, *old, was);
 }
 
-namespace {
-
-// Whether a plug-in goes on as it played.
-bool playsAlike(const Stage& a, const Stage& b) SUPPLE_RT {
-    return a.fx == b.fx && a.instance == b.instance && a.takenOut == b.takenOut &&
-           a.latency == b.latency && a.os == b.os && a.osPad == b.osPad &&
-           std::equal(a.inPin, a.inPin + 2, b.inPin) &&
-           std::equal(a.outPin, a.outPin + 2, b.outPin) && a.inMore == b.inMore &&
-           a.auxOutPin == b.auxOutPin && a.keyPins == b.keyPins;
-}
-
-}  // namespace
-
-void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT {
+void carryRackOuts(Plan& to, Node& n, const Plan& from) SUPPLE_RT {
+    const Node& old = *n.was;
     RackNode& now = *n.rack;
     const RackNode& was = *old.rack;
     const bool ran = from.ran[old.live ? 1 : 0];
@@ -227,21 +183,20 @@ void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_
         }
     // A plug-in that starts again is heard behind its latency, and what follows it in the patch
     // when that gets there.
-    for (PluginBinding& b : now.plugins)
+    for (PluginBinding& b : now.plugins) {
+        if (b.stage < 0) continue;
+        const Stage& st = n.rackStages[static_cast<std::size_t>(b.stage)];
         for (const PluginBinding& before : was.plugins) {
-            if (b.stage < 0 || before.stage < 0) continue;
-            const Stage& st = n.rackStages[static_cast<std::size_t>(b.stage)];
-            const Stage& other = old.rackStages[static_cast<std::size_t>(before.stage)];
-            if (st.fx != other.fx) continue;
+            if (!st.was || before.stage != st.was - old.rackStages.data()) continue;
             carrySteps(b.steps, before.steps);
-            if (ran && !playsAlike(st, other))
+            if (ran && st.runs != Stage::Runs::Alike)
                 for (RestartTail& tail : b.steps) tail.restart(to.rate, true, latencyNow(st));
-            break;
         }
+    }
 }
 
-void beginEdge(Plan& to, Edge& edge, Plan* from, NodeClass cls) SUPPLE_RT {
-    begin(to, edge, from ? elsewhere(*from, edge, cls) : nullptr);
+void beginEdge(Plan& to, Edge& edge, bool matched) SUPPLE_RT {
+    begin(to, edge, matched ? elsewhere(edge) : nullptr);
 }
 
 void breakEdge(Plan& p, Edge& edge, bool playsOn) SUPPLE_RT {
@@ -264,13 +219,13 @@ void breakEdge(Plan& p, Edge& edge, bool playsOn) SUPPLE_RT {
 
 namespace {
 
-// The unit of `was` that runs plug-ins of the one of `chain` in [first, end), by its first stage.
-std::size_t unitLike(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
-                     const std::vector<Stage>& was) SUPPLE_RT {
+// The first stage of the unit of `was` that the first of `chain` in [first, end) comes from of
+// those that are at least as `runs` says.
+std::size_t unitOf(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
+                   const std::vector<Stage>& was, Stage::Runs runs) SUPPLE_RT {
     for (std::size_t k = first; k < end; ++k)
-        for (std::size_t old = 0; old < was.size(); ++old)
-            if (was[old].fx == chain[k].fx)
-                return was[old].group < 0 ? old : static_cast<std::size_t>(was[old].group);
+        if (chain[k].was && chain[k].runs >= runs)
+            return unitStart(was, static_cast<std::size_t>(chain[k].was - was.data()) + 1);
     return kNone;
 }
 
@@ -307,14 +262,13 @@ auto& placeAt(Part& part, std::size_t k) SUPPLE_RT {
 // Where one of the unit [first, end) of `chain` waits longer for the others than in `was`, or no
 // longer, what it held when the plan came begins, or ends, by itself: `step` starts again there.
 void waitForUnit(ChainStep& step, const std::vector<Stage>& chain, std::size_t first,
-                 std::size_t end, const std::vector<Stage>& was) SUPPLE_RT {
+                 std::size_t end) SUPPLE_RT {
     const auto waits = [](const Stage& st) SUPPLE_RT {
         return st.branch.empty() ? 0 : st.branch.front().align.length;
     };
     for (std::size_t k = first; k < end; ++k)
-        for (const Stage& before : was)
-            if (before.fx == chain[k].fx && waits(before) != waits(chain[k]))
-                step.tail.restartIn(waits(chain[k]));
+        if (chain[k].was && waits(*chain[k].was) != waits(chain[k]))
+            step.tail.restartIn(waits(chain[k]));
 }
 
 // The step at a place of `to` is what came to the plug-in behind it last, less what now comes there
@@ -329,7 +283,8 @@ void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
     for (std::size_t k = 0;; k = unitEnd(to.stages, k)) {
         const bool ends = k == to.stages.size();
         const std::size_t end = ends ? k : unitEnd(to.stages, k);
-        const std::size_t at = ends ? from.stages.size() : unitLike(to.stages, k, end, from.stages);
+        const std::size_t at =
+            ends ? from.stages.size() : unitOf(to.stages, k, end, from.stages, Stage::Runs::Anew);
         auto& now = placeAt(to, k);
         const auto& comes = placeAt(from, fed);
         for (std::size_t c = 0; c < std::min(now.size(), comes.size()); ++c) {
@@ -343,7 +298,7 @@ void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
         for (ChainStep& step : now) {
             if (otherwise) {
                 step.tail.restart(rate, true, silent);
-                if (unit != kNone) waitForUnit(step, to.stages, unit, k, from.stages);
+                if (unit != kNone) waitForUnit(step, to.stages, unit, k);
             } else if (silent > 0) {
                 step.tail.length = FadingStep::framesAt(rate);
                 step.tail.restartIn(silent);
@@ -364,7 +319,8 @@ void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
         fed = unitEnd(from.stages, at);
         bool alike = fed - at == end - k;
         for (std::size_t i = 0; alike && i < end - k; ++i)
-            alike = playsAlike(to.stages[k + i], from.stages[at + i]) &&
+            alike = to.stages[k + i].was == &from.stages[at + i] &&
+                    to.stages[k + i].runs == Stage::Runs::Alike &&
                     !losesKey(to.stages[k + i], from.stages[at + i], plan, keys, at + i);
         if (alike) continue;
         otherwise = true;
@@ -375,7 +331,8 @@ void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
 
 }  // namespace
 
-void carryChainSteps(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT {
+void carryChainSteps(Plan& to, Node& n, const Plan& from) SUPPLE_RT {
+    const Node& old = *n.was;
     if (n.rack || !from.ran[old.live ? 1 : 0]) return;
     carrySteps(n.printSteps, old.printSteps);
     if (!n.frozenAudio != !old.frozenAudio)
@@ -389,20 +346,6 @@ void carryChainSteps(Plan& to, Node& n, const Plan& from, const Node& old) SUPPL
 }
 
 namespace {
-
-// Whether the plug-in of `was` plays on in `st`. (One that was taken out starts anew.)
-bool playsOn(const Stage& st, const Stage& was) SUPPLE_RT {
-    return st.fx == was.fx && st.instance == was.instance && !(was.takenOut && !st.takenOut);
-}
-
-// The first stage of the unit of `was` in which one of those of `chain` in [first, end) played.
-std::size_t playedIn(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
-                     const std::vector<Stage>& was) SUPPLE_RT {
-    for (std::size_t k = first; k < end; ++k)
-        for (std::size_t old = 0; old < was.size(); ++old)
-            if (playsOn(chain[k], was[old])) return unitStart(was, old + 1);
-    return kNone;
-}
 
 // Whether the unit at `at` has played at all: a plan can go before its first block, and what was
 // new in it is new in the next one too.
@@ -418,7 +361,8 @@ bool sameUnit(const std::vector<Stage>& chain, std::size_t first, std::size_t en
     if (unitEnd(was, at) - at != end - first) return false;
     for (std::size_t k = first; k < end; ++k) {
         const Stage &st = chain[k], &os = was[at + (k - first)];
-        if (!playsOn(st, os) || st.latency != os.latency || st.os != os.os || st.osPad != os.osPad)
+        if (st.was != &os || st.runs < Stage::Runs::On || st.latency != os.latency ||
+            st.os != os.os || st.osPad != os.osPad)
             return false;
     }
     return true;
@@ -428,25 +372,27 @@ bool sameUnit(const std::vector<Stage>& chain, std::size_t first, std::size_t en
 // or without it, would be worked on twice, or not at all.
 bool passes(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
             const std::vector<Stage>& was, std::size_t at) SUPPLE_RT {
-    for (std::size_t k = 0; k < chain.size(); ++k) {
-        if (k >= first && k < end) continue;
-        for (std::size_t old = 0; old < was.size(); ++old)
-            if (playsOn(chain[k], was[old]) && (k < first) != (old < at)) return true;
-    }
+    for (std::size_t k = 0; k < chain.size(); ++k)
+        if ((k < first || k >= end) && chain[k].runs >= Stage::Runs::On &&
+            (k < first) != (chain[k].was < &was[at]))
+            return true;
     return false;
 }
 
 }  // namespace
 
-void carryTakeChain(TakeChain& tc, const TakeChain& otc, bool moved, double rate) SUPPLE_RT {
+void carryTakeChain(TakeChain& tc, bool moved, double rate) SUPPLE_RT {
     using Enters = Stage::Enters;
+    using Runs = Stage::Runs;
+    const TakeChain& otc = *tc.was;
     auto& chain = tc.chain;
     const auto& was = otc.chain;
     // From the last one on. What comes behind it needs `needed` frames of what it plays before the
     // next block, which take it as many more as it holds back.
     std::int64_t needed = 0, behind = tc.latency;
     for (std::size_t end = chain.size(); end > 0;) {
-        const std::size_t first = unitStart(chain, end), at = playedIn(chain, first, end, was);
+        const std::size_t first = unitStart(chain, end),
+                          at = unitOf(chain, first, end, was, Runs::On);
         const std::int64_t most = needed + behind - chain[first].before;
         std::int64_t lacks = most;
         bool goesOn = false;
@@ -459,14 +405,10 @@ void carryTakeChain(TakeChain& tc, const TakeChain& otc, bool moved, double rate
             if (goesOn) lacks = next;
         }
         for (std::size_t k = first; k < end; ++k) {
-            const auto played =
-                std::find_if(was.begin(), was.end(), [&](const Stage& os) SUPPLE_RT {
-                    return playsOn(chain[k], os) && (os.lacks == 0 || os.enters != Enters::First);
-                });
+            const Stage* const os = chain[k].runs >= Runs::On ? chain[k].was : nullptr;
+            const bool played = os && (os->lacks == 0 || os->enters != Enters::First);
             chain[k].lacks = lacks;
-            chain[k].enters = goesOn                ? Enters::GoesOn
-                              : played != was.end() ? Enters::Again
-                                                    : Enters::First;
+            chain[k].enters = goesOn ? Enters::GoesOn : played ? Enters::Again : Enters::First;
         }
         needed = lacks;
         behind = chain[first].before;
@@ -478,7 +420,7 @@ void carryTakeChain(TakeChain& tc, const TakeChain& otc, bool moved, double rate
     bool otherwise = false;  // it is another sound
     for (std::size_t first = 0, end = 0; first < chain.size(); first = end) {
         end = unitEnd(chain, first);
-        const std::size_t at = playedIn(chain, first, end, was);
+        const std::size_t at = unitOf(chain, first, end, was, Runs::On);
         if (at == kNone || !hasPlayed(was, at)) {
             otherwise = true;
             continue;
@@ -490,7 +432,7 @@ void carryTakeChain(TakeChain& tc, const TakeChain& otc, bool moved, double rate
         fed = unitEnd(was, at);
         otherwise = !goesOn;
         for (std::size_t k = first; k < end && !otherwise; ++k)
-            otherwise = !playsAlike(chain[k], was[at + (k - first)]);
+            otherwise = chain[k].was != &was[at + (k - first)] || chain[k].runs != Runs::Alike;
     }
     tc.ends = otc.ends;
     if (otherwise || fed != was.size())

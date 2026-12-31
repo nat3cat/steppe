@@ -265,7 +265,7 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
         // (The live region has a place in the song once it plays its first block.)
         if (args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_) {
             detail::smoothItemChanges(*previous, *next, cls, cls, x.pos_);
-            detail::carryPast(*previous, *next, cls, cls, x.pos_);
+            detail::carryPast(*previous, *next, cls, x.pos_);
         }
         // A node moving into the live region: the callback may continue it
         // from the handoff, where this renderer stopped, with its voices,
@@ -275,7 +275,7 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
             detail::carryMix(*previous, *next, NodeClass::Live, NodeClass::Rendered);
             detail::smoothItemChanges(*previous, *next, NodeClass::Live, NodeClass::Rendered,
                                       x.pos_);
-            detail::carryPast(*previous, *next, NodeClass::Live, NodeClass::Rendered, x.pos_);
+            detail::carryPast(*previous, *next, NodeClass::Live, x.pos_);
         }
     }
     if (next && args.handsOff()) next->hand.state = next->hand.launches = offers;
