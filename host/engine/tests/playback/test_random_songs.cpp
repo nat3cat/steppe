@@ -50,6 +50,7 @@ struct Stretch {
     bool silent = false;                   // stopped
     // What an effect that rings still knows of before, a render from there doesn't.
     std::int64_t warm = 0;
+    std::uint64_t epoch = 0;  // the one that began there; 0 where none did
 };
 struct Heard {
     std::vector<std::vector<float>> out;
@@ -88,17 +89,17 @@ struct Player {
 // clip that plays once is over when the loop turns, and stays so when it is made to repeat, and a
 // start doesn't know that it did. And a clip that is launched while the song plays leaves the
 // controllers as the arrangement had them, where a start in the middle of it has only its own
-// (midi.md).
+// (midi.md). One that plays on over a stop goes by its phase (launcher.md): it has those of the
+// pass before, and one that is launched there has none.
 bool Player::startsAlike(const Stretch& played) const {
     const auto& session = song.heads[played.head];
     const bool looped = std::ranges::any_of(
         song.actions, [&](const Action& a) { return a.what == Action::Do::Loop && a.on; });
-    const bool controlled = played.warm && std::ranges::any_of(session.midi, [](const auto& m) {
-                                return !m.value->sequence.controls.empty();
-                            });
+    const bool controls = std::ranges::any_of(
+        session.midi, [](const auto& m) { return !m.value->sequence.controls.empty(); });
     return std::ranges::none_of(played.launches, [&](const LaunchLogEntry& entry) {
         if (entry.action == LaunchLogEntry::Action::Arrangement) return false;
-        if (controlled) return true;
+        if (controls && (played.warm || (played.epoch && entry.epoch != played.epoch))) return true;
         const auto once = [&](const model::Session& s) {
             const auto* mine = s.clips.find(entry.clip);
             return mine && mine->mode == model::ClipMode::Once;
@@ -437,6 +438,7 @@ Heard Player::play(const How& how) const {
                 stretch.song = began;
                 stretch.from = cycle * block - engine.playedStream(engine.meterClock().epoch);
                 stretch.launches = launches(true);
+                stretch.epoch = epoch;
             }
             stretch.from += engine.outputLatency();
             stretch.warm = fresh || !playing ? 0 : kWarm;
