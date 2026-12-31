@@ -313,7 +313,7 @@ void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
         }
         if (at == kNone) {
             to.stages[k].arrives = true;
-            silent += unitLatency(to.stages, k, end);
+            silent = unitLatency(to.stages, k, end);
             continue;
         }
         to.stages[k].arrives = from.stages[at].arrives;

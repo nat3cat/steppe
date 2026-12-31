@@ -418,10 +418,8 @@ TEST_CASE("pairs of boundaries: in the callback" * doctest::description("rt")) {
 
 TEST_CASE("pairs of boundaries: rendered ahead" * doctest::description("rt")) { checkPairs(true); }
 
-// The fade in front of the second effect comes out of it after its own latency as a step, and what
-// smooths behind it knows only of the latency of both (carryChain).
-TEST_CASE("two effects with latency that come at once make no click" * doctest::description("rt") *
-          doctest::should_fail()) {
+// (What is smoothed in front of the second comes out of it after its own latency, as a step.)
+TEST_CASE("two effects with latency that come at once make no click" * doctest::description("rt")) {
     Matrix matrix;
     const Song song = makeSong(matrix.file, true, false, false);
     Rig rig(false, matrix.media, song);
