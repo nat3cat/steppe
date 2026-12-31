@@ -232,7 +232,8 @@ holds. The seams fade as above.
 
 **Whether audio reads on is decided once** (`decideReads` in `playback/reads_on.h`), before anything is taken over: for
 each item, each one with effects of its own, the launched clip, a frozen track's print, and the converters behind
-them. What takes over converters, effects and launches goes by that.
+them. It is asked at the playhead: an item that loops and one that doesn't have the same audio until the file ends.
+What takes over converters, effects and launches goes by that.
 
 **Audio items change without a click.** Where an item, a take or a launched clip that sounds at the playhead is
 gone, new or another in the new plan, the step this leaves in the track is taken off over 3 ms, before the effects

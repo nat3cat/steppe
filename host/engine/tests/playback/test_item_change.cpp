@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "engine_test_access.h"
+#include "playback/plan.h"
 #include "playback/playing_rig.h"
 
 using namespace playing_rig;
@@ -373,6 +375,116 @@ TEST_CASE("an item that is made longer or shorter just before its end plays on a
             CHECK(least > 0.15);  // (it is .177 where nothing is edited)
             CHECK(step < 0.25 * 400 * std::numbers::pi / double(kSecond) + 0.25 * 2 * 1.6 / 144);
         }
+}
+
+TEST_CASE("an item plays on at its pitch if the one behind it loops from now on" *
+          doctest::description("rt")) {
+    // The converter has read on into the next item, and past the end of its file, where it was
+    // silent and no longer is.
+    const auto tone = [](double at) { return 0.25 * std::sin(400 * std::numbers::pi * at); };
+    for (const EngineOptions& options : kExecutors)
+        for (const double begins : {.98, 1.02, 1.06}) {  // the next one, in s
+            INFO("behind it from " << begins << " s on, anticipative " << options.anticipative
+                                   << ", workers " << options.workers);
+            Playing f;
+            f.run("track.add", "{}");
+            f.add("tr_1", 0, tone, "whole.wav");
+            f.run("item.set", json::Value::object({{"item", "it_1"}, {"length", begins * 2}}));
+            f.add("tr_1", begins * 2, tone, "whole.wav");
+            f.run("take.set", R"({"take": "tk_2", "start_offset": 7.99})");
+            f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": true})");
+            f.play(options);
+            f.to(kSecond);
+            f.run("item.set", R"({"item": "it_2", "loop": true})");
+            f.settle();
+            f.to(kSecond * 7 / 4);
+            const auto out = f.stop();
+            double least = 1;
+            for (std::int64_t from = kSecond / 2; from + 480 <= kSecond * 7 / 4; from += 120) {
+                double sum = 0;  // of two of its waves
+                for (std::int64_t i = from; i < from + 480; ++i)
+                    sum += double(out[std::size_t(i)]) * double(out[std::size_t(i)]);
+                least = std::min(least, std::sqrt(sum / 480));
+            }
+            CHECK(least > 0.15);  // (it is .177 where nothing is edited)
+        }
+}
+
+TEST_CASE("an item that loops from now on, or no longer, makes no step where its file has ended" *
+          doctest::description("rt")) {
+    const auto level = [](double) { return .25; };
+    enum { Plain, Plugins, Late } way = Plain;
+    SUBCASE("as it is") {}
+    SUBCASE("through its own plug-ins") { way = Plugins; }
+    SUBCASE("through a plug-in of its own that is late") { way = Late; }
+    for (const EngineOptions& options : kExecutors)
+        for (const char* const playrate : {"", R"({"rate": 0.8, "preserve_pitch": false})",
+                                           R"({"rate": 0.8, "preserve_pitch": true})"})
+            for (const bool loops : {false, true}) {
+                INFO("playrate " << std::string(playrate) << (loops ? ", no longer" : ", now")
+                                 << ", anticipative " << options.anticipative << ", workers "
+                                 << options.workers);
+                Playing f;
+                f.run("track.add", "{}");
+                f.add("tr_1", 0, level, "level.wav");
+                // Its file ends after half a second.
+                f.run("take.set", R"({"take": "tk_1", "start_offset": 7.5})");
+                f.run("item.set", json::Value::object({{"item", "it_1"}, {"loop", loops}}));
+                if (way != Plain) f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain"})");
+                if (way == Late)
+                    f.run("fx.patch.merge",
+                          R"({"fx": "fx_1", "patch": {"params": {"latency": "short"}}})");
+                if (*playrate) f.run("transport.playrate.set", playrate);
+                f.play(options);
+                f.to(kSecond);
+                f.run("item.set", json::Value::object({{"item", "it_1"}, {"loop", !loops}}));
+                f.settle();
+                f.to(kSecond * 7 / 4);
+                const auto out = f.stop();
+                const double before = loops ? .25 : 0;
+                // (A stretch of what doesn't move wavers.)
+                CHECK(std::fabs(double(out[std::size_t(kSecond - 1)]) - before) < .05);
+                CHECK(std::fabs(double(out[std::size_t(kSecond * 7 / 4 - 1)]) - (.25 - before)) <
+                      .05);
+                float step = 0;
+                for (std::size_t i = kSecond - 1000; i < kSecond * 7 / 4; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 0.25 * 1.6 / 144);
+            }
+}
+
+TEST_CASE("an item made longer when a late plug-in has heard its end already has no gap there" *
+          doctest::description("rt")) {
+    for (const char* const playrate : {"", R"({"rate": 0.8, "preserve_pitch": false})"}) {
+        INFO("playrate " << std::string(playrate));
+        Playing f;
+        f.run("track.add", "{}");
+        f.add("tr_1", 0);
+        f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain",
+                            "patch": {"params": {"latency": "short"}}})");
+        if (*playrate) f.run("transport.playrate.set", playrate);
+        const double rate = *playrate ? .8 : 1;
+        f.play({.anticipative = false, .workers = 0});
+        // The plug-in is 64 frames ahead. Where the plan comes in is told by its end.
+        f.to(kSecond / 2);
+        const auto ends = [&](std::int64_t frame) {
+            f.run("item.set",
+                  json::Value::object(
+                      {{"item", "it_1"}, {"length", double(frame) / kSecond * 2 * rate}}));
+            f.settle();
+        };
+        ends(kSecond * 2);
+        const auto lead = EngineTestAccess::latestPlan(*f.app->engine()).hand.at - kSecond / 2;
+        ends(kSecond + std::max<std::int64_t>(lead, 0) + 32);
+        f.to(kSecond);
+        ends(kSecond * 4);
+        f.to(kSecond * 3 / 2);
+        const auto out = f.stop();
+        float step = 0;
+        for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+            step = std::max(step, std::fabs(out[i] - out[i - 1]));
+        CHECK(step < 0.25 * 1.6 / 144);
+    }
 }
 
 TEST_CASE("an edit that leaves the audio under the playhead alone is not heard" *

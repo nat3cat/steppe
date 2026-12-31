@@ -18,14 +18,35 @@
 namespace supple::engine::detail {
 namespace {
 
-// Where in the song an item begins, and where the first frame of its audio would lie.
+// Where in the song an item begins and ends, and where the first frame of its audio would lie.
 std::int64_t startOf(const Clip& clip) SUPPLE_RT { return clip.start - clip.deviceShift; }
+std::int64_t endOf(const Clip& clip) SUPPLE_RT { return startOf(clip) + clip.length; }
 std::int64_t originOf(const Clip& clip) SUPPLE_RT { return startOf(clip) - clip.offset; }
 
-// Whether two items have the same audio at the same place in the song, wherever each of them
-// begins and ends. (A split may round its own by a frame, and what loops begin with another pass.)
+// From where to where in the song an item has audio: one that doesn't loop may begin before that,
+// and end after it.
+struct Audible {
+    std::int64_t from, to;
+};
+Audible audibleOf(const Clip& clip) SUPPLE_RT {
+    const std::int64_t from = startOf(clip), to = std::max(from, endOf(clip));
+    const std::int64_t frames = clip.data ? clip.data->frames() : 0;
+    if (clip.loop && frames > 0) return {from, to};
+    const std::int64_t origin = originOf(clip);
+    return {std::clamp(origin, from, to),
+            std::clamp(origin + std::min(frames, clip.end), from, to)};
+}
+
+// Whether an item has audio where the song is at `song`, and had some before: what begins or ends
+// just there does so in any plan.
+bool hasAudio(const Clip& clip, double song) SUPPLE_RT {
+    const Audible audible = audibleOf(clip);
+    return song - double(audible.from) >= 1 && song < double(audible.to);
+}
+
+// Whether the audio of two items is the same, and lies at the same place in the song, wherever each
+// of them has it. (A split may round its own by a frame, and what loops begin with another pass.)
 bool samePlace(const Clip& a, const Clip& b) SUPPLE_RT {
-    if (!a.data || !b.data) return !a.data && !b.data && a.take == b.take;
     if (!sameAudio(a.data, b.data)) return false;
     std::int64_t away = std::abs(originOf(a) - originOf(b));
     if (const std::int64_t frames = a.data->frames(); (a.loop || b.loop) && frames > 0) {
@@ -35,15 +56,25 @@ bool samePlace(const Clip& a, const Clip& b) SUPPLE_RT {
     return away <= 1;
 }
 
+// Where the song is as `p` plays its sample `at`, which may be behind the transport or ahead of it.
+double songAt(const Plan& p, bool live, std::int64_t at) SUPPLE_RT {
+    return p.rateEnabled ? p.timelines[live ? 1 : 0]->position(at) : double(p.fold(live).song(at));
+}
+
 const Clip* clipOf(const Node& n, const TakeChain& tc) SUPPLE_RT {
     return tc.clip < 0 ? nullptr : &n.clips[static_cast<std::size_t>(tc.clip)];
 }
 
-// Whether something else comes to an item's chain than did to that of the same take.
-bool moved(const Node& n, const TakeChain& tc, const Node& old, const TakeChain& otc) SUPPLE_RT {
-    const Clip *now = clipOf(n, tc), *was = clipOf(old, otc);
-    if (now && was) return now->mode != was->mode || !samePlace(*now, *was);
-    return now || was || std::abs(tc.start - n.itemShift - (otc.start - old.itemShift)) > 1;
+// Whether something else comes to an item's chain than did to that of the same take, whose input is
+// at `song`.
+bool moved(const Node& n, const TakeChain& tc, const Node& old, const TakeChain& otc,
+           double song) SUPPLE_RT {
+    const Clip *const now = clipOf(n, tc), *const was = clipOf(old, otc);
+    if (!now || !was)
+        return now || was || std::abs(tc.start - n.itemShift - (otc.start - old.itemShift)) > 1;
+    const bool heard = hasAudio(*now, song);
+    return heard != hasAudio(*was, song) ||
+           (heard && (now->mode != was->mode || !samePlace(*now, *was)));
 }
 
 // The first of `in` that `is`, from the one at `at` on and round; null: none. `at` stays there: two
@@ -59,40 +90,46 @@ T* findNext(std::span<T> in, std::size_t& at, Is&& is) SUPPLE_RT {
 
 // --- converters ---------------------------------------------------------------------------
 
-// The item of the row that `clip` is in which has the song's frame `at`, null where none has, and
-// where that is over.
+// The item of the row that `clip` is in which has audio at the song's frame `at`, null where none
+// has, and up to where that holds.
 struct RowPart {
     const Clip* clip;
     double until;
 };
 RowPart partAt(const Clip* clip, double at) SUPPLE_RT {
-    const auto begins = [](const Clip& c) SUPPLE_RT { return double(startOf(c)); };
-    const auto ends = [](const Clip& c) SUPPLE_RT { return double(startOf(c) + c.length); };
-    while (at < begins(*clip) && clip->before) clip = clip->before;
-    while (at >= ends(*clip) && clip->after) clip = clip->after;
-    if (at < begins(*clip)) return {nullptr, begins(*clip)};
-    if (at >= ends(*clip)) return {nullptr, std::numeric_limits<double>::infinity()};
-    return {clip, ends(*clip)};
+    while (at < double(startOf(*clip)) && clip->before) clip = clip->before;
+    while (at >= double(endOf(*clip)) && clip->after) clip = clip->after;
+    const Audible audible = audibleOf(*clip);
+    if (at < double(audible.from)) return {nullptr, double(audible.from)};
+    if (at < double(audible.to)) return {clip, double(audible.to)};
+    if (at < double(endOf(*clip))) return {nullptr, double(endOf(*clip))};
+    return {nullptr, std::numeric_limits<double>::infinity()};
 }
 
-// Whether the rows of two items have the same audio in this part of the song.
+// Whether the rows of two items have the same audio in this part of the song. (Where a file ends
+// may be rounded by a frame, as samePlace.)
 bool soundAlike(const Clip& a, const Clip& b, double from, double to) SUPPLE_RT {
     while (from < to) {
         const RowPart x = partAt(&a, from), y = partAt(&b, from);
-        if (!x.clip != !y.clip || (x.clip && !samePlace(*x.clip, *y.clip))) return false;
-        from = std::min(x.until, y.until);
+        const double until = std::min(x.until, y.until);
+        if (x.clip && y.clip ? !samePlace(*x.clip, *y.clip)
+                             : (x.clip || y.clip) && std::min(until, to) - from > 1)
+            return false;
+        from = until;
     }
     return true;
 }
 
-// Whether the converter that plays `was` can go on with `clip` where the song is at `now`. One that
-// keeps the pitch has read some way ahead, and what it has heard there has to be what `clip` and
-// what lies against it have. (Its place counts on through the passes of a loop.)
+// Whether the converter that plays `was` can go on with `clip` from the device's frame `device` on.
+// One that keeps the pitch has read some way ahead, another has a quantum and heard a little around
+// it, and what they have there has to be what `clip` and what lies against it have. (The place
+// counts on through the passes of a loop.)
 bool readsOn(const Clip& clip, const Clip& was, const PlayrateTimeline& clock,
-             double now) SUPPLE_RT {
+             std::int64_t device) SUPPLE_RT {
     const RateClipState& state = *was.reader->rateState;
-    if (!state.preserve || !state.primed) return true;
-    const double read = state.stretch->inputPosition();
+    const double now = clock.phase(device), read = state.preserve
+                                                       ? state.stretch->inputPosition()
+                                                       : clock.phase(device + 2 * kRateQuantum);
     const std::int64_t first = clock.cycle(now), last = clock.cycle(read);
     for (std::int64_t pass = first; pass <= last; ++pass) {
         const double begun = double(pass) * clock.cycleLength();
@@ -123,15 +160,14 @@ void decideConverters(const Plan& from, const Plan& to, Node& old, Node& n,
         std::int32_t& converter = n.reads.converters[indexOf(n, clip.reader)];
         if (converter >= 0) continue;
         const Clip* const was = findNext(std::span<const Clip>(old.clips), at, [&](const Clip& x) {
-            if (handedOn[indexOf(old, x.reader)] || !samePlace(clip, x) || clip.loop != x.loop ||
+            if (handedOn[indexOf(old, x.reader)] || !samePlace(clip, x) ||
                 old.leadOf(x) != n.leadOf(clip) ||
                 (to.rateControlsChanged ? !clip.reader->rateState->previous
                                         : clip.recorded != x.recorded))
                 return false;
-            if (pos == INT64_MIN) return true;
             const std::pair<const Clip*, const Clip*> rows{clip.reader, x.reader};
             if (rows == apart) return false;
-            if (readsOn(clip, x, clock, clock.phase(pos + n.leadOf(clip)))) return true;
+            if (readsOn(clip, x, clock, pos + n.leadOf(clip))) return true;
             apart = rows;
             return false;
         });
@@ -167,45 +203,36 @@ bool same(const SoundingItem& a, const SoundingItem& b) SUPPLE_RT {
 
 using Sounding = std::span<SoundingItem>;
 
-// Whether `clip` has audio `at` samples into its item, and had some before.
-bool hasAudio(const Clip& clip, double at) SUPPLE_RT {
-    const double frame = double(clip.offset) + at;
-    return !clip.data->empty() &&
-           (clip.loop || (frame >= 1 && frame < double(clip.data->frames())));
-}
-
 // The items of a track that sound where `from`, which plays, has the song at `pos` for that class,
-// and did before: what begins or ends just there does so in any plan.
+// and did before.
 Sounding collect(Node& n, const Plan& from, bool live, std::int64_t pos) SUPPLE_RT {
     const std::int64_t shift = n.itemShift;
-    const double song = from.rateEnabled ? from.timelines[live ? 1 : 0]->position(pos - shift)
-                                         : double(from.fold(live).behind(pos - shift));
+    const double song = songAt(from, live, pos - shift);
     std::size_t count = 0;
     const auto add = [&](const SoundingItem& item, double gain) SUPPLE_RT {
-        if (gain == 0 || (item.left == 0 && item.right == 0)) return;
+        if (gain == 0 || (item.left == 0 && item.right == 0) || (!item.audio && !item.chain))
+            return;
         SoundingItem& to = n.reads.sounding[count++] = item;
         to.left *= gain;
         to.right *= gain;
     };
-    const auto sounds = [](double at, std::int64_t length)
-                            SUPPLE_RT { return at >= 1 && at < double(length); };
     const double silenced = n.silent.gainAt(song);
     for (const Clip& c : n.clips) {
-        const double at = song - double(startOf(c));
-        if (c.takeChain >= 0 || !sounds(at, c.length) || !hasAudio(c, at)) continue;
+        if (c.takeChain >= 0 || !hasAudio(c, song)) continue;
         add({&c, nullptr, c.level.gainL, c.level.gainR},
-            silenced * c.level.fadeAt(at, double(c.length)));
+            silenced * c.level.fadeAt(song - double(startOf(c)), double(c.length)));
     }
     for (const TakeChain& tc : n.takeChains) {
-        const double at = song - double(tc.start - shift);
-        // (Past its audio its plug-ins may ring on.)
-        if (tc.clipChain || !sounds(at, tc.end - tc.start)) continue;
-        double gain = silenced * tc.level.fadeAt(at, double(tc.end - tc.start));
+        const double at = song - double(tc.start - shift), length = double(tc.end - tc.start);
+        if (tc.clipChain || at < 1 || at >= length) continue;
+        double gain = silenced * tc.level.fadeAt(at, length);
         if (tc.volume.active()) gain *= dbToGain(tc.volume.atSong(song));
         if (tc.mute.active() && tc.mute.atSong(song) >= .5) gain = 0;
         const auto [left, right] = balanceSides(tc.pan.active() ? tc.pan.atSong(song) / 100 : 0);
-        add({clipOf(n, tc), tc.chain.empty() ? nullptr : &tc.chain, tc.level.gainL * left,
-             tc.level.gainR * right},
+        // (Where it has no audio, its plug-ins may ring on.)
+        const Clip* const clip = clipOf(n, tc);
+        add({clip && hasAudio(*clip, song) ? clip : nullptr, tc.chain.empty() ? nullptr : &tc.chain,
+             tc.level.gainL * left, tc.level.gainR * right},
             gain);
     }
     return Sounding(n.reads.sounding).first(count);
@@ -293,10 +320,15 @@ void decideReads(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
         Node* const old = n.was;
         if (old) {
             reads.launch = launchIn(from, *old, to, n, reads.returned);
+            reads.clock = clock;
+        }
+        // (While the song stands nothing is read. Where it plays on, all of this begins anew.)
+        if (old && pos != INT64_MIN) {
             for (std::size_t i = 0; i < n.takeChains.size(); ++i)
                 if (const TakeChain& tc = n.takeChains[i]; tc.was)
-                    reads.chainMoved[i] = moved(n, tc, *old, *tc.was);
-            reads.clock = clock;
+                    reads.chainMoved[i] =
+                        moved(n, tc, *old, *tc.was,
+                              songAt(from, old->live, pos - old->inputShift(*tc.was)));
             if (clock) decideConverters(from, to, *old, n, pos);
         }
         if (!steps || n.rack) continue;
