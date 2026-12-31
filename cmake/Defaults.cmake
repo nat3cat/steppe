@@ -150,7 +150,7 @@ function(supple_target_defaults target)
     # AppleClang diagnoses existing nonblocking signatures without explicit
     # noexcept. Keep their types and RT annotations; suppress only this
     # signature advisory, not function-effect checks or other warnings.
-    target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-perf-constraint-implies-noexcept>)
+    target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-Wno-perf-constraint-implies-noexcept>)
   endif()
   if(_supple_frame_pointer_flags)
     target_compile_options(${target} PRIVATE ${_supple_frame_pointer_flags})
