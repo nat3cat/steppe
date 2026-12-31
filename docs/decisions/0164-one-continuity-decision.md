@@ -7,7 +7,7 @@ The contract is [realtime](../specs/realtime.md#what-goes-on-and-what-begins-afr
 
 While the song plays, a plan, a seek, a stop, a start or an armed track can come between any two frames, and
 several of them at the same one. At each such boundary, each thing that sounds either goes on or begins
-afresh. That is decided in one place, before anything is changed:
+afresh. That is decided in one place, from facts that no step on the way there changes:
 
 - **What becomes of a node** is one pure function of a few facts (`playback/continuity.h`): it goes on, it
   rings on (someone is heard through it, and only the song's part ends), or it begins afresh. All executors ask

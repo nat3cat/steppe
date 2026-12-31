@@ -353,7 +353,8 @@ doesn't shape a click. They click on the song's beats as they are heard, as late
 compensation](engine.md#latency-compensation) makes the song, so what is played to them is recorded on the beat.
 
 **A count-in** is part of the play request. Playing already begins with it, although the position holds: the
-transport says `playing` in every executor, `play` during the count changes nothing, and a pause ends it.
+transport says `playing` in every executor, `play` during the count changes nothing, and a pause ends it. The
+renderer goes on ahead of the count, so an edit made meanwhile is heard after it, from where the renderer was.
 
 ## Waiting for the audio thread
 
