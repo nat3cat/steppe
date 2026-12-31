@@ -73,8 +73,7 @@ TEST_CASE("FX drags survive model refresh and separate drags have separate undo 
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Drag");
-    auto added =
-        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}}));
+    auto added = f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Rill")}}));
     REQUIRE(added);
     REQUIRE(f.fx->open(track));
     REQUIRE(f.fx->chain().size() == 1);
@@ -107,6 +106,7 @@ TEST_CASE("FX drags survive model refresh and separate drags have separate undo 
     CHECK(f.app->head().fx.find(effect)->wet > 90);
     f.fx->select(effect);
     f.fx->showParamsTab();
+    f.paramSlider("gain");
     drag("fx.param.gain", true);
     drag("fx.param.gain", false);
     REQUIRE(f.run("track.remove", f.args({{"track", track.str()}})));
@@ -114,15 +114,15 @@ TEST_CASE("FX drags survive model refresh and separate drags have separate undo 
     CHECK_FALSE(f.uiRoot().find("fx.param.gain"));
 }
 
-// Sundew and Sorrel both have "attack" (to 250 ms and to 50 ms), so a write
+// Undertow and Cirrus both have "output" (to 24 dB and to 18 dB), so a write
 // meant for one is taken by the other.
 TEST_CASE("replacing an FX plug-in ends a parameter drag without writing to the new one") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Drag");
-    const auto effect = f.addFx(track, "Sundew");
+    const auto effect = f.addFx(track, "Undertow");
     REQUIRE(
-        f.run("modulate", f.args({{"target", f.args({{"fx", effect.str()}, {"param", "attack"}})},
+        f.run("modulate", f.args({{"target", f.args({{"fx", effect.str()}, {"param", "output"}})},
                                   {"source", "lfo"}})));
     const auto route = f.app->head().modulations.begin()->id;
     REQUIRE(f.fx->open(track));
@@ -132,10 +132,10 @@ TEST_CASE("replacing an FX plug-in ends a parameter drag without writing to the 
     auto send = [&](ui::PointerEvent::Type type, ui::Point at) {
         f.uiRoot().pointer({type, at, 1});
     };
-    // Presses attack's slider (or its modulation bar), runs `change`, then
+    // Presses output's slider (or its modulation bar), runs `change`, then
     // moves and releases: nothing may reach the model after the change.
     auto interrupted = [&](bool depth, bool sync, const std::function<void()>& change) {
-        auto* slider = f.paramSlider("attack");
+        auto* slider = f.paramSlider("output");
         REQUIRE(slider->modulation());
         const auto b = slider->bounds();
         const bool left = slider->value() > 0.5;  // the bar's end away from the cap
@@ -162,18 +162,18 @@ TEST_CASE("replacing an FX plug-in ends a parameter drag without writing to the 
     for (const bool sync : {true, false})
         for (const bool depth : {false, true}) {
             INFO("sync " << sync << ", depth " << depth);
-            REQUIRE(title() == "Sundew");
-            interrupted(depth, sync, [&] { f.replacePlugin(effect, "Sorrel"); });
-            CHECK(title() == "Sorrel");
+            REQUIRE(title() == "Undertow");
+            interrupted(depth, sync, [&] { f.replacePlugin(effect, "Cirrus"); });
+            CHECK(title() == "Cirrus");
             interrupted(depth, sync, [&] { REQUIRE(f.app->history().undo()); });
-            CHECK(title() == "Sundew");
+            CHECK(title() == "Undertow");
         }
     CHECK(f.app->head().modulations.find(route)->depth == doctest::Approx(0.25));
 
     // The rebuilt slider drags the new plug-in.
-    f.replacePlugin(effect, "Sorrel");
+    f.replacePlugin(effect, "Cirrus");
     f.fx->syncProject();
-    auto* slider = f.paramSlider("attack");
+    auto* slider = f.paramSlider("output");
     const auto b = slider->bounds();
     const float y = b.y + b.h / 2 - 3;
     const auto history = f.historyCount();
@@ -187,18 +187,18 @@ TEST_CASE("replacing another FX plug-in leaves a parameter drag and its menu alo
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Pair");
-    const auto effect = f.addFx(track, "Sundew"), other = f.addFx(track, "Hickory");
+    const auto effect = f.addFx(track, "Undertow"), other = f.addFx(track, "Rill");
     REQUIRE(f.fx->open(track));
     f.fx->select(effect);
     f.fx->showParamsTab();
-    auto* slider = f.paramSlider("attack");
+    auto* slider = f.paramSlider("output");
     const auto b = slider->bounds();
     const float y = b.y + b.h / 2;
     f.uiRoot().pointer({ui::PointerEvent::Type::Down, {b.x + 20, y}, 1});
-    f.replacePlugin(other, "Yarrow");
+    f.replacePlugin(other, "Cirrus");
     f.fx->syncProject();
     f.fx->tick();
-    REQUIRE(f.uiRoot().find("fx.param.attack") == slider);
+    REQUIRE(f.uiRoot().find("fx.param.output") == slider);
     CHECK(slider->dragging());
     const auto version = f.app->head().version;
     f.uiRoot().pointer({ui::PointerEvent::Type::Move, {b.x + 120, y}, 1});
@@ -206,14 +206,14 @@ TEST_CASE("replacing another FX plug-in leaves a parameter drag and its menu alo
     f.uiRoot().pointer({ui::PointerEvent::Type::Up, {b.x + 120, y}, 1});
     f.fx->tick();
 
-    const auto at = f.paramSlider("attack")->bounds();
+    const auto at = f.paramSlider("output")->bounds();
     f.uiRoot().pointer({ui::PointerEvent::Type::Down, {at.x + 20, at.y + at.h / 2}, 3});
     f.uiRoot().pointer({ui::PointerEvent::Type::Up, {at.x + 20, at.y + at.h / 2}, 3});
     REQUIRE(f.panel->root().find("fx.param.menu"));
-    f.replacePlugin(other, "Hickory");
+    f.replacePlugin(other, "Rill");
     f.fx->syncProject();
     CHECK(f.panel->root().find("fx.param.menu"));
-    f.replacePlugin(effect, "Sorrel");
+    f.replacePlugin(effect, "Cirrus");
     f.fx->syncProject();
     CHECK_FALSE(f.panel->root().popupOpen());
 }
@@ -228,21 +228,21 @@ TEST_CASE("replacing an FX plug-in closes its learn dialog, presets and unsent t
     f.fx = std::make_unique<gui::FxWindow>(*f.commands, *f.root, *f.panel, std::move(hooks),
                                            gui::Favourites::defaultFile(gui::test::slug()));
     const auto track = f.addTrack("Popups");
-    const auto effect = f.addFx(track, "Sundew"), other = f.addFx(track, "Hickory");
+    const auto effect = f.addFx(track, "Undertow"), other = f.addFx(track, "Rill");
     REQUIRE(f.fx->open(track));
     auto& root = f.panel->root();
 
     // On the Chain tab: the presets menu, then the preset's name field.
     REQUIRE(f.click("fx.presets." + effect.str()));
     REQUIRE(root.find("fx.preset.menu"));
-    f.replacePlugin(other, "Yarrow");
+    f.replacePlugin(other, "Cirrus");
     f.fx->syncProject();
     CHECK(root.find("fx.preset.menu"));  // another effect's plug-in
-    f.replacePlugin(effect, "Sorrel");
+    f.replacePlugin(effect, "Cirrus");
     f.fx->syncProject();
     CHECK_FALSE(root.popupOpen());
     f.frame();
-    CHECK(root.find("fx.name." + effect.str())->valueText() == "Sorrel");
+    CHECK(root.find("fx.name." + effect.str())->valueText() == "Cirrus");
     REQUIRE(f.click("fx.presets." + effect.str()));
     f.key("End");
     f.key("Return");
@@ -251,22 +251,22 @@ TEST_CASE("replacing an FX plug-in closes its learn dialog, presets and unsent t
     REQUIRE(f.app->history().undo());
     f.fx->syncProject();
     CHECK_FALSE(root.find("fx.preset.prompt")->visible);
-    CHECK(root.find("fx.name." + effect.str())->valueText() == "Sundew");
+    CHECK(root.find("fx.name." + effect.str())->valueText() == "Undertow");
 
     // On the Parameters tab: the MIDI learn dialog, then a value half typed.
     f.fx->select(effect);
     f.fx->showParamsTab();
-    f.paramSlider("attack");
-    REQUIRE(f.click("fx.param.learn.attack"));
+    f.paramSlider("output");
+    REQUIRE(f.click("fx.param.learn.output"));
     REQUIRE(root.find("learn"));
     REQUIRE(f.app->learning());
-    f.replacePlugin(effect, "Sorrel");
+    f.replacePlugin(effect, "Cirrus");
     f.fx->syncProject();
     CHECK_FALSE(root.popupOpen());
     CHECK_FALSE(f.app->learning());
     CHECK_FALSE(f.actions->controls().learning());
-    f.paramSlider("attack");
-    root.focus(root.find("fx.param.text.attack"));
+    f.paramSlider("output");
+    root.focus(root.find("fx.param.text.output"));
     f.key("Ctrl+A");
     f.type("7");
     REQUIRE(f.app->history().undo());
@@ -281,7 +281,7 @@ TEST_CASE("replacing an FX plug-in under a wet drag keeps the drag and then show
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Wet");
-    const auto effect = f.addFx(track, "Sundew");
+    const auto effect = f.addFx(track, "Undertow");
     REQUIRE(f.fx->open(track));
     f.frame();
     auto& root = f.panel->root();
@@ -290,7 +290,7 @@ TEST_CASE("replacing an FX plug-in under a wet drag keeps the drag and then show
     const auto b = wet->bounds();
     const float y = b.y + b.h / 2;
     root.pointer({ui::PointerEvent::Type::Down, {b.right() - 12, y}, 1});
-    f.replacePlugin(effect, "Sorrel");
+    f.replacePlugin(effect, "Cirrus");
     f.fx->syncProject();
     f.fx->tick();
     REQUIRE(root.find("fx.wet." + effect.str()) == wet);
@@ -298,30 +298,30 @@ TEST_CASE("replacing an FX plug-in under a wet drag keeps the drag and then show
     root.pointer({ui::PointerEvent::Type::Up, {b.x + 12, y}, 1});
     f.fx->tick();
     CHECK(f.app->head().fx.find(effect)->wet < 10);
-    CHECK(root.find("fx.name." + effect.str())->valueText() == "Sorrel");
+    CHECK(root.find("fx.name." + effect.str())->valueText() == "Cirrus");
 }
 
 TEST_CASE("a plug-in parameter's scale follows the plug-in its effect holds") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
-    const auto effect = f.addFx(f.addTrack("Scales"), "Sundew");
+    const auto effect = f.addFx(f.addTrack("Scales"), "Undertow");
     gui::PluginScales scales(*f.commands);
-    model::Envelope attack, hold;
-    attack.target = {effect, "attack"};
-    hold.target = {effect, "hold"};  // Sorrel's alone: no lane is remembered too
+    model::Envelope output, amount;
+    output.target = {effect, "output"};
+    amount.target = {effect, "amount"};  // Cirrus's alone: no lane is remembered too
     auto check = [&](double max, bool holds) {
-        const auto scale = scales(attack);
+        const auto scale = scales(output);
         REQUIRE(scale);
         CHECK(scale->param->spec.max == doctest::Approx(max));
-        CHECK(scales(hold).has_value() == holds);
+        CHECK(scales(amount).has_value() == holds);
     };
-    check(250, false);
-    f.replacePlugin(effect, "Sorrel");
-    check(50, true);
+    check(24, false);
+    f.replacePlugin(effect, "Cirrus");
+    check(18, true);
     REQUIRE(f.app->history().undo());
-    check(250, false);
+    check(24, false);
     REQUIRE(f.app->history().redo());
-    check(50, true);
+    check(18, true);
 }
 
 TEST_CASE("a plug-in parameter gets its scale once the effect can be asked") {
@@ -381,8 +381,8 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id track = f.addTrack("Guitar");
-    const std::string hickory = f.pluginId("Hickory");
-    const std::string yarrow = f.pluginId("Yarrow");
+    const std::string rill = f.pluginId("Rill");
+    const std::string cirrus = f.pluginId("Cirrus");
 
     REQUIRE(f.fx->open(track));
     REQUIRE(f.fx->isOpen());
@@ -392,21 +392,21 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     REQUIRE(f.fx->browser().isOpen());
     auto* search = dynamic_cast<ui::TextField*>(f.uiRoot().find("browser.search"));
     REQUIRE(search);
-    f.type("Hickory");
+    f.type("Rill");
     f.key("Return");
     CHECK_FALSE(f.fx->browser().isOpen());
     REQUIRE(f.fx->chain().size() == 1);
     const model::Id fx1 = f.fx->chain()[0];
-    CHECK(f.app->head().fx.find(fx1)->plugin.name == "Hickory");
-    CHECK(f.app->head().fx.find(fx1)->plugin.id == hickory);
+    CHECK(f.app->head().fx.find(fx1)->plugin.name == "Rill");
+    CHECK(f.app->head().fx.find(fx1)->plugin.id == rill);
 
     // Add a second one and reorder it by dragging (fx.move).
     f.click("fx.add");
-    f.type("Yarrow");
+    f.type("Cirrus");
     f.key("Return");
     REQUIRE(f.fx->chain().size() == 2);
     const model::Id fx2 = f.fx->chain()[1];
-    CHECK(f.app->head().fx.find(fx2)->plugin.id == yarrow);
+    CHECK(f.app->head().fx.find(fx2)->plugin.id == cirrus);
     const auto secondSelected = f.uiRoot().readBack();
     f.fx->select(fx1);
     f.frame();
@@ -491,8 +491,7 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     CHECK(gain["value"].asDouble() == doctest::Approx(-6.0));
 
     // A 20-move slider drag is one undo step (Origin::gesture).
-    ui::Node* slider = f.uiRoot().find("fx.param.gain");
-    REQUIRE(slider);
+    ui::Node* slider = f.paramSlider("gain");
     const std::size_t before = f.historyCount();
     const float y = slider->bounds().y + slider->bounds().h / 2;
     const float x0 = slider->bounds().x + 12;
@@ -523,14 +522,14 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
 
     // Favourites persist to the user config.
     f.click("fx.add");
-    f.type("Hickory");
+    f.type("Rill");
     f.click("browser.fav");
     const auto favFile = gui::Favourites::defaultFile(gui::test::slug());
     CHECK(std::filesystem::exists(favFile));
     const auto loaded = gui::Favourites::load(favFile);
     REQUIRE(loaded);
-    CHECK(loaded->has(hickory));
-    CHECK(f.fx->browser().favourites().has(hickory));
+    CHECK(loaded->has(rill));
+    CHECK(f.fx->browser().favourites().has(rill));
     f.key("Escape");  // close the browser
     CHECK_FALSE(f.fx->browser().isOpen());
 
@@ -539,12 +538,12 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     f.click("fx.tab.chain");
     f.click("fx.add.input");
     REQUIRE(f.fx->browser().isOpen());
-    f.type("Hickory");
+    f.type("Rill");
     f.key("Return");
     CHECK(f.fx->inputChain().size() == 1);
     CHECK(f.fx->chain().size() == 2);  // the main chain is untouched
     const model::Id inputFx = f.fx->inputChain()[0];
-    CHECK(f.app->head().fx.find(inputFx)->plugin.name == "Hickory");
+    CHECK(f.app->head().fx.find(inputFx)->plugin.name == "Rill");
     CHECK(f.uiRoot().find("ifx.row." + inputFx.str()) != nullptr);
     f.click("ifx.remove." + inputFx.str());
     CHECK(f.fx->inputChain().empty());
@@ -561,7 +560,7 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     CHECK_FALSE(f.fx->browser().isOpen());
     REQUIRE(f.fx->openToAdd(selection, json::Value::object()));
     f.frame();
-    f.type("Hickory");
+    f.type("Rill");
     f.key("Return");
     CHECK_FALSE(f.fx->browser().isOpen());
     CHECK(f.fx->inputChain().empty());
@@ -591,7 +590,7 @@ TEST_CASE(
                                            gui::Favourites::defaultFile(gui::test::slug()));
     const model::Id track = f.addTrack("Keys");
     std::vector<model::Id> fx;
-    for (const char* name : {"Hickory", "Yarrow", "Hickory"}) {
+    for (const char* name : {"Rill", "Cirrus", "Rill"}) {
         auto made = requireValue(
             f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId(name)}})));
         fx.push_back(*model::Id::parse(made["fx"].asString()));
@@ -640,7 +639,7 @@ TEST_CASE(
     CHECK(opened.empty());
     // A double click opens that effect's editor, and only that one.
     auto more = requireValue(
-        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Yarrow")}})));
+        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Cirrus")}})));
     const model::Id fx4 = *model::Id::parse(more["fx"].asString());
     f.fx->refresh();
     press(fx[1], 0);
@@ -705,7 +704,7 @@ TEST_CASE("the FX window's MIDI button learns a controller for a parameter (fx.l
         gui::Favourites::defaultFile(gui::test::slug()));
     const model::Id track = f.addTrack("Keys");
     auto made = requireValue(
-        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id fx = *model::Id::parse(made["fx"].asString());
     // A writable parameter of the plug-in.
     auto described = requireValue(f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}})));
@@ -724,6 +723,7 @@ TEST_CASE("the FX window's MIDI button learns a controller for a parameter (fx.l
     f.fx->select(fx);
     f.fx->showParamsTab();
     f.frame();
+    f.paramControl(key);  // into view
     REQUIRE(f.uiRoot().find("fx.param.learn." + key));
     CHECK(f.uiRoot().find("fx.param.learn." + key)->valueText() == "MIDI");
     REQUIRE(f.click("fx.param.learn." + key));
@@ -771,7 +771,7 @@ TEST_CASE(
     model::Id fx;
     std::string modulatable, fixed, modulatableName;
     auto listed = requireValue(f.run("plugin.list", json::Value::object()));
-    for (const char* name : {"Marram", "Coppice"}) {
+    for (const char* name : {"Sundog", "Moraine"}) {
         std::string plugin;  // a partial build may not have it
         for (const json::Value& p : listed["plugins"].asArray())
             if (const json::Value* n = p.find("name"); n && n->isString() && n->asString() == name)
@@ -809,7 +809,7 @@ TEST_CASE(
         }
     }
     if (fx == model::Id{}) {
-        MESSAGE("skipped: neither Marram nor Coppice is built (a partial build)");
+        MESSAGE("skipped: neither Sundog nor Moraine is built (a partial build)");
         return;
     }
     REQUIRE(!modulatable.empty());
@@ -984,7 +984,7 @@ TEST_CASE("a parameter's env button adds its envelope, also where a route has th
     if (!f.ok) return;
     const model::Id track = f.addTrack("Bass");
     if (!f.stockPlugins()) return;
-    const model::Id fx = f.addFx(track, "Hickory");
+    const model::Id fx = f.addFx(track, "Rill");
     const std::string key = f.modulatableParam(fx);
     REQUIRE_FALSE(key.empty());
     REQUIRE(f.run("modulate", f.args({{"target", f.args({{"fx", fx.str()}, {"param", key}})},
@@ -1345,7 +1345,7 @@ TEST_CASE("a knob bound to the last touched parameter follows the panel's last e
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id track = f.addTrack("Keys");
     auto made = requireValue(
-        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id fx = *model::Id::parse(made["fx"].asString());
     for (const auto& [number, mode] : {std::pair{16, model::ControlMode::Relative2},
                                        std::pair{17, model::ControlMode::Absolute}}) {
@@ -1380,7 +1380,7 @@ TEST_CASE("a knob bound to the last touched parameter follows the panel's last e
     field->onSubmit("-6");
     f.fx->tick();
     f.frame();
-    CHECK(f.uiRoot().find("fx.touched")->valueText() == "Last touched: Hickory · Gain");
+    CHECK(f.uiRoot().find("fx.touched")->valueText() == "Last touched: Rill · Gain");
     f.snapshot("fx-last-touched.png");
     auto gain = [&] {
         const model::FxInstance& inst = *f.app->head().fx.find(fx);
@@ -1410,12 +1410,12 @@ TEST_CASE("golden image: the FX chain") {
 
     REQUIRE(f.fx->open(track));
     f.click("fx.add");
-    f.type("Hickory");
+    f.type("Rill");
     f.key("Return");
     f.click("fx.add");
-    f.type("Yarrow");
+    f.type("Cirrus");
     f.key("Return");
-    CHECK(f.fxStatus() == "Added Yarrow");
+    CHECK(f.fxStatus() == "Added Cirrus");
     f.click("fx.offline." + f.fx->chain()[0].str());
     f.frame();
     f.golden("fx-chain-dark.png");
@@ -1427,7 +1427,7 @@ TEST_CASE("the FX chain badges each effect's state, and a failed one offers a re
     const model::Id track = f.addTrack("Guitar");
     REQUIRE(f.fx->open(track));
     f.click("fx.add");
-    f.type("Hickory");
+    f.type("Rill");
     f.key("Return");
     REQUIRE(f.fx->chain().size() == 1);
     const model::Id fx = f.fx->chain()[0];
@@ -1585,7 +1585,7 @@ TEST_CASE("a stock plug-in offers to rest too") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id track = f.addTrack("Stock");
-    const auto fx = f.addFx(track, "Hickory");
+    const auto fx = f.addFx(track, "Rill");
     REQUIRE(f.fx->open(track));
     f.frame();
     REQUIRE(f.click("fx.badge." + fx.str()));
@@ -1605,14 +1605,14 @@ TEST_CASE("a disabled plug-in is marked in the FX chain, with Enable on its row"
     const model::Id track = f.addTrack("Guitar");
     REQUIRE(f.fx->open(track));
     f.click("fx.add");
-    f.type("Hickory");
+    f.type("Rill");
     f.key("Return");
     REQUIRE(f.fx->chain().size() == 1);
     const std::string id = f.fx->chain()[0].str();
     CHECK(f.uiRoot().find("fx.enable." + id) == nullptr);
     CHECK(f.uiRoot().find("fx.badge." + id)->valueText() == "in-process (default)");
     REQUIRE(
-        f.run("plugin.override", f.args({{"plugin", f.pluginId("Hickory")}, {"mode", "disable"}})));
+        f.run("plugin.override", f.args({{"plugin", f.pluginId("Rill")}, {"mode", "disable"}})));
     f.fx->tick();  // the window follows the override with no change to the project
     f.frame();
     REQUIRE(f.uiRoot().find("fx.enable." + id));
@@ -1643,8 +1643,7 @@ TEST_CASE("a disabled plug-in is marked in the FX chain, with Enable on its row"
     REQUIRE(enabled.size() == 1);
     CHECK(enabled[0].str() == id);
     // Loaded again: the marker goes with no other change.
-    REQUIRE(
-        f.run("plugin.override", f.args({{"plugin", f.pluginId("Hickory")}, {"mode", "normal"}})));
+    REQUIRE(f.run("plugin.override", f.args({{"plugin", f.pluginId("Rill")}, {"mode", "normal"}})));
     f.fx->tick();
     f.frame();
     CHECK(f.uiRoot().find("fx.enable." + id) == nullptr);
@@ -1667,7 +1666,7 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
     const model::Id track = f.addTrack("Guitar");
     REQUIRE(f.fx->open(track));
     f.click("fx.add");
-    f.type("Hickory");
+    f.type("Rill");
     f.key("Return");
     REQUIRE(f.fx->chain().size() == 1);
     const std::string id = f.fx->chain()[0].str();
@@ -1721,7 +1720,7 @@ TEST_CASE("the FX chain's pins choose a plugin's channels on a strip with aux ch
     const model::Id track = f.addTrack("Guitar");
     REQUIRE(f.fx->open(track));
     f.click("fx.add");
-    f.type("Hickory");
+    f.type("Rill");
     f.key("Return");
     REQUIRE(f.fx->chain().size() == 1);
     const model::Id fx = f.fx->chain()[0];
@@ -2007,7 +2006,7 @@ TEST_CASE("FX chain preset buttons save, append and Shift-replace through the bu
     const auto source = f.addTrack("Source");
     const auto target = f.addTrack("Target");
     REQUIRE(f.run("fx.add", f.args({{"track", source.str()},
-                                    {"plugin", f.pluginId("Hickory")},
+                                    {"plugin", f.pluginId("Rill")},
                                     {"patch", json::parse(R"({"params":{"gain":-6}})").value()}})));
     REQUIRE(f.fx->open(source));
     f.frame();
@@ -2029,7 +2028,7 @@ TEST_CASE("FX chain preset buttons save, append and Shift-replace through the bu
     CHECK(f.historyCount() == beforeLoad + 1);
     REQUIRE(f.fx->chain().size() == 1);
     const auto loaded = f.fx->chain()[0];
-    CHECK(f.app->head().fx.find(loaded)->plugin.id == f.pluginId("Hickory"));
+    CHECK(f.app->head().fx.find(loaded)->plugin.id == f.pluginId("Rill"));
     auto patch = f.run("fx.patch.get", f.args({{"fx", loaded.str()}}));
     auto original = f.run("fx.patch.get", f.args({{"fx", "fx_1"}}));
     REQUIRE(patch);
@@ -2065,7 +2064,7 @@ TEST_CASE("FX chain preset buttons toggle their popups; a right click deletes a 
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Source");
-    REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
+    REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Rill")}})));
     REQUIRE(f.fx->open(track));
     for (const char* name : {"Keep", "Drop"}) {
         REQUIRE(f.run("fx.chain.save", f.args({{"track", track.str()}, {"name", name}})));
@@ -2112,8 +2111,8 @@ TEST_CASE("the FX window shows a take's chain (take FX): add, reorder, no input 
                                                        {"length", 4.0},
                                                        {"notation", "1: C4:w"}})));
     const auto take = *model::Id::parse(item["take"].asString());
-    REQUIRE(f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
-    REQUIRE(f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Yarrow")}})));
+    REQUIRE(f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Rill")}})));
+    REQUIRE(f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Cirrus")}})));
     REQUIRE(f.fx->openTake(take));
     f.frame();
     REQUIRE(f.fx->take());
@@ -2142,7 +2141,7 @@ TEST_CASE("the FX window shows a launcher clip's take chain") {
     REQUIRE(c);
     REQUIRE(c->activeTake);
     const model::Id take = *c->activeTake;
-    REQUIRE(f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Teasel")}})));
+    REQUIRE(f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Silt")}})));
     // A clip's take has no item: the window opens on the clip's track.
     REQUIRE(f.fx->openTake(take));
     f.frame();
@@ -2157,7 +2156,7 @@ TEST_CASE("FX latency badge follows an effect edit and undo without reopening") 
     REQUIRE(f.ok);
     if (!f.stockPlugins()) return;
     const auto track = f.addTrack("Latency");
-    REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Sundew")}})));
+    REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Undertow")}})));
     REQUIRE(f.fx->open(track));
     f.frame();
     const auto effect = f.fx->chain().front();
@@ -2167,7 +2166,7 @@ TEST_CASE("FX latency badge follows an effect edit and undo without reopening") 
         return label->valueText();
     };
     CHECK(text() == "0 spl");
-    auto values = json::Value::object({{"lookahead", "ms2"}});
+    auto values = json::Value::object({{"lookahead", "ms3"}});
     REQUIRE(f.run("fx.param.set", f.args({{"fx", effect.str()}, {"values", values}})));
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     gui::test::EngineStop stop{*f.app};
@@ -2176,7 +2175,7 @@ TEST_CASE("FX latency badge follows an effect edit and undo without reopening") 
 
     f.fx->tick();
     f.frame();
-    CHECK(text() == "96 spl");
+    CHECK(text() == "144 spl");
     REQUIRE(f.run("history.undo", json::Value::object()));
     REQUIRE(f.run("fx.restart", f.args({{"fx", effect.str()}})));
     f.fx->tick();
@@ -2188,7 +2187,7 @@ TEST_CASE("an effect's presets menu loads factory presets and saves and deletes 
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Source");
-    REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
+    REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Rill")}})));
     REQUIRE(f.fx->open(track));
     auto factory = requireValue(f.run("fx.patch.list", f.args({{"fx", "fx_1"}})));
     const std::size_t factoryCount = factory["patches"].size();
@@ -2280,7 +2279,7 @@ TEST_CASE("an effect's presets menu loads factory presets and saves and deletes 
 }
 
 TEST_CASE("the presets menu shows a plug-in's own library, by group, and a field filters it") {
-    Fixture f(false, Fixture::Bundle::Archived, {FIXTURE_PRESETS_PATH});
+    Fixture f(false, {FIXTURE_PRESETS_PATH});
     if (!f.ok) return;
     struct Bridge {
         Bridge() { host::setBridgeExecutable(SUPPLE_BRIDGE_PATH); }
@@ -2404,7 +2403,7 @@ TEST_CASE("double clicking empty FX chain space adds to its main, input or take 
     REQUIRE(f.fx->browser().isOpen());
     CHECK(f.panel->root().find("browser"));
     CHECK_FALSE(f.root->find("browser"));
-    f.fx->browser().onAdd()(f.pluginId("Hickory"));
+    f.fx->browser().onAdd()(f.pluginId("Rill"));
     f.fx->browser().close();
     CHECK(f.fx->chain().size() == 1);
     f.frame();
@@ -2416,7 +2415,7 @@ TEST_CASE("double clicking empty FX chain space adds to its main, input or take 
     const auto input = f.panel->root().find("ifx.empty")->bounds();
     doubleClick({input.x + 20, input.y + input.h / 2});
     REQUIRE(f.fx->browser().isOpen());
-    f.fx->browser().onAdd()(f.pluginId("Hickory"));
+    f.fx->browser().onAdd()(f.pluginId("Rill"));
     f.fx->browser().close();
     CHECK(f.fx->inputChain().size() == 1);
     auto made = requireValue(f.run("item.add", f.args({{"track", track.str()},
@@ -2431,7 +2430,7 @@ TEST_CASE("double clicking empty FX chain space adds to its main, input or take 
     const auto takeBody = f.panel->root().find("fx.body")->bounds();
     doubleClick({takeBody.x + 20, takeBody.bottom() - 20});
     REQUIRE(f.fx->browser().isOpen());
-    f.fx->browser().onAdd()(f.pluginId("Hickory"));
+    f.fx->browser().onAdd()(f.pluginId("Rill"));
     f.fx->browser().close();
     CHECK(f.fx->chain().size() == 1);
     CHECK(f.app->head().tracks.find(track)->chain.size() == 1);
@@ -2792,11 +2791,11 @@ TEST_CASE("a modulated row's mark dims on a frozen track, as the mixer slot's do
     REQUIRE(f.run("item.add",
                   f.args({{"track", track.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}})));
     auto made = requireValue(
-        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});
@@ -2831,11 +2830,11 @@ TEST_CASE("a take's FX: Modulate leaves out its own track, and an unheard take's
     const std::string item = added["item"].asString();
     const model::Id take = *f.app->head().items.find(*model::Id::parse(item))->activeTake;
     auto made = requireValue(
-        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     auto openMenu = [&]() -> std::vector<ui::MenuItem> {
@@ -2911,7 +2910,7 @@ TEST_CASE("FX Code opens the exact generated instrument on this channel") {
     auto second =
         f.call("fx.add", f.args({{"track", track.str()}, {"plugin", made["plugin"]}}))["fx"]
             .asString();
-    auto ordinary = f.addFx(track, "Sundew");
+    auto ordinary = f.addFx(track, "Undertow");
     REQUIRE(f.fx->open(track));
     f.frame();
     CHECK_FALSE(f.uiRoot().find("fx.code." + ordinary.str()));

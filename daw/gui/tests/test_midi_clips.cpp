@@ -30,8 +30,7 @@ using Fixture = gui::test::MidiFixture;
 using gui::test::kTest;
 
 TEST_CASE("MIDI editor: a clip's take envelopes and take FX parameters get lanes in clip beats") {
-    Fixture f(
-        {SUPPLE_SESSION_CLAP_DIR, std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"});
+    Fixture f({SUPPLE_CLAP_DIR});
     if (!f.ok) return;
     f.exec("scene.add", R"({"name":"Verse"})");
     const std::string track = f.app->head().items.find(*model::Id::parse(f.item))->track.str();
@@ -667,8 +666,7 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
     // A route's lane on a clip's take FX is in clip
     // time, as its envelopes are; without an envelope it draws the parameter's
     // value and the band, takes no press, and hides with its header.
-    Fixture f(
-        {SUPPLE_SESSION_CLAP_DIR, std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"});
+    Fixture f({SUPPLE_CLAP_DIR});
     if (!f.ok) return;
     f.exec("scene.add", R"({"name":"Verse"})");
     const std::string track = f.app->head().items.find(*model::Id::parse(f.item))->track.str();
@@ -680,10 +678,10 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
             ->asString();
     const model::Id take = *f.app->head().clips.find(*model::Id::parse(clip))->activeTake;
     auto added = f.dispatcher->execute(
-        {"fx.add", json::parse(R"({"take":")" + take.str() + R"(","plugin":"Hickory"})").value(),
+        {"fx.add", json::parse(R"({"take":")" + take.str() + R"(","plugin":"Rill"})").value(),
          kTest});
     if (!added) {
-        MESSAGE("skipped: no Hickory in this build");
+        MESSAGE("skipped: no Rill in this build");
         return;
     }
     const std::string fx = (*added)["fx"].asString();
@@ -700,7 +698,7 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
             }
         }
     if (key.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable float parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable float parameter in this build");
         return;
     }
     // The feed the app gives from the arrange: no source is 0..1 here, and
@@ -737,7 +735,7 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
         REQUIRE(menu);
         bool listed = false;
         for (const auto& m : ui::menuItems(*menu))
-            if (m.label == "Hickory · " + name) listed = m.checked;
+            if (m.label == "Rill · " + name) listed = m.checked;
         f.root->closePopup();
         CHECK(listed);
     }
@@ -752,7 +750,7 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
     s.playheadBeat = -1;
     // The parameter list has it checked.
     auto paramRow = [&]() -> std::pair<std::function<void()>, bool> {
-        f.pickLane("Hickory: parameters…");
+        f.pickLane("Rill: parameters…");
         ui::Node* params = f.root->find("midi.lanes.params");
         REQUIRE(params);
         std::pair<std::function<void()>, bool> row{nullptr, false};
@@ -816,7 +814,7 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
 
 TEST_CASE("MIDI editor: an audio clip's Lanes menu and clip-time lanes are in seconds") {
     // The golden includes the name and the Time knob's initial value.
-    Fixture f({std::filesystem::path(SUPPLE_SESSION_CLAP_DIR) / "Bracken.clap"});
+    Fixture f({std::filesystem::path(SUPPLE_CLAP_DIR) / "Eddy.clap"});
     if (!f.ok) return;
     peaks::PeakService peaks(f.dir / "peaks", [](std::function<void()>) {});
     f.editor->setPeaks(&peaks);

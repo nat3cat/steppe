@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-// A sampler voice, filter and hit detection shared by Coppice and Pollard.
+// A sampler voice, filter and hit detection for scripts that play recordings.
 // Included inside the script namespace, once per script.
 
 constexpr int kTick = 16;    // frames between a voice's control updates

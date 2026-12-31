@@ -631,10 +631,10 @@ TEST_CASE("render previews are 16-bit WAVs named in inline_audio") {
     CHECK_FALSE(fs::exists(wav));
 }
 
-TEST_CASE("plugin.describe exposes live CLAP note_names for Drumlin and tracks MIDI map edits") {
-    const auto stock = host::sessionPluginDir();
-    if (!stock || !fs::exists(*stock / "Drumlin.clap")) {
-        MESSAGE("Drumlin.clap not built: skipping Drumlin plugin.describe note_names test");
+TEST_CASE("plugin.describe exposes live CLAP note_names for Cairn and tracks MIDI map edits") {
+    const auto stock = host::stockPluginDir();
+    if (!stock || !fs::exists(*stock / "Cairn.clap")) {
+        MESSAGE("Cairn.clap not built: skipping Cairn plugin.describe note_names test");
         return;
     }
     Root root;
@@ -646,7 +646,7 @@ TEST_CASE("plugin.describe exposes live CLAP note_names for Drumlin and tracks M
     cmd::Registry registry;
     registerCommands(registry);
     cmd::Dispatcher bus(registry, host);
-    REQUIRE(bus.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.drumlin"})"), kTest}));
+    REQUIRE(bus.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.cairn"})"), kTest}));
     REQUIRE(bus.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.test.gain"})"), kTest}));
 
     auto gainDesc =
@@ -655,18 +655,19 @@ TEST_CASE("plugin.describe exposes live CLAP note_names for Drumlin and tracks M
 
     auto desc = requireValue(bus.execute({"plugin.describe", j(R"({"instance":"in_1"})"), kTest}));
     REQUIRE(desc.find("note_names"));
-    CHECK(desc["note_names"].size() == 38);
+    CHECK(desc["note_names"].size() == 40);
 
     REQUIRE(bus.execute(
         {"patch.merge",
-         j(R"({"instance":"in_1","patch":{"params":{"map_kick":60,"map_snare":-1}}})"), kTest}));
+         j(R"({"instance":"in_1","patch":{"params":{"map_hard_kick":60,"map_snare_one":-1}}})"),
+         kTest}));
     auto after = requireValue(bus.execute({"plugin.describe", j(R"({"instance":"in_1"})"), kTest}));
     REQUIRE(after.find("note_names"));
-    CHECK(after["note_names"].size() == 37);
+    CHECK(after["note_names"].size() == 39);
     bool found60 = false, found36 = false, found38 = false;
     for (const auto& e : after["note_names"].asArray()) {
         const auto k = e.find("key")->asInt();
-        if (k == 60) found60 = *e.find("note") == "C4" && *e.find("name") == "Kick (Hard)";
+        if (k == 60) found60 = *e.find("note") == "C4" && *e.find("name") == "Hard kick";
         if (k == 36) found36 = true;
         if (k == 38) found38 = true;
     }

@@ -59,11 +59,6 @@ namespace supple::script::native_restarts {
 #include "scroll.h"
 #include "sum_table.h"
 }  // namespace supple::script::native_restarts
-#ifdef SUPPLE_MARRAM_SCRIPT
-namespace supple::script::native_marram {
-#include SUPPLE_MARRAM_SCRIPT
-}  // namespace supple::script::native_marram
-#endif
 // A plugin whose reset() copy a stock build would cut down: `table` is filled
 // by prepare() and only read after, so its audio-state copy leaves it out.
 namespace supple::script::native_held {
@@ -2400,72 +2395,33 @@ TEST(embedded_payloads_are_bounded_and_validate_the_schema) {
     std::filesystem::remove_all(folder);
 }
 
-#ifdef SUPPLE_MARRAM_SCRIPT
-TEST(marram_synced_factory_patch_is_identical_across_transport_block_splits) {
-    std::ifstream in(SUPPLE_MARRAM_SCRIPT);
+#ifdef SUPPLE_SUNDOG_SCRIPT
+// The plug-in as the build makes it (stock_sundog.cpp).
+namespace sundog_product {
+std::unique_ptr<supple::Catalog> makeCatalog();
+}
+TEST(a_synced_stock_script_is_identical_compiled_and_interpreted_across_transport_block_splits) {
+    std::ifstream in(SUPPLE_SUNDOG_SCRIPT);
     std::stringstream text;
     text << in.rdbuf();
     const auto jit = compileText(text.str());
-    using Native = supple::script::native_marram::Marram;
-    using Code = supple::script::detail::NativeCode<Native>;
-    std::string problems;
-    const auto members = [](const Native& m) {
-        script::detail::NamedMembers named{{&m.lfo1, "lfo1"},     {&m.lfo2, "lfo2"},
-                                           {&m.lfo3, "lfo3"},     {&m.macro1, "macro1"},
-                                           {&m.macro2, "macro2"}, {&m.macro3, "macro3"},
-                                           {&m.macro4, "macro4"}};
-        using Knobs = std::initializer_list<std::pair<const script::Param*, const char*>>;
-        const auto group = [&](const std::string& key, Knobs knobs) {
-            for (const auto& [knob, name] : knobs)
-                named.emplace_back(knob, (key + '.' + name).c_str());
-        };
-        for (int n = 0; n < 2; ++n) {
-            const auto& f = m.filterKnobs[n];
-            group("filter" + std::to_string(n + 1), {{&f.type, "type"},
-                                                     {&f.cutoff, "cutoff"},
-                                                     {&f.resonance, "resonance"},
-                                                     {&f.slope, "slope"},
-                                                     {&f.mode, "mode"},
-                                                     {&f.feedback, "feedback"},
-                                                     {&f.damping, "damping"},
-                                                     {&f.vowel, "vowel"},
-                                                     {&f.shift, "shift"},
-                                                     {&f.keytrack, "keytrack"},
-                                                     {&f.env, "env"},
-                                                     {&f.velocity, "velocity"},
-                                                     {&f.drive, "drive"}});
-        }
-        for (int n = 0; n < 3; ++n) {
-            const auto& l = m.lfoKnobs[n];
-            group("lfo" + std::to_string(n + 1), {{&l.shape, "shape"},
-                                                  {&l.sync, "sync"},
-                                                  {&l.rate, "rate"},
-                                                  {&l.division, "division"},
-                                                  {&l.mode, "mode"},
-                                                  {&l.phase, "phase"},
-                                                  {&l.delay, "delay"}});
-        }
-        return named;
-    };
-    const auto native =
-        makeScriptDefinition(std::make_shared<const Code>(members), {}, {}, &problems);
-    CHECK_MSG(native != nullptr, "%s", problems.c_str());
-    if (!jit || !native) return;
+    const auto listed = sundog_product::makeCatalog()->list();
+    CHECK(listed.size() == 1);
+    if (!jit || listed.size() != 1) return;
+    const auto native = std::dynamic_pointer_cast<const ScriptDefinition>(listed[0]);
+    CHECK(native != nullptr);
+    if (!native) return;
     CHECK(native->params().count() == jit->params().count());
     for (size_t i = 0; i < jit->params().count(); ++i)
         CHECK(native->params().at(i).id == jit->params().at(i).id);
     const auto play = [&](const std::shared_ptr<const ScriptDefinition>& d, int partition,
                           bool changes) {
         Engine engine(d);
-        bool found = false;
-        for (const auto& patch : d->presets()) {
-            if (patch.name != "Wobble Bass") continue;
-            found = true;
-            for (const auto& [id, value] : patch.values) setPlain(engine, id, value);
-            for (const auto& [id, value] : patch.texts)
-                engine.setProperty(d->properties().indexOf(id), value);
-        }
-        CHECK(found);
+        const auto set = [&](const char* key, double value) {
+            setPlain(engine, supple::script::detail::keyId(key), value);
+        };
+        set("sync", 4);     // sixteenth
+        set("travel", 70);  // both copies climb, so every step is heard
         engine.activate(48000.0, 512, 0, 2);
         constexpr int segmentFrames = 2048;
         constexpr int segments = 7;
@@ -2481,7 +2437,7 @@ TEST(marram_synced_factory_patch_is_identical_across_transport_block_splits) {
         if (changes) {
             EngineEvent event;
             event.type = EngineEvent::Type::Value;
-            event.index = d->params().indexOf(supple::script::detail::keyId("lfo1.division"));
+            event.index = d->params().indexOf(supple::script::detail::keyId("sync"));
             event.value = toHost(d->params().at(static_cast<size_t>(event.index)), 6);
             notes.emplace_back(6 * segmentFrames + 333, event);
         }

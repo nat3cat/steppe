@@ -8,9 +8,10 @@ again; don't append.
 ## Capacity
 
 The largest number of tracks that plays for five minutes without an xrun, and
-passes a second time. Each track is a Marram pad with an equaliser and a
-compressor, playing eight-note chords; one more track monitors an input. 48 kHz,
-64 frames, a MOTU M4 through PipeWire's JACK.
+passes a second time. Each track is a synthesizer pad with an equaliser and a
+compressor (at the versions named, plug-ins that Steppe no longer has), playing
+eight-note chords; one more track monitors an input. 48 kHz, 64 frames, a MOTU M4
+through PipeWire's JACK.
 
 | host | tracks | version |
 |---|---:|---|

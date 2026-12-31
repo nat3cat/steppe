@@ -448,7 +448,7 @@ const std::vector<model::Id>* chainOf(const model::Session& s, model::Id fx) {
     return nullptr;
 }
 
-// An effect's name as a lane says it: with its place in the chain ("Teasel
+// An effect's name as a lane says it: with its place in the chain ("Silt
 // 2") when another effect of the chain has the same name.
 std::string effectInChain(const model::Session& s, model::Id fx) {
     const model::FxInstance* f = s.fx.find(fx);

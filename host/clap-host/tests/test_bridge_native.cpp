@@ -1177,17 +1177,17 @@ TEST_CASE("a Create reply cut short or with something behind it is refused") {
 }
 
 TEST_CASE("CLAP note names travel through both in-process and bridged instances") {
-    const auto stock = sessionPluginDir();
-    if (!stock || !std::filesystem::exists(*stock / "Drumlin.clap")) {
-        MESSAGE("Drumlin.clap not built: skipping Drumlin note-name test");
+    const auto stock = stockPluginDir();
+    if (!stock || !std::filesystem::exists(*stock / "Cairn.clap")) {
+        MESSAGE("Cairn.clap not built: skipping Cairn note-name test");
         return;
     }
-    const PluginInfo drumlin = nativePlugin(*stock / "Drumlin.clap", "com.suppleaudio.drumlin");
+    const PluginInfo cairn = nativePlugin(*stock / "Cairn.clap", "com.suppleaudio.cairn");
     const PluginInfo gain = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.gain");
 
     auto checkInstance = [&](Instance& inst) {
         auto before = requireValue(inst.noteNames());
-        CHECK(before.size() == 38);
+        CHECK(before.size() == 40);
         auto findKey = [](const std::vector<NoteNameInfo>& list, int key) -> const NoteNameInfo* {
             for (const auto& n : list)
                 if (n.key == key) return &n;
@@ -1195,27 +1195,28 @@ TEST_CASE("CLAP note names travel through both in-process and bridged instances"
         };
         const auto* kick = findKey(before, 36);
         REQUIRE(kick != nullptr);
-        CHECK(kick->name == "Kick (Hard)");
-        CHECK(findKey(before, 43) != nullptr);  // GM alias for Floor Tom
+        CHECK(kick->name == "Hard kick");
+        CHECK(findKey(before, 43) != nullptr);  // the floor tom's second GM key
 
-        REQUIRE(inst.setPatch(R"({"params":{"map_kick":60,"map_snare":-1,"map_tom_floor":72}})",
-                              CLAP_SUPPLE_SET_MERGE));
+        REQUIRE(
+            inst.setPatch(R"({"params":{"map_hard_kick":60,"map_snare_one":-1,"map_floor":72}})",
+                          CLAP_SUPPLE_SET_MERGE));
         auto after = requireValue(inst.noteNames());
-        CHECK(after.size() == 36);
+        CHECK(after.size() == 38);
         CHECK(findKey(after, 36) == nullptr);
         CHECK(findKey(after, 38) == nullptr);
         CHECK(findKey(after, 41) == nullptr);
         CHECK(findKey(after, 43) == nullptr);
         const auto* movedKick = findKey(after, 60);
         REQUIRE(movedKick != nullptr);
-        CHECK(movedKick->name == "Kick (Hard)");
+        CHECK(movedKick->name == "Hard kick");
         const auto* movedTom = findKey(after, 72);
         REQUIRE(movedTom != nullptr);
-        CHECK(movedTom->name == "Floor Tom");
+        CHECK(movedTom->name == "Floor tom");
     };
 
     SUBCASE("in process") {
-        auto in = requireValue(Instance::create(drumlin, {}));
+        auto in = requireValue(Instance::create(cairn, {}));
         checkInstance(*in);
         auto plain = requireValue(Instance::create(gain, {}));
         auto empty = requireValue(plain->noteNames());
@@ -1223,7 +1224,7 @@ TEST_CASE("CLAP note names travel through both in-process and bridged instances"
     }
     SUBCASE("bridged") {
         setBridgeExecutable(BRIDGE_PATH);
-        auto in = requireValue(Instance::create(drumlin, {}, true));
+        auto in = requireValue(Instance::create(cairn, {}, true));
         checkInstance(*in);
         auto plain = requireValue(Instance::create(gain, {}, true));
         auto empty = requireValue(plain->noteNames());

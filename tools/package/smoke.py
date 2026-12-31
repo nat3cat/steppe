@@ -68,10 +68,7 @@ def main():
         discovered = {Path(plugin["path"]).resolve() for plugin in listing["plugins"]}
         player = plugins.parent / ("Player" if sys.platform == "darwin" else "player") / "Script Player.clap"
         assert player.exists(), "private Script Player missing"
-        readers = plugins.parent / ("Sessions" if sys.platform == "darwin" else "sessions")
-        assert (readers / "Yarrow.clap").exists(), "private session readers missing"
-        assert all(path.parent != readers.resolve() for path in discovered), "readers in browser"
-        for plugin in [*plugins.glob("*.clap"), *readers.glob("*.clap"), player]:
+        for plugin in [*plugins.glob("*.clap"), player]:
             if sys.platform == "darwin":
                 with (plugin / "Contents/Info.plist").open("rb") as stream:
                     executable = plistlib.load(stream)["CFBundleExecutable"]
@@ -136,19 +133,18 @@ def main():
         # Even at full Drive the crest of this note rounds off below the ceiling.
         assert master["output_latency"] == 1 and not master.get("warnings"), master
         assert -1.45 < master["peak_dbfs"] < -1.2, master
-        # Load a saved instrument and filter by permanent ID from another
-        # process. The private folder is never an explicit scan path here.
+        # What one process saved, another loads and plays.
         project = user / "session.json"
         track = in_song("track.add", save=True, name="Keys")["track"]
-        in_song("fx.add", save=True, track=track, plugin=product["vendor_id"] + ".spruce")
-        in_song("fx.add", save=True, track=track, plugin=product["vendor_id"] + ".yarrow",
+        in_song("fx.add", save=True, track=track, plugin=product["vendor_id"] + ".linden")
+        in_song("fx.add", save=True, track=track, plugin=product["vendor_id"] + ".cirrus",
                 patch={"params": {"band3.enabled": True, "band3.gain": -4}})
         item = in_song("item.add", save=True, track=track, position=0, notation="1: C4:q E4:q G4:h")
         note = in_song("midi.preview", item=item["item"], notes=[0],
                        preview=False, include_audio=False, job=False)
         assert note["peak"] > .001, note
     print(f"Packaged smoke: GUI help/snapshot, {product['stock_plugins']} plugins, MCP before launch, "
-          "helpers, skill, fonts, factory audio, master, session readers and instrument export passed")
+          "helpers, skill, fonts, factory audio, master and instrument export passed")
 
 
 if __name__ == "__main__":

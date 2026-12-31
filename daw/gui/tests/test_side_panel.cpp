@@ -74,8 +74,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         if (!openWindow("side-test", 1200, 800)) return;
         engine::AppOptions options;
         options.workdir = dir;
-        options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR),
-                              std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"};
+        options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
         startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
@@ -628,7 +627,7 @@ TEST_CASE("inspector: a track's Modulation row lists its input chain's routes") 
     if (!f.ok) return;
     const std::string bass = f.exec("track.add", R"({"name":"Bass"})")["track"].asString();
     const std::string fx =
-        f.exec("fx.add", R"({"track":")" + bass + R"(","plugin":"Hickory","chain":"input"})")["fx"]
+        f.exec("fx.add", R"({"track":")" + bass + R"(","plugin":"Rill","chain":"input"})")["fx"]
             .asString();
     std::string param;
     const json::Value d = f.exec("fx.describe", R"({"fx":")" + fx + R"(","full":true})");
@@ -638,7 +637,7 @@ TEST_CASE("inspector: a track's Modulation row lists its input chain's routes") 
                 param.empty() && mod && mod->asBool())
                 param = m.key;
     if (param.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     f.side->show("inspector");
@@ -1763,7 +1762,7 @@ TEST_CASE("inspector: an item's and a clip's Modulation rows list their heard ta
     const std::string take = f.app->head().items.find(*model::Id::parse(item))->activeTake->str();
     auto modulatedFx = [&](const std::string& onTake) -> std::pair<std::string, std::string> {
         const std::string fx =
-            f.exec("fx.add", R"({"take":")" + onTake + R"(","plugin":"Hickory"})")["fx"].asString();
+            f.exec("fx.add", R"({"take":")" + onTake + R"(","plugin":"Rill"})")["fx"].asString();
         const json::Value d = f.exec("fx.describe", R"({"fx":")" + fx + R"(","full":true})");
         std::string param;
         if (const json::Value* ps = d.find("params"); ps && ps->isObject())
@@ -1789,7 +1788,7 @@ TEST_CASE("inspector: an item's and a clip's Modulation rows list their heard ta
     CHECK_FALSE(f.inView("inspector.row.item.modulation"));  // nothing modulated: no row
     const auto [fx, route] = modulatedFx(take);
     if (route.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     f.pass();

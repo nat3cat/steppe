@@ -140,13 +140,13 @@ def room(run):
     run(
         "fx.add",
         track="tr_0",
-        plugin="com.suppleaudio.hickory",
-        patch={"params": {"width": 120, "bass_mono": True, "mono_below": 113}},
+        plugin="com.suppleaudio.rill",
+        patch={"params": {"width": 120, "mono_bass": True, "corner": 113}},
     )
     run(
         "fx.add",
         track="tr_0",
-        plugin="com.suppleaudio.treeline",
+        plugin="com.suppleaudio.kestrel",
         patch={"params": {"gain": 3.75, "ceiling": -1.59, "release": 115}},
     )
 
@@ -201,15 +201,15 @@ def part(run, name, file, notes, pressure):
         run(
             "fx.add",
             track=track,
-            plugin="com.suppleaudio.ghyll",
+            plugin="com.suppleaudio.cavern",
             patch={
                 "params": {
                     "mix": wet,
                     "low_cut": 207,
                     "high_cut": 8460,
-                    "decay": 172,
-                    "predelay": 17,
-                    "scatter": 76,
+                    "decay": "2.2 s",
+                    "pre_delay": 17,
+                    "diffusion": 76,
                     "width": 126,
                 }
             },

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The optimizer end to end with the stock synth, Marram (docs/specs/optimizer.md):
+// The optimizer end to end with the stock synthesizer Sundog (docs/specs/optimizer.md):
 // recover a hidden patch from its render, and hit a descriptor profile.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
@@ -26,7 +26,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const fs::path kSynth = fs::path(SESSION_CLAP_DIR) / "Marram.clap";
+const fs::path kSynth = fs::path(STOCK_CLAP_DIR) / "Sundog.clap";
 const fs::path kFixture = FIXTURE_CLAP_PATH;
 std::atomic<unsigned> gRootNumber{0};
 
@@ -41,12 +41,11 @@ struct Root {
 json::Value j(std::string_view text) { return json::parse(text).value(); }
 const cmd::Origin kTest{cmd::Origin::Type::Test, "unit", ""};
 
-// A saw through a state-variable low-pass that Env 2 opens two octaves;
-// otherwise the defaults (cutoff 2 kHz, resonance 10 %, Env 2 decay 400 ms).
+// A saw through a low-pass that the contour opens two octaves; otherwise the defaults
+// (cutoff 2.35 kHz, resonance 15 %, fall 1.35 s).
 constexpr std::string_view kPatch =
-    R"({"instance": "in_1", "patch": {"schema": "supple.marram-patch/1.0",
-    "params": {"filter1.type": "svf", "filter1.env": "+2 oct", "env2.attack": 1,
-               "env2.sustain": 0}}})";
+    R"({"instance": "in_1", "patch": {"schema": "supple.sundog-patch/1.0",
+    "params": {"mode": "low_pass", "depth": "+2 oct", "rise": 1, "hold": 0}}})";
 
 struct Harness {
     Root root;
@@ -88,7 +87,7 @@ TEST_CASE("optimizer boundary errors include paths and repair hints") {
     Harness h;
     h.call("plugin.load", R"({"plugin": ")" + kSynth.generic_string() + R"("})");
     auto bound = requireError(h.d->execute(
-        {"optimize.start", j(R"({"instance":"in_1", "params":[{"key":"osc1.level","min":{}}],
+        {"optimize.start", j(R"({"instance":"in_1", "params":[{"key":"level","min":{}}],
                "target":{"reference":42}})"),
          kTest}));
     CHECK(bound.code == "optimize.range");
@@ -96,7 +95,7 @@ TEST_CASE("optimizer boundary errors include paths and repair hints") {
     CHECK(bound.hint.find("plugin.describe") != std::string::npos);
     auto reference = requireError(h.d->execute(
         {"optimize.start",
-         j(R"({"instance":"in_1", "params":["osc1.level"], "target":{"reference":42}})"), kTest}));
+         j(R"({"instance":"in_1", "params":["level"], "target":{"reference":42}})"), kTest}));
     CHECK(reference.code == "optimize.target");
     CHECK(reference.path == "/args/target/reference");
     CHECK(reference.hint.find("path string") != std::string::npos);
@@ -106,15 +105,14 @@ TEST_CASE("optimize recovers a hidden patch from its render") {
     Harness h;
     h.call("plugin.load", R"({"plugin": ")" + kSynth.generic_string() + R"("})");
     h.call("patch.set", kPatch);
-    h.call(
-        "param.set",
-        R"({"instance": "in_1", "values": {"filter1.cutoff": 900, "filter1.resonance": 60, "env2.decay": 180}})");
+    h.call("param.set",
+           R"({"instance": "in_1", "values": {"cutoff": 900, "depth": 4, "sub": 70}})");
     json::Value ref =
         h.call("render", R"({"notation": "1: C3:h r:h", "seconds": 1.0, "tail_s": 0.3})");
     CHECK(ref["render"].asString() == "rd_1");
     h.call("patch.set", kPatch);                                // back to the defaults
     json::Value started = h.call("optimize.start", R"({"instance": "in_1",
-        "params": ["filter1.cutoff", "filter1.resonance", "env2.decay"],
+        "params": ["cutoff", "depth", "sub"],
         "target": {"reference": "rd_1"}, "phrase": "1: C3:h r:h", "seconds": 1.0, "tail_s": 0.3,
         "evaluations": 300, "max_seconds": 600, "seed": 1})");  // stops on evaluations only
     CHECK(started["status"].asString() == "running");
@@ -126,11 +124,10 @@ TEST_CASE("optimize recovers a hidden patch from its render") {
     CHECK(result["failed"].asInt() == 0);
     json::Value p = result["patch"]["params"];
     // Within 10 % of each hidden value in the normalized domain.
-    CHECK(std::fabs(normalizedLog(p["filter1.cutoff"].asDouble(), 20, 20000) -
-                    normalizedLog(900, 20, 20000)) < 0.1);
-    CHECK(std::fabs(p["filter1.resonance"].asDouble() - 60.0) / 100.0 < 0.1);
-    CHECK(std::fabs(normalizedLog(p["env2.decay"].asDouble(), 1, 30000) -
-                    normalizedLog(180, 1, 30000)) < 0.1);
+    CHECK(std::fabs(normalizedLog(p["cutoff"].asDouble(), 18, 21000) -
+                    normalizedLog(900, 18, 21000)) < 0.1);
+    CHECK(std::fabs(p["depth"].asDouble() - 4.0) / 14.0 < 0.1);
+    CHECK(std::fabs(p["sub"].asDouble() - 70.0) / 100.0 < 0.1);
     // The best candidate is a render the session knows (adopted on the next command).
     const std::string best = result["render"].asString();
     json::Value cmp = h.call("compare", R"({"reference": "rd_1", "test": ")" + best + R"("})");
@@ -142,7 +139,7 @@ TEST_CASE("optimize recovers a hidden patch from its render") {
     CHECK(saved->latency == ref["latency_samples"].asInt());
     json::Value again =
         h.call("optimize.start", R"({"instance":"in_1",
-        "params":["filter1.cutoff"],"target":{"reference":")" +
+        "params":["cutoff"],"target":{"reference":")" +
                                      best + R"("},"evaluations":10,"max_seconds":10})");
     CHECK(h.waitDone(again["job"].asString())["status"].asString() == "done");
     // The merge patch applies as-is.
@@ -154,8 +151,7 @@ TEST_CASE("optimize hits a descriptor profile; cancellation stops a job") {
     Harness h;
     h.call("plugin.load", R"({"plugin": ")" + kSynth.generic_string() + R"("})");
     h.call("patch.set", kPatch);
-    json::Value started =
-        h.call("optimize.start", R"({"instance": "in_1", "params": ["filter1.cutoff"],
+    json::Value started = h.call("optimize.start", R"({"instance": "in_1", "params": ["cutoff"],
         "target": {"profile": {"schema": "supple.analysis-profile/1.0",
                    "targets": {"spectral.centroid_hz.median": {"target": 1500, "tolerance": 50}}}},
         "phrase": "1: C3:h r:h", "seconds": 1.0, "tail_s": 0.3, "evaluations": 100, "max_seconds": 600,
@@ -203,7 +199,7 @@ TEST_CASE("compare reports the scored loss the optimizer minimizes") {
     h.call("patch.set", kPatch);
     const std::string render = R"({"notation": "1: C3:h r:h", "seconds": 1.0, "tail_s": 0.3})";
     json::Value first = h.call("render", render);
-    h.call("param.set", R"({"instance": "in_1", "values": {"filter1.cutoff": 6000}})");
+    h.call("param.set", R"({"instance": "in_1", "values": {"cutoff": 6000}})");
     h.call("render", render);
 
     // Identical renders: a zero loss, both note-offs taken from the renders.
@@ -258,14 +254,12 @@ TEST_CASE("a render depends only on the patch, not on the session's history") {
     Harness h;
     h.call("plugin.load", R"({"plugin": ")" + kSynth.generic_string() + R"("})");
     const std::string render = R"({"notation": "1: C3:h r:h", "seconds": 1.0, "tail_s": 0.3})";
-    const std::string start = R"({"instance": "in_1", "patch": {"schema": "supple.marram-patch/1.0",
-        "params": {"voice.mode": "mono", "voice.glide": "20 ms", "osc1.wave": "sine",
-                   "osc1.to": "direct", "amp.attack": "3 ms", "amp.sustain": "100 %",
-                   "amp.release": "80 ms"}}})";
-    const std::string level = R"({"instance": "in_1", "patch": {"schema": "supple.marram-patch/1.0",
-        "params": {"voice.mode": "mono", "voice.glide": "20 ms", "osc1.wave": "sine",
-                   "osc1.to": "direct", "amp.attack": "3 ms", "amp.sustain": "100 %",
-                   "amp.release": "80 ms", "output": "0.825 dB"}}})";
+    const std::string start = R"({"instance": "in_1", "patch": {"schema": "supple.sundog-patch/1.0",
+        "params": {"play": "mono", "glide": "20 ms", "core": "sine", "mode": "open",
+                   "attack": "3 ms", "sustain": "100 %", "release": "80 ms"}}})";
+    const std::string level = R"({"instance": "in_1", "patch": {"schema": "supple.sundog-patch/1.0",
+        "params": {"play": "mono", "glide": "20 ms", "core": "sine", "mode": "open",
+                   "attack": "3 ms", "sustain": "100 %", "release": "80 ms", "output": "-15.175 dB"}}})";
 
     // (a) fresh: the target patch is the session's first render.
     h.call("patch.set", level);
@@ -275,7 +269,7 @@ TEST_CASE("a render depends only on the patch, not on the session's history") {
     // separate command (a flat params merge, as an agent or the optimizer does).
     h.call("patch.set", start);
     h.call("render", render);
-    h.call("patch.merge", R"({"instance": "in_1", "patch": {"params": {"output": "0.825 dB"}}})");
+    h.call("patch.merge", R"({"instance": "in_1", "patch": {"params": {"output": "-15.175 dB"}}})");
     json::Value after = h.call("render", render);
 
     auto audio = [](const std::string& path) {
@@ -299,21 +293,21 @@ TEST_CASE("a render depends only on the patch, not on the session's history") {
 TEST_CASE("plugin.describe reports parameter activity from the current patch") {
     Harness h;
     h.call("plugin.load", R"({"plugin": ")" + kSynth.generic_string() + R"("})");
-    // With filter 1 off its parameters are inactive; kPatch switches it on,
+    // With the filter open its parameters are inactive; kPatch switches it on,
     // and from then on the plugin reports them active. describe must follow
     // the patch, not the schema as it was at load.
-    h.call("patch.set", R"({"instance": "in_1", "patch": {"schema": "supple.marram-patch/1.0",
-        "params": {"filter1.type": "off"}}})");
+    h.call("patch.set", R"({"instance": "in_1", "patch": {"schema": "supple.sundog-patch/1.0",
+        "params": {"mode": "open"}}})");
     json::Value off = h.call("plugin.describe", R"({"instance": "in_1", "detail": "full"})");
-    CHECK(off["params"]["filter1.cutoff"]["active"].asBool() == false);
+    CHECK(off["params"]["cutoff"]["active"].asBool() == false);
     h.call("patch.set", kPatch);
     json::Value after = h.call("plugin.describe", R"({"instance": "in_1", "detail": "full"})");
-    REQUIRE(after["params"].find("filter1.cutoff") != nullptr);
-    CHECK(after["params"]["filter1.cutoff"].find("active") == nullptr);
-    CHECK(after["params"]["filter1.cutoff"]["type"].asString() == "float");
+    REQUIRE(after["params"].find("cutoff") != nullptr);
+    CHECK(after["params"]["cutoff"].find("active") == nullptr);
+    CHECK(after["params"]["cutoff"]["type"].asString() == "float");
     // The optimizer reads the instance's live schema, so the two agree.
     json::Value probe = h.call("optimize.start",
-                               R"({"instance": "in_1", "params": ["filter1.cutoff"],
+                               R"({"instance": "in_1", "params": ["cutoff"],
             "target": {"profile": {"schema": "supple.analysis-profile/1.0",
                        "targets": {"spectral.centroid_hz.median": {"target": 1500, "tolerance": 100}}}},
             "evaluations": 10, "seconds": 0.2, "tail_s": 0})");
@@ -322,17 +316,17 @@ TEST_CASE("plugin.describe reports parameter activity from the current patch") {
     h.call("job.wait", R"({"job": ")" + probe["job"].asString() + R"(", "timeout_s": 30})");
     // Switch it off again: describe reports inactive and the optimizer
     // refuses the key, the same way round.
-    h.call("patch.set", R"({"instance": "in_1", "patch": {"schema": "supple.marram-patch/1.0",
-        "params": {"filter1.type": "off"}}})");
+    h.call("patch.set", R"({"instance": "in_1", "patch": {"schema": "supple.sundog-patch/1.0",
+        "params": {"mode": "open"}}})");
     json::Value dropped = h.call("plugin.describe", R"({"instance": "in_1", "detail": "full"})");
-    REQUIRE(dropped["params"]["filter1.cutoff"].find("active") != nullptr);
-    CHECK(dropped["params"]["filter1.cutoff"]["active"].asBool() == false);
-    auto refused = requireError(
-        h.d->execute({"optimize.start", j(R"({"instance": "in_1", "params": ["filter1.cutoff"],
+    REQUIRE(dropped["params"]["cutoff"].find("active") != nullptr);
+    CHECK(dropped["params"]["cutoff"]["active"].asBool() == false);
+    auto refused =
+        requireError(h.d->execute({"optimize.start", j(R"({"instance": "in_1", "params": ["cutoff"],
                "target": {"profile": {"schema": "supple.analysis-profile/1.0",
                           "targets": {"spectral.centroid_hz.median": {"target": 1500, "tolerance": 100}}}},
                "evaluations": 10, "seconds": 0.2, "tail_s": 0})"),
-                      kTest}));
+                                   kTest}));
     CHECK(refused.code == "optimize.not_tunable");
 }
 
@@ -472,7 +466,7 @@ TEST_CASE("reference read and analysis run on the job worker after optimize.star
     REQUIRE(audio::writeWav(file, audio, {}));
     const auto start = std::chrono::steady_clock::now();
     auto started = h.call("optimize.start", R"({"instance":"in_1",
-        "params":["filter1.cutoff"],"target":{"reference":")" +
+        "params":["cutoff"],"target":{"reference":")" +
                                                 file.generic_string() +
                                                 R"("},"evaluations":10,"max_seconds":10})");
     const double ms =
@@ -497,7 +491,7 @@ TEST_CASE("invalid profiles and universally rejected patches fail jobs") {
     Harness h;
     h.call("plugin.load", R"({"plugin": ")" + kSynth.generic_string() + R"("})");
     h.call("patch.set", kPatch);
-    auto bad = h.call("optimize.start", R"({"instance":"in_1","params":["filter1.cutoff"],
+    auto bad = h.call("optimize.start", R"({"instance":"in_1","params":["cutoff"],
         "target":{"profile":{"schema":"wrong","targets":{}}},"evaluations":10})");
     auto failure = h.waitDone(bad["job"].asString());
     REQUIRE(failure["status"].asString() == "failed");
@@ -520,7 +514,7 @@ TEST_CASE("profile weights scale candidate loss") {
     h.call("patch.set", kPatch);
     auto runWeight = [&](int weight) {
         const std::string args =
-            R"({"instance":"in_1","params":["filter1.cutoff"],
+            R"({"instance":"in_1","params":["cutoff"],
             "target":{"profile":{"schema":"supple.analysis-profile/1.0","targets":{
             "spectral.centroid_hz.median":{"target":1,"tolerance":1,"weight":)" +
             std::to_string(weight) +
@@ -600,12 +594,11 @@ TEST_CASE("job.cancel stops a generation after the current candidate") {
 TEST_CASE("a flat params merge renders the same whether or not the session rendered before") {
     // An agent's sequence, from an MCP origin: the starting patch, optionally a
     // render, then one flat merge of the amp envelope + level.
-    const std::string start = R"({"instance": "in_1", "patch": {"schema": "supple.marram-patch/1.0",
-        "params": {"voice.mode": "mono", "voice.glide": "20 ms", "osc1.wave": "sine",
-                   "osc1.to": "direct", "amp.attack": "3 ms", "amp.sustain": "100 %",
-                   "amp.release": "80 ms"}}})";
-    const std::string merge = R"({"instance": "in_1", "patch": {"params": {"amp.attack": 0.001042,
-        "amp.decay": 256.198095, "amp.sustain": 99.997281, "amp.release": 198.32985, "amp.level": 0.82515}}})";
+    const std::string start = R"({"instance": "in_1", "patch": {"schema": "supple.sundog-patch/1.0",
+        "params": {"play": "mono", "glide": "20 ms", "core": "sine", "mode": "open",
+                   "attack": "3 ms", "sustain": "100 %", "release": "80 ms"}}})";
+    const std::string merge = R"({"instance": "in_1", "patch": {"params": {"attack": 1.042,
+        "decay": 256.198095, "sustain": 99.997281, "release": 198.32985, "output": -15.17485}}})";
     const std::string render =
         R"({"notation": "notation 1\nmeter 4/4\nvoice v ch 1 vel 96\n1: C2:q r:*", "tail_s": 2})";
     const cmd::Origin mcp{cmd::Origin::Type::Mcp, "supple-eval", {}};

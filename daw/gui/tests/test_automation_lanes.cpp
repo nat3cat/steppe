@@ -292,7 +292,7 @@ TEST_CASE("a plug-in parameter's lane is titled with its effect and the paramete
     model::EditTxn txn(model::Session::create(), 1);
     model::FxInstance fx;
     fx.plugin.id = "com.example.synth";
-    fx.plugin.name = "Marram";
+    fx.plugin.name = "Sundog";
     const auto synth = txn.create(fx);
     fx.label = "Lead";
     const auto labelled = txn.create(fx);
@@ -311,9 +311,9 @@ TEST_CASE("a plug-in parameter's lane is titled with its effect and the paramete
     views::EnvScale scale;
     scale.kind = views::EnvScale::Kind::Plugin;
     scale.param = described;
-    CHECK(views::envTitle(env, s, &scale) == "Marram \u00b7 Filter 1 Cutoff");
+    CHECK(views::envTitle(env, s, &scale) == "Sundog \u00b7 Filter 1 Cutoff");
     // Not described: the key, still after the effect's name.
-    CHECK(views::envTitle(env, s) == "Marram \u00b7 filter1.cutoff");
+    CHECK(views::envTitle(env, s) == "Sundog \u00b7 filter1.cutoff");
     // The effect's own label wins over the plug-in's name.
     env.target = {labelled, "filter1.cutoff"};
     CHECK(views::envTitle(env, s, &scale) == "Lead \u00b7 Filter 1 Cutoff");

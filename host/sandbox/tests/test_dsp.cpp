@@ -80,7 +80,7 @@ struct Harness {
 TEST_CASE("DSP artifact names are bounded and distinguish altered plugin IDs") {
     using dsp_commands::artifactId;
     CHECK(artifactId("com.example-safe_1.0") == "com.example-safe_1.0");
-    CHECK(artifactId("com.suppleaudio.marram") == "com.suppleaudio.marram");
+    CHECK(artifactId("com.suppleaudio.sundog") == "com.suppleaudio.sundog");
     CHECK(artifactId("com.example:g") == "com.example_g-cc81f5fbfb637d01");
     CHECK(artifactId("com.example:g") != artifactId("com.example_g-cc81f5fbfb637d01"));
     CHECK(artifactId("x-0123456789ABCDEF") != "x-0123456789ABCDEF");
@@ -740,46 +740,6 @@ TEST_CASE("dsp.edit replaces text in a script in order, and saves nothing when a
     auto lines = edit(R"([{"old":"36, 0);\n    void process","new":"36, 6);\n    void process"}])");
     REQUIRE(lines);
     CHECK(readTextFile(file).value().find("36, 6);\r\n    void process") != std::string::npos);
-}
-
-TEST_CASE("every recipe patch plays on Marram") {
-    const fs::path readers = SESSION_CLAP_DIR;
-    if (!fs::exists(readers / "Marram.clap")) {
-        MESSAGE("skipped: no Marram in " << readers.string());
-        return;
-    }
-    std::ifstream in(SUPPLE_MARRAM_RECIPES);
-    REQUIRE(in);
-    std::stringstream raw;
-    raw << in.rdbuf();
-    const auto doc = requireValue(json::parse(raw.str()));
-    const auto* recipes = doc.find("recipes");
-    REQUIRE((recipes && recipes->isArray()));
-    Root root;
-    SessionOptions o;
-    o.workdir = root.path;
-    o.pluginPath = {readers};
-    auto session = requireValue(Session::open(o));
-    SandboxHost host(std::move(session), {});
-    cmd::Registry registry;
-    registerCommands(registry);
-    cmd::Dispatcher bus(registry, host);
-    auto call = [&](std::string name, std::string_view args) {
-        return requireValue(bus.execute({std::move(name), json::parse(args).value(), kTest}));
-    };
-    call("plugin.load", R"({"plugin":"com.suppleaudio.marram"})");
-    int patches = 0;
-    for (const auto& entry : recipes->asArray()) {
-        const auto* patch = entry.find("patch");
-        REQUIRE(patch);
-        const std::string text = json::write(*patch).value();
-        INFO(text.substr(0, 120));
-        call("patch.set", R"({"instance":"in_1","patch":)" + text + "}");
-        CHECK(call("render", R"({"notation":"1: C3:q r:*","tail_s":0})")["peak_dbfs"].asDouble() >
-              -40);
-        ++patches;
-    }
-    CHECK(patches == 11);  // the anatomy and ten recipes
 }
 
 TEST_CASE("dsp.test measures a script through the player and names what goes wrong") {

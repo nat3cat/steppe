@@ -47,26 +47,25 @@ TEST_CASE("the plugin browser names the plugin's file and marks a shadowed copy"
     REQUIRE(f.fx->open(track));
     f.click("fx.add");
     REQUIRE(f.fx->browser().isOpen());
-    f.type("Hickory");
+    f.type("Rill");
     // The detail line names the file the plugin would be loaded from.
-    CHECK(f.fx->browser().detail().find("Hickory.clap") != std::string::npos);
+    CHECK(f.fx->browser().detail().find("Rill.clap") != std::string::npos);
     CHECK(f.fx->browser().detail().find("shadowed") == std::string::npos);
     CHECK(f.fx->browser().rowText(0).vendor == "stock");
     // A stock plugin's name does not say what it is; the row does.
-    CHECK(f.fx->browser().rowText(0).name == "Hickory (utility)");
+    CHECK(f.fx->browser().rowText(0).name == "Rill (utility)");
     f.key("Escape");
 
     // A copy of the same plugin earlier on the search path shadows the built
     // one; the browser says which copy wins and which is ignored.
     const std::filesystem::path dup = f.dir / "shadow";
     std::filesystem::create_directories(dup);
-    std::filesystem::copy(std::filesystem::path(SUPPLE_SESSION_CLAP_DIR) / "Hickory.clap",
-                          dup / "Hickory.clap",
+    std::filesystem::copy(std::filesystem::path(SUPPLE_CLAP_DIR) / "Rill.clap", dup / "Rill.clap",
                           std::filesystem::copy_options::overwrite_existing |
                               std::filesystem::copy_options::recursive);
     engine::AppOptions options;
     options.workdir = f.dir / "shadow-work";
-    options.pluginPath = {dup, std::filesystem::path(SUPPLE_SESSION_CLAP_DIR)};
+    options.pluginPath = {dup, std::filesystem::path(SUPPLE_CLAP_DIR)};
     options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
     auto app = requireValue(engine::EngineApp::create(options));
     auto registry = engine::engineCommands();
@@ -80,14 +79,14 @@ TEST_CASE("the plugin browser names the plugin's file and marks a shadowed copy"
     auto* search = dynamic_cast<ui::TextField*>(f.uiRoot().find("browser.search"));
     REQUIRE(search);
     f.uiRoot().focus(search);
-    f.type("Hickory");
+    f.type("Rill");
     auto* list = dynamic_cast<ui::List*>(f.uiRoot().find("browser.results"));
     REQUIRE(list);
     bool sawShadowed = false, sawWinner = false;
     std::optional<std::size_t> shadowedRow;
     for (std::size_t i = 0; i < browser.rowCount(); ++i) {
         const auto row = browser.rowText(i);
-        if (row.id != "com.suppleaudio.hickory") continue;
+        if (row.id != "com.suppleaudio.rill") continue;
         if (row.vendor == "shadowed") {
             sawShadowed = true;
             shadowedRow = i;
@@ -100,7 +99,7 @@ TEST_CASE("the plugin browser names the plugin's file and marks a shadowed copy"
     REQUIRE(shadowedRow);
     list->select(*shadowedRow, true);  // as a click or the arrow keys would
     // The shadowed copy is the built one: its own file, and why it is ignored.
-    CHECK(browser.detail().find("Hickory.clap") != std::string::npos);
+    CHECK(browser.detail().find("Rill.clap") != std::string::npos);
     CHECK(browser.detail().find("shadowed") != std::string::npos);
     // The copy the loader would use is the one earlier on the search path.
     list->select(*shadowedRow == 0 ? 1 : 0, true);
@@ -118,7 +117,7 @@ TEST_CASE("the plugin browser with no track given adds to every selected track")
     REQUIRE(f.fx->openToAdd(selection, json::Value()));
     f.frame();
     CHECK(f.uiRoot().find("browser.title")->valueText() == "Add plugin to 2 tracks");
-    f.type("Hickory");
+    f.type("Rill");
     f.key("Return");
     CHECK(f.app->head().tracks.find(one)->chain.size() == 1);
     CHECK(f.app->head().tracks.find(two)->chain.size() == 1);
@@ -126,7 +125,7 @@ TEST_CASE("the plugin browser with no track given adds to every selected track")
     // A strip's own "+" names its track: only that one.
     REQUIRE(f.fx->openToAdd(selection, json::Value(two.str())));
     f.frame();
-    f.type("Hickory");
+    f.type("Rill");
     f.key("Return");
     CHECK(f.app->head().tracks.find(one)->chain.size() == 1);
     CHECK(f.app->head().tracks.find(two)->chain.size() == 2);
@@ -215,9 +214,9 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     };
     // Nothing selected: nothing is added, and the status line says why.
     auto before = f.historyCount();
-    typed("Hickory");
+    typed("Rill");
     REQUIRE(f.fx->sideBrowser().rowCount() >= 1);
-    CHECK(f.fx->sideBrowser().rowText(0).name.find("Hickory") != std::string::npos);
+    CHECK(f.fx->sideBrowser().rowText(0).name.find("Rill") != std::string::npos);
     f.root->key(SDLK_RETURN, 0);
     f.root->frame(false);
     CHECK(status->valueText() == "Select a track first");
@@ -231,7 +230,7 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     CHECK(f.app->head().tracks.find(two)->chain.empty());
     CHECK(status->valueText() == "Added to One");
     CHECK(search->visibleInTree());
-    CHECK(search->text() == "Hickory");
+    CHECK(search->text() == "Rill");
     CHECK(f.historyCount() == before + 1);
 
     // Two tracks: the Add button puts it on both, as one undo step.
@@ -264,7 +263,7 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     REQUIRE(dragged.size() == 1);
     CHECK(dragged[0].phase == ui::DragPhase::Begin);
     CHECK(dragged[0].plugin == plugin);
-    CHECK(dragged[0].name.find("Hickory") != std::string::npos);
+    CHECK(dragged[0].name.find("Rill") != std::string::npos);
     typed("no such plugin");
     CHECK(f.fx->sideBrowser().rowCount() == 0);
     f.root->pointer({ui::PointerEvent::Type::Move, {first.x - 300, first.y}, 1, 1});
@@ -273,20 +272,20 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     CHECK(dragged[2].phase == ui::DragPhase::End);
     CHECK(dragged[2].plugin == plugin);
     CHECK(f.historyCount() == before);
-    typed("Hickory");
+    typed("Rill");
 
     // The strip's popup browser opens beside it; each keeps its own search.
     REQUIRE(f.fx->openToAdd(f.selection, json::Value(two.str())));
     f.root->frame(false);
     REQUIRE(f.root->find("browser.search"));
     CHECK(f.root->find("browser.title")->valueText() == "Add plugin to Two");
-    f.root->text("Hickory");
+    f.root->text("Rill");
     f.root->key(SDLK_RETURN, 0);
     f.root->frame(false);
     CHECK_FALSE(f.root->find("browser.search"));  // the popup closed
     CHECK(f.app->head().tracks.find(two)->chain.size() == 3);
     CHECK(f.app->head().tracks.find(one)->chain.size() == 3);
-    CHECK(search->text() == "Hickory");
+    CHECK(search->text() == "Rill");
 
     // A favourite set in one is first in the other when it comes into view.
     typed("");
@@ -398,9 +397,9 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
 
     // Two chains saved from a track: listed by name with their size, when
     // the page next comes into view.
-    REQUIRE(f.run("fx.add", f.args({{"track", source.str()}, {"plugin", f.pluginId("Hickory")}})));
+    REQUIRE(f.run("fx.add", f.args({{"track", source.str()}, {"plugin", f.pluginId("Rill")}})));
     REQUIRE(f.run("fx.chain.save", f.args({{"track", source.str()}, {"name", "Clean"}})));
-    REQUIRE(f.run("fx.add", f.args({{"track", source.str()}, {"plugin", f.pluginId("Hickory")}})));
+    REQUIRE(f.run("fx.add", f.args({{"track", source.str()}, {"plugin", f.pluginId("Rill")}})));
     REQUIRE(f.run("fx.chain.save", f.args({{"track", source.str()}, {"name", "Vocal bus"}})));
     CHECK(browser.page("chains").rowCount() == 0);  // not read while nothing asked
     pick(0.125f);
@@ -549,7 +548,7 @@ TEST_CASE("the side panel's browser calls a track that refuses by its name, neve
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
-    f.addFx(keys, "Hickory");
+    f.addFx(keys, "Rill");
     f.call(
         "item.add",
         f.args({{"track", keys.str()}, {"position", 0.0}, {"notation", "voice v; 1: c4:q r:*"}}));
@@ -561,7 +560,7 @@ TEST_CASE("the side panel's browser calls a track that refuses by its name, neve
     browser.setVisible(true);
     f.selection.selectTracks({keys});
     const auto steps = f.historyCount();
-    for (const auto& [kind, search] : {std::pair{"chains", "clean"}, {"plugins", "hickory"}}) {
+    for (const auto& [kind, search] : {std::pair{"chains", "clean"}, {"plugins", "rill"}}) {
         browser.show(kind);
         f.root->frame(false);
         browser.focusSearch();
@@ -1135,7 +1134,7 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
 }
 
 TEST_CASE("a recording that plays in the browser goes on when a save moves the project's media") {
-    Fixture f(false, Fixture::Bundle::Archived, {}, "unsaved");
+    Fixture f(false, {}, "unsaved");
     if (!f.ok) return;
     audio::AudioData audio;
     audio.sampleRate = 8000;
@@ -1218,7 +1217,7 @@ TEST_CASE("a recording that plays in the browser goes on when a save moves the p
 }
 
 TEST_CASE("a file played from an unsaved project's folder can be stopped after the first save") {
-    Fixture f(false, Fixture::Bundle::Archived, {}, "unsaved");
+    Fixture f(false, {}, "unsaved");
     if (!f.ok) return;
     audio::AudioData audio;
     audio.sampleRate = 8000;
@@ -1724,7 +1723,7 @@ TEST_CASE("the bar beside Play shows the place in the file and goes to another")
 
 #if SUPPLE_GUI_TEST_STOCK_PLUGINS
 TEST_CASE("the plugin browsers find instruments inside a family and processors by task") {
-    Fixture f(false, Fixture::Bundle::Current);
+    Fixture f;
     if (!f.ok) return;
     auto& catalog = f.fx->browser();
     std::string added;
@@ -1799,10 +1798,10 @@ TEST_CASE("the plugin browser finds a stock plugin by what it is") {
     f.snapshot("plugin-browser.png");
     f.type("reverb");
     const auto& shown = f.fx->browser().shown();
-    const auto ghyll = std::find(shown.begin(), shown.end(), "com.suppleaudio.ghyll");
-    REQUIRE(ghyll != shown.end());
-    CHECK(f.fx->browser().rowText(static_cast<std::size_t>(ghyll - shown.begin())).name ==
-          "Ghyll (reverb)");
+    const auto cavern = std::find(shown.begin(), shown.end(), "com.suppleaudio.cavern");
+    REQUIRE(cavern != shown.end());
+    CHECK(f.fx->browser().rowText(static_cast<std::size_t>(cavern - shown.begin())).name ==
+          "Cavern (reverb)");
     f.key("Escape");
 }
 
@@ -1823,7 +1822,7 @@ TEST_CASE("plugin browser: category, favourites and search compose without chang
     f.snapshot("browser-instruments.png");
     REQUIRE(f.click("browser.filter.effects"));
     CHECK(catalog.rowCount() + instruments == all);
-    f.type("Hickory");
+    f.type("Rill");
     REQUIRE(catalog.rowCount() == 1);
     REQUIRE(f.click("browser.fav"));
     REQUIRE(f.click("browser.filter.favourites"));
@@ -1859,14 +1858,14 @@ TEST_CASE("simultaneous plugin browsers preserve each other's favourite toggles"
         root.frame(false);
         REQUIRE(root.click("browser.fav"));
     };
-    const auto a = f.pluginId("Hickory"), b = f.pluginId("Yarrow");
-    toggle(*f.root, "Hickory");
-    toggle(f.panel->root(), "Yarrow");
+    const auto a = f.pluginId("Rill"), b = f.pluginId("Cirrus");
+    toggle(*f.root, "Rill");
+    toggle(f.panel->root(), "Cirrus");
     auto saved = gui::Favourites::load(file);
     REQUIRE(saved);
     CHECK(saved->has(a));
     CHECK(saved->has(b));
-    toggle(*f.root, "Hickory");  // remove A through its older browser cache
+    toggle(*f.root, "Rill");  // remove A through its older browser cache
     saved = gui::Favourites::load(file);
     REQUIRE(saved);
     CHECK_FALSE(saved->has(a));
@@ -1885,7 +1884,7 @@ TEST_CASE("plugin browser: a favourites file it cannot read is kept as a copy, a
     browser.open([](const std::string&) {});
     f.root->frame(false);
     f.root->focus(f.root->find("browser.search"));
-    f.root->text("Hickory");
+    f.root->text("Rill");
     f.root->frame(false);
     REQUIRE(f.root->click("browser.fav"));
     const auto* status = dynamic_cast<ui::Label*>(f.root->find("browser.status"));
@@ -1894,6 +1893,6 @@ TEST_CASE("plugin browser: a favourites file it cannot read is kept as a copy, a
     copy += ".bak";
     CHECK(status->text().find("kept as " + copy.filename().string()) != std::string::npos);
     CHECK(std::filesystem::exists(copy));
-    CHECK(gui::Favourites::load(file)->has(f.pluginId("Hickory")));
+    CHECK(gui::Favourites::load(file)->has(f.pluginId("Rill")));
     browser.close();
 }

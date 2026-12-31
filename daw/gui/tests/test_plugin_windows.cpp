@@ -313,7 +313,7 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
     engine::AppOptions options;
     options.workdir = std::filesystem::temp_directory_path() /
                       ("supple-editor-replace-" + std::to_string(testProcessId()));
-    options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR)};
+    options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
     options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
     auto app = requireValue(engine::EngineApp::create(options));
     auto registry = engine::engineCommands();
@@ -328,7 +328,7 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
     std::string plugin;
     json::Value list = run("plugin.list", json::Value::object());
     for (const json::Value& p : list["plugins"].asArray())
-        if (const json::Value* n = p.find("name"); n && n->isString() && n->asString() == "Hickory")
+        if (const json::Value* n = p.find("name"); n && n->isString() && n->asString() == "Rill")
             plugin = p.find("id")->asString();
     if (plugin.empty()) {
         MESSAGE("skipped: the stock plugins are not built");
@@ -387,7 +387,7 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
         };
         const std::string firstTitle = title();
         const auto other = *model::Id::parse(
-            run("fx.add", json::Value::object({{"track", trackId}, {"plugin", "Sorrel"}}))["fx"]
+            run("fx.add", json::Value::object({{"track", trackId}, {"plugin", "Kestrel"}}))["fx"]
                 .asString());
         const auto edit = requireValue(app->beginTransaction(origin, "Replace plug-in"));
         app->txn().put<model::FxInstance>(fx, *app->head().fx.find(other));
@@ -395,7 +395,7 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
         pump(200);
         REQUIRE(app->instanceOf(fx));
         CHECK(app->instanceOf(fx)->editorOpen());
-        CHECK(title().starts_with("Sorrel"));
+        CHECK(title().starts_with("Kestrel"));
         REQUIRE(app->history().undo());
         pump(200);
         REQUIRE(app->instanceOf(fx));

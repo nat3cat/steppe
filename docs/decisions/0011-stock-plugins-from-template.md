@@ -14,9 +14,7 @@
   restores those; empty delay memory is restored by its size and cleared in place. Where it cannot prove
   this, it copies everything.
 - Names come from nature. IDs (`com.suppleaudio.<name>`) and state tags are permanent.
-  A different instrument or processor gets a fresh ID. [Session readers](../specs/session-readers.md)
-  keep their own modules, assets and regression tests. The application can load a project by ID
-  without requiring a user to install a second collection in another host.
+  A different instrument or processor gets a fresh ID.
 
 ## Why
 

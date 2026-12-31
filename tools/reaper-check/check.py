@@ -86,41 +86,6 @@ CASES = {
     "com.suppleaudio.sundog": instrument("Sundog", -48, 6, start=-16),
     "com.suppleaudio.moraine": instrument("Moraine", -60, 12, start=-10),
     "com.suppleaudio.shoal": instrument("Shoal", -60, 12, start=-10, notes=(36, 38, 42, 46)),
-    # Session readers keep their own acceptance cases.
-    "com.suppleaudio.yarrow": Case("Yarrow", False, "Output", .5, .25, "gain", True),
-    "com.suppleaudio.sundew": Case("Sundew", False, "Threshold", 1, .4),
-    "com.suppleaudio.treeline": Case("Treeline", False, "Ceiling", 1, 0, passthrough=True),
-    "com.suppleaudio.gorse": Case("Gorse", False, "Output", .5, .25, "gain", True),
-    "com.suppleaudio.hickory": Case("Hickory", False, "Gain",
-                                  normalized(0, -60, 24), normalized(-12, -60, 24), "gain", True),
-    "com.suppleaudio.sorrel": Case("Sorrel", False, "Threshold",
-                                 normalized(-80, -80, 0), normalized(-6, -80, 0), passthrough=True),
-    "com.suppleaudio.teasel": Case("Teasel", False, "Output", .5, .25, "gain"),
-    "com.suppleaudio.bracken": Case("Bracken", False, "Output", .5, .25, "gain"),
-    "com.suppleaudio.ghyll": Case("Ghyll", False, "Output", .5, .25, "gain"),
-    "com.suppleaudio.pollia": Case("Pollia", False, "Output", .5, .25, "gain"),
-    "com.suppleaudio.lichen": Case("Lichen", False, "Target", 0, 1, "transparent", True),
-    "com.suppleaudio.marram": Case("Marram", True, "Output",
-                                 normalized(0, -36, 12), normalized(-12, -36, 12), "gain"),
-    "com.suppleaudio.withy": Case("Withy", False, "Output", .5, .25, "gain"),
-    "com.suppleaudio.umber": Case("Umber", False, "Output", .5, .25, "gain"),
-    "com.suppleaudio.sedge": Case("Sedge", False, "Tolerance", 0, 1, "transparent", True),
-    "com.suppleaudio.gain": Case("Gain", False, "Gain",
-                               normalized(0, -32, 32), normalized(-12, -32, 32), "gain", True),
-    "com.suppleaudio.hornbeam": Case("Hornbeam", False, "Output", .5, .25, "gain"),
-    "com.suppleaudio.coppice": Case("Coppice", True, "Output",
-                                  normalized(0, -36, 12), normalized(-12, -36, 12), "gain"),
-    "com.suppleaudio.pollard": Case("Pollard", True, "Output",
-                                  normalized(0, -36, 12), normalized(-12, -36, 12), "gain"),
-    "com.suppleaudio.drumlin": Case("Drumlin", True, "Output",
-                                  normalized(0, -36, 12), normalized(-12, -36, 12), "gain",
-                                  notes=(36, 38, 42, 46)),
-    "com.suppleaudio.rowan": Case("Rowan", True, "Volume",
-                                normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
-    "com.suppleaudio.larch": Case("Larch", True, "Volume",
-                                normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
-    "com.suppleaudio.spruce": Case("Spruce", True, "Volume",
-                                 normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
     "com.suppleaudio.script-player": Case("Script Player", False, "Gain",
                                         normalized(0, -24, 12), normalized(-12, -24, 12),
                                         "gain", True, host_name="Smoke"),
@@ -699,9 +664,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.reaper or not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("REAPER executable and positive finite timeout required")
-    plugin_dir = args.build_dir.resolve() / "plugins"
-    inventory = [p for subdir in ("clap", "sessions")
-                 for p in sorted((plugin_dir / subdir).glob("*.clap"))]
+    plugin_dir = args.build_dir.resolve() / "plugins/clap"
+    inventory = sorted(plugin_dir.glob("*.clap"))
     if not inventory:
         parser.error(f"no CLAP artifacts in {plugin_dir}; build the selected preset first")
     directory = ROOT / "build/reaper-check" / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
@@ -709,7 +673,7 @@ def main(argv=None):
     user_config = Path.home() / ".config/REAPER"
     before = snapshot(user_config)
     write_json(directory / "suite.config-before.json", before)
-    results, runners = [], {}
+    results, runner = [], None
     fatal = None
     fatal_error = None
     try:
@@ -730,13 +694,11 @@ def main(argv=None):
             if args.plugin and plugin_id not in args.plugin:
                 continue
             seen.add(plugin_id)
-            # Load the public and private catalogues in independent host profiles.
-            if artifact.parent not in runners:
-                profile = directory / artifact.parent.name
+            if runner is None:
+                profile = directory / plugin_dir.name
                 profile.mkdir(mode=0o700)
-                ini = private_config(profile, artifact.parent, user_config)
-                runners[artifact.parent] = Runner(args.reaper, ini, user_config, directory, args.timeout)
-            runner = runners[artifact.parent]
+                ini = private_config(profile, plugin_dir, user_config)
+                runner = Runner(args.reaper, ini, user_config, directory, args.timeout)
             results.append(check_plugin(plugin_id, case, runner, directory / case.artifact,
                                         runner.ini.parent, media, args.editor))
         for missing in set(args.plugin or ()) - seen:
@@ -759,7 +721,7 @@ def main(argv=None):
                                 for p in inventory],
                   "version": next((r.get("metadata", {}).get("version") for r in results
                                    if r.get("metadata", {}).get("version")), "unavailable"),
-                  "commands": [cmd for r in runners.values() for cmd in r.commands], "results": results,
+                  "commands": runner.commands if runner else [], "results": results,
                   "editor_requested": args.editor,
                   "fatal": fatal, "error": fatal_error, "user_config_unchanged": not changed}
         write_json(directory / "report.json", report)

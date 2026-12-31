@@ -43,11 +43,9 @@ struct FxFixture : OffscreenWindow, TestEngine {
     bool ok = false;
     std::optional<model::Id> editVoice;
 
-    enum class Bundle { Archived, Current };
     // `fixtures`: the host test plug-ins too (com.suppleaudio.test.*). `more`: other plug-in files.
     // `scratch`: the unsaved project's folder in `dir`; empty: it has none of its own.
-    explicit FxFixture(bool fixtures = false, Bundle bundle = Bundle::Archived,
-                       const std::vector<std::filesystem::path>& more = {},
+    explicit FxFixture(bool fixtures = false, const std::vector<std::filesystem::path>& more = {},
                        const std::filesystem::path& scratch = {}) {
         dir = std::filesystem::path(__FILE__)
                   .parent_path()
@@ -65,11 +63,7 @@ struct FxFixture : OffscreenWindow, TestEngine {
         options.chainDir = dir / "chains";
         options.presetDir = dir / "presets";
         if (!scratch.empty()) options.scratchDir = dir / scratch;
-        if (bundle == Bundle::Current)
-            options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
-        else
-            options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR),
-                                  std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"};
+        options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
         if (fixtures) options.pluginPath.push_back(FIXTURE_CLAP_PATH);
         options.pluginPath.insert(options.pluginPath.end(), more.begin(), more.end());
         options.identity = host::HostIdentity{name(), "Supple Audio", "", "0"};
@@ -274,16 +268,22 @@ struct FxFixture : OffscreenWindow, TestEngine {
         REQUIRE(app->commitTransaction(edit));
     }
     // The Parameters tab's slider for `key`, scrolled into view.
-    ui::Slider* paramSlider(const std::string& key) {
+    // The parameter's control, its row scrolled into view.
+    ui::Node* paramControl(const std::string& key) {
         frame();
-        auto* slider = dynamic_cast<ui::Slider*>(uiRoot().find("fx.param." + key));
-        REQUIRE(slider);
-        for (ui::Node* n = slider->parent(); n; n = n->parent())
+        ui::Node* control = uiRoot().find("fx.param." + key);
+        REQUIRE(control);
+        for (ui::Node* n = control->parent(); n; n = n->parent())
             if (auto* view = dynamic_cast<ui::ScrollView*>(n)) {
-                view->scrollTo(view->scroll() + slider->bounds().y - view->bounds().y - 20);
+                view->scrollTo(view->scroll() + control->bounds().y - view->bounds().y - 20);
                 break;
             }
         frame();
+        return control;
+    }
+    ui::Slider* paramSlider(const std::string& key) {
+        auto* slider = dynamic_cast<ui::Slider*>(paramControl(key));
+        REQUIRE(slider);
         return slider;
     }
 };

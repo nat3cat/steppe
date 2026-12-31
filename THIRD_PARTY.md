@@ -80,28 +80,24 @@ Plex, Fraunces; OFL-1.1) travel with each plugin copy with their license files.
 The scores in [Moraine](plugins/moraine/samples/recipes.json) are performed
 by the stock instruments and effects. [Shoal](plugins/shoal/samples/recipes.json)
 uses a [percussion synthesizer](tools/factory-samples/percussion.py).
-The session readers Coppice and Pollard use recordings of Marram.
-All four sets of embedded FLACs are original
+Both sets of embedded FLACs are original
 works rendered with [the factory renderer](tools/factory-samples/render.py)
 and dedicated to the public domain under CC0 1.0. See the licences for
-[Moraine](plugins/moraine/samples/LICENSE),
-[Shoal](plugins/shoal/samples/LICENSE),
-[Coppice](plugins/legacy/coppice/samples/LICENSE) and
-[Pollard](plugins/legacy/pollard/samples/LICENSE).
+[Moraine](plugins/moraine/samples/LICENSE) and
+[Shoal](plugins/shoal/samples/LICENSE).
 
 ### Recordings the instruments were fitted to
 
 The instruments below [synthesize their sound](docs/specs/fitting.md). We used
 these recordings for measurements and listening tests. No audio from them is
-in this repository, in a plug-in or in a package. Drumlin, Larch, Rowan and
-Spruce remain available to [saved sessions](docs/specs/session-readers.md).
+in this repository, in a plug-in or in a package.
 
 | Instrument | Recordings | By | Licence |
 |---|---|---|---|
-| Cairn, Drumlin | [Salamander Drumkit](https://archive.org/details/SalamanderDrumkit), version 1 | Alexander Holm | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/); by its readme, share-alike applies only to changed samples and new sample libraries |
-| Linden, Larch | [Old Piano FB](https://freepats.zenvoid.org/Piano/honky-tonk-piano.html), 2020-04-01 | Piotr Barcz, published by FreePats | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| Strata, Rowan | [RickenbackerBass](https://www.airwindows.com/rickenbackerbass/) | Chris Johnson, Airwindows | MIT and [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
-| Linden, Spruce | [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) | Alexander Holm | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| Cairn | [Salamander Drumkit](https://archive.org/details/SalamanderDrumkit), version 1 | Alexander Holm | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/); by its readme, share-alike applies only to changed samples and new sample libraries |
+| Linden | [Old Piano FB](https://freepats.zenvoid.org/Piano/honky-tonk-piano.html), 2020-04-01 | Piotr Barcz, published by FreePats | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Strata | [RickenbackerBass](https://www.airwindows.com/rickenbackerbass/) | Chris Johnson, Airwindows | MIT and [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| Linden | [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) | Alexander Holm | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | Firefly | [Greg Sullivan’s E-Pianos](http://www.sullivang.net/), Yamaha CP80 v1.3, Hohner Pianet T (type 2) v1.3, Wurlitzer EP200 v1.1 | Greg Sullivan, SFZ mapping by kinwie | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | Linden, Aurora, Canopy, Dew, Flint, Grove, Rime, Zephyr | [VS Chamber Orchestra 2 Community Edition](http://vis.versilstudios.net/vsco-community.html), v1.1.0 | Sam Gossner (Versilian Studios) and Simon Dalzell (Ivy Audio), sample cutting by Elan Hickler (Soundemote) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 

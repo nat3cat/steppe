@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """An agent shapes a sound in the sandbox: describe, patch, render, measure, compare and
-optimize Marram, straight from the sandbox and again through the socket proxy.
+optimize Sundog, straight from the sandbox and again through the socket proxy.
 
-  mcp_sound_design.py <sandbox> <proxy> <Marram.clap>
+  mcp_sound_design.py <sandbox> <proxy> <Sundog.clap>
 """
 import json
 import os
@@ -16,17 +16,17 @@ from mcp_stdio import session, wait_for_socket
 from processes import stop
 
 PAD = {
-    "schema": "supple.marram-patch/1.0",
+    "schema": "supple.sundog-patch/1.0",
     "name": "Pad",
     "params": {
-        "filter1.type": "svf", "filter1.cutoff": "900 Hz", "filter1.env": "+0 oct",
-        "amp.attack": "80 ms", "amp.release": "200 ms",
-        "env2.attack": "100 ms", "env2.decay": "400 ms", "env2.sustain": "0 %",
+        "mode": "low_pass", "cutoff": "900 Hz", "depth": "+0 oct",
+        "attack": "80 ms", "release": "200 ms",
+        "rise": "100 ms", "fall": "400 ms", "hold": "0 %",
     },
 }
 BRIGHTER = {
-    "params": {"filter1.cutoff": "1.4 kHz", "filter1.env": "+2 oct"},
-    "routes": {"velocity>filter1.cutoff": {"amount": "+1 oct"}},
+    "params": {"cutoff": "1.4 kHz", "depth": "+2 oct"},
+    "routes": {"velocity>cutoff": {"amount": "+1 oct"}},
 }
 PHRASE = {"seconds": 2.0, "tail_s": 0.3}
 NOTES = "1: C3:h E3:q G3:q"
@@ -42,7 +42,7 @@ def design(mcp, synth):
     instance = loaded["instance"]
     assert loaded["semantic"], loaded
     details = mcp.call("plugin_describe", {"instance": instance, "detail": "summary"})
-    assert details["patch_type"] == PAD["schema"] and "filter1.cutoff" in json.dumps(details), details
+    assert details["patch_type"] == PAD["schema"] and "cutoff" in json.dumps(details), details
 
     def render(name):
         made = mcp.call("render", {"notation": NOTES, "name": name, "analyze": "summary", **PHRASE})
@@ -60,7 +60,7 @@ def design(mcp, synth):
     assert compared["ltas_rms_db"] > 0, compared
 
     job = mcp.call("optimize_start", {
-        "instance": instance, "params": ["filter1.cutoff"], "target": {"profile": PROFILE},
+        "instance": instance, "params": ["cutoff"], "target": {"profile": PROFILE},
         "phrase": NOTES, "evaluations": 20, "max_seconds": 120, "seed": 2, **PHRASE})["job"]
     done = mcp.exec("job.wait", {"job": job, "timeout_s": 120})
     assert done["status"] == "done", done

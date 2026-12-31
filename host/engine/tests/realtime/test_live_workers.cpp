@@ -576,7 +576,7 @@ TEST_CASE("live demand: a graph's static cost seeds its helpers, within its caps
     LiveDemand d;
     d.enable(true);
     TaskGraph g;
-    for (std::uint32_t small : {8u, 32u, 64u}) {  // Gain 8, 32, 64, Yarrow 32: serial
+    for (std::uint32_t small : {8u, 32u, 64u}) {  // a light effect's blocks: serial
         LiveDemand fresh;
         strips(g, small);
         CHECK(fresh.select(g, 7) == 0);

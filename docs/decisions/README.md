@@ -124,7 +124,7 @@ What these pages decided is now where the second column says.
 | 0092, 0093, 0110, 0111 | [0060](0060-live-edits.md) |
 | 0100 | [0095](0095-song-context.md) |
 | 0105 | [command bus](../specs/command-bus.md) |
-| 0108 | [Drumlin](../specs/drumlin.md) |
+| 0108 | the first Drumlin drum machine, no longer here |
 | 0159, 0160 | [0158](0158-workspace-designs.md) |
 | 0122, 0123, 0131, 0132, 0134, 0135, 0138, 0143, 0146 | [0121](0121-music-code.md) |
 | 0126, 0127 | [0125](0125-keeping-a-performance.md) |

@@ -501,10 +501,10 @@ TEST_CASE_FIXTURE(Commands, "FX descriptions reset shared scratch instances") {
     CHECK_FALSE(run(bus, "fx.describe", R"({"fx":"fx_2"})").find("note_names"));
 }
 
-TEST_CASE("fx.describe exposes live CLAP note_names for Drumlin and tracks MIDI map edits") {
-    const auto stock = host::sessionPluginDir();
-    if (!stock || !std::filesystem::exists(*stock / "Drumlin.clap")) {
-        MESSAGE("Drumlin.clap not built: skipping Drumlin fx.describe note_names test");
+TEST_CASE("fx.describe exposes live CLAP note_names for Cairn and tracks MIDI map edits") {
+    const auto stock = host::stockPluginDir();
+    if (!stock || !std::filesystem::exists(*stock / "Cairn.clap")) {
+        MESSAGE("Cairn.clap not built: skipping Cairn fx.describe note_names test");
         return;
     }
     Workdir dir;
@@ -512,11 +512,11 @@ TEST_CASE("fx.describe exposes live CLAP note_names for Drumlin and tracks MIDI 
     EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     run(bus, "track.add", R"({"name":"Drums"})");
-    run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.drumlin"})");
+    run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.cairn"})");
     auto desc = run(bus, "fx.describe", R"({"fx":"fx_1"})");
     REQUIRE(desc.find("note_names"));
     REQUIRE(desc["note_names"].isArray());
-    CHECK(desc["note_names"].size() == 38);
+    CHECK(desc["note_names"].size() == 40);
     auto findKey = [](const json::Value& arr, std::int64_t key) -> const json::Value* {
         for (const auto& e : arr.asArray())
             if (e.isObject() && e.find("key") && e.find("key")->asInt() == key) return &e;
@@ -525,20 +525,20 @@ TEST_CASE("fx.describe exposes live CLAP note_names for Drumlin and tracks MIDI 
     const auto* kick = findKey(desc["note_names"], 36);
     REQUIRE(kick != nullptr);
     CHECK(*kick->find("note") == "C2");
-    CHECK(*kick->find("name") == "Kick (Hard)");
+    CHECK(*kick->find("name") == "Hard kick");
 
     run(bus, "fx.patch.merge",
-        R"({"fx":"fx_1","patch":{"params":{"map_kick":60,"map_snare":-1,"map_tom_floor":72}}})");
+        R"({"fx":"fx_1","patch":{"params":{"map_hard_kick":60,"map_snare_one":-1,"map_floor":72}}})");
     auto remapped = run(bus, "fx.describe", R"({"fx":"fx_1"})");
     REQUIRE(remapped.find("note_names"));
-    CHECK(remapped["note_names"].size() == 36);
+    CHECK(remapped["note_names"].size() == 38);
     CHECK(findKey(remapped["note_names"], 36) == nullptr);
     CHECK(findKey(remapped["note_names"], 38) == nullptr);
     CHECK(findKey(remapped["note_names"], 43) == nullptr);
     const auto* movedKick = findKey(remapped["note_names"], 60);
     REQUIRE(movedKick != nullptr);
     CHECK(*movedKick->find("note") == "C4");
-    CHECK(*movedKick->find("name") == "Kick (Hard)");
+    CHECK(*movedKick->find("name") == "Hard kick");
 }
 
 TEST_CASE_FIXTURE(Commands, "MIDI bus: fx.set chooses a note-output plug-in's replace or merge") {

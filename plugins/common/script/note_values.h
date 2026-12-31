@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-// The note values Teasel's and Withy's motion can follow, by the index of
+// The note values Eddy's motion can follow, by the index of
 // their Sync choice. Included in a script's namespace.
 
 // Quarter notes in a cycle; index 0, Free, has none.

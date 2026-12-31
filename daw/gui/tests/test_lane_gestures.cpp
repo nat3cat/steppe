@@ -662,9 +662,9 @@ TEST_CASE("TCP: a chain with a modulated plug-in marks its fx as the mixer does"
         return f.dispatcher->execute({command, json::parse(args).value(), kUser});
     };
     const model::Id track = f.item(f.itemOnRow(0)).track;
-    auto added = run("fx.add", R"({"track":")" + track.str() + R"(","plugin":"Hickory"})");
+    auto added = run("fx.add", R"({"track":")" + track.str() + R"(","plugin":"Rill"})");
     if (!added) {
-        MESSAGE("skipped: Hickory is not built (partial build)");
+        MESSAGE("skipped: Rill is not built (partial build)");
         return;
     }
     const std::string fx = (*added)["fx"].asString();
@@ -704,7 +704,7 @@ TEST_CASE("TCP: a chain with a modulated plug-in marks its fx as the mixer does"
 
 TEST_CASE(
     "lane headers: the parameter first, a fixed mod column, a modulation-only lane's header") {
-    // "Cutoff · Marram", the owner elided first; "mod" in its
+    // "Cutoff · Sundog", the owner elided first; "mod" in its
     // column, also on a lane without an envelope, whose header has title,
     // mod and hide.
     Fixture f;
@@ -715,9 +715,9 @@ TEST_CASE(
         return r;
     };
     const model::Id track = f.item(f.itemOnRow(0)).track;
-    auto added = run("fx.add", R"({"track":")" + track.str() + R"(","plugin":"Hickory"})");
+    auto added = run("fx.add", R"({"track":")" + track.str() + R"(","plugin":"Rill"})");
     if (!added) {
-        MESSAGE("skipped: Hickory is not built (partial build)");
+        MESSAGE("skipped: Rill is not built (partial build)");
         return;
     }
     const std::string fx = (*added)["fx"].asString();
@@ -783,8 +783,8 @@ TEST_CASE(
     probe.target = modOnly;
     const auto scale = f.view->trackLayout().scaleOf(probe);
     const views::LaneTitle parts = views::laneTitle(probe, s, scale ? &*scale : nullptr);
-    CHECK(parts.owner == "Hickory");
-    CHECK(control(modOnly, "title")->valueText() == parts.param + " · Hickory");
+    CHECK(parts.owner == "Rill");
+    CHECK(control(modOnly, "title")->valueText() == parts.param + " · Rill");
     // A long owner gives way before the parameter does.
     REQUIRE(run("fx.set", R"({"fx":")" + fx +
                               R"(","label":"A plug-in label far too long for any lane header"})"));
@@ -807,7 +807,7 @@ TEST_CASE(
     const std::string low = control(modOnly, "title")->valueText();
     INFO(low);
     REQUIRE(!low.empty());
-    CHECK(low.find("Hickory") == std::string::npos);
+    CHECK(low.find("Rill") == std::string::npos);
     CHECK(low.front() == parts.param.front());
     // "mod" asks the app for the source of that target.
     std::vector<model::EnvTarget> asked;
@@ -843,14 +843,14 @@ TEST_CASE("automation lanes: twin lanes' titles say their chain place or their i
                                          R"(","position":64,"notation":"voice k; 1: C4:w"})"));
     const model::Id other = *model::Id::parse(second["item"].asString());
     auto onTake = [&](model::Id item) -> std::optional<std::string> {
-        auto added = run(
-            "fx.add", R"({"take":")" + f.item(item).activeTake->str() + R"(","plugin":"Teasel"})");
+        auto added = run("fx.add",
+                         R"({"take":")" + f.item(item).activeTake->str() + R"(","plugin":"Silt"})");
         if (!added) return std::nullopt;
         return (*added)["fx"].asString();
     };
     const auto a = onTake(first), b = onTake(other);
     if (!a || !b) {
-        MESSAGE("skipped: Teasel is not built (partial build)");
+        MESSAGE("skipped: Silt is not built (partial build)");
         return;
     }
     auto envOn = [&](const std::string& fx) {
@@ -867,26 +867,26 @@ TEST_CASE("automation lanes: twin lanes' titles say their chain place or their i
     auto barOf = [&](model::Id item) {
         return std::to_string(s.timeMap->barBeat(model::itemSpan(s, f.item(item)).startBeat).bar);
     };
-    CHECK(title(ea) == "Teasel · drive (take: " + (names.empty() ? "" : names + ", ") + "bar " +
+    CHECK(title(ea) == "Silt · drive (take: " + (names.empty() ? "" : names + ", ") + "bar " +
                            barOf(first) + ")");
-    CHECK(title(eb) == "Teasel · drive (take: " + (otherName.empty() ? "" : otherName + ", ") +
+    CHECK(title(eb) == "Silt · drive (take: " + (otherName.empty() ? "" : otherName + ", ") +
                            "bar " + barOf(other) + ")");
     CHECK(title(ea) != title(eb));
-    // A second Teasel in the first take's chain: each is numbered by its place.
-    auto twin = requireValue(run(
-        "fx.add", R"({"take":")" + f.item(first).activeTake->str() + R"(","plugin":"Teasel"})"));
+    // A second Silt in the first take's chain: each is numbered by its place.
+    auto twin = requireValue(
+        run("fx.add", R"({"take":")" + f.item(first).activeTake->str() + R"(","plugin":"Silt"})"));
     const model::Id ec = envOn(twin["fx"].asString());
     const model::Session& now = f.app->head();
     auto titleNow = [&](model::Id env) {
         return views::envTitle(*now.envelopes.find(env), now, nullptr);
     };
-    CHECK(titleNow(ea).starts_with("Teasel 1 · drive (take"));
-    CHECK(titleNow(ec).starts_with("Teasel 2 · drive (take"));
+    CHECK(titleNow(ea).starts_with("Silt 1 · drive (take"));
+    CHECK(titleNow(ec).starts_with("Silt 2 · drive (take"));
     // Alone on its track, a take effect's lane is just "(take)".
     REQUIRE(run("item.remove", R"({"item":")" + other.str() + R"("})"));
     REQUIRE(run("fx.remove", R"({"fx":")" + twin["fx"].asString() + R"("})"));
     const model::Session& alone = f.app->head();
-    CHECK(views::envTitle(*alone.envelopes.find(ea), alone, nullptr) == "Teasel · drive (take)");
+    CHECK(views::envTitle(*alone.envelopes.find(ea), alone, nullptr) == "Silt · drive (take)");
 }
 
 TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item's track") {

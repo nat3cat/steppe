@@ -3,7 +3,7 @@
 """Render 16-bit FLACs from stock instruments and effects through the sandbox's
 MCP server, from synthetic percussion or from sequences of either. Usage:
   tools/factory-samples/render.py <recipes.json> [--out DIR] [--check]
-      [--sandbox PATH] [--plugins DIR] [--plugin PATH] [--flac PATH]
+      [--sandbox PATH] [--plugins DIR] [--flac PATH]
 Defaults: build/dev binaries, and the folder holding recipes.json. A file that
 is already there is kept: factory samples are permanent, because projects play
 them, so a changed sound needs a new name. --out renders all of them elsewhere,
@@ -16,8 +16,7 @@ recipes.json: {"schema": "supple.factory-samples/1.0", "rate": 48000,
      {"product": "Cavern", "params": {"mix": 14}}],
    "notation": "1: C4:w", "tempo": 60, "tail_s": 1.0}
 Each product comes from --plugins. A stage can load a named factory preset
-and then change individual parameters. An older book gives a single "patch"
-instead of a "chain" and plays it through --plugin (the Marram session reader).
+and then change individual parameters.
 For a self-contained percussion sound, give "seconds" and "percussion":
   {"name": "wood", "percussion": ["claves", 491, 0.06, 0.9, 20], "seconds": 0.42}
 The five entries are the kind, pitch in Hz, lifetime in seconds, touch (0
@@ -165,7 +164,6 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--sandbox", default=os.path.join(ROOT, "build/dev/host/sandbox", PRODUCT_SLUG + "-sandbox" + EXE))
     ap.add_argument("--plugins", type=os.path.abspath, default=os.path.join(ROOT, "build/dev/plugins/clap"))
-    ap.add_argument("--plugin", type=os.path.abspath, default=os.path.join(ROOT, "build/dev/plugins/sessions/Marram.clap"))
     ap.add_argument("--flac", default=os.path.join(ROOT, "build/dev/tools/factory-samples/factory-sample-flac" + EXE))
     a = ap.parse_args()
     book = json.load(open(a.recipes, encoding="utf-8"))
@@ -184,8 +182,6 @@ def main():
     server = [a.sandbox, "--mcp", "--workdir", os.path.join(work, "sandbox")]
     if any("chain" in s for s in book["sounds"]):
         server.extend(["--plugin-path", a.plugins])
-    if any("patch" in s for s in book["sounds"]):
-        server.extend(["--plugin-path", a.plugin])
     written, made = [], {}
     with session(server, "factory-samples", env=env) as mcp:
         mcp.call("session_set", {"sample_rate": rate})

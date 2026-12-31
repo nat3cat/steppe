@@ -351,11 +351,11 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
     const std::string item = added["item"].asString();
     const model::Id take = *f.app->head().items.find(*model::Id::parse(item))->activeTake;
     auto made = requireValue(
-        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});
@@ -363,8 +363,7 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
     const std::string route = routed["modulation"].asString();
     const model::Session s = f.app->head();
     // The take's plug-in is named by its item, and so is the route.
-    CHECK(views::objectName(s, fx) ==
-          "Hickory on " + views::objectName(s, *model::Id::parse(item)));
+    CHECK(views::objectName(s, fx) == "Rill on " + views::objectName(s, *model::Id::parse(item)));
     const auto plain = [](const std::string& words) {
         CHECK(words.find("tr_") == std::string::npos);
         CHECK(words.find("it_") == std::string::npos);
@@ -388,7 +387,7 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
         const auto words = views::modulationWarningWords(s, "modulation.not_copied", at, reason);
         REQUIRE(words);
         CHECK(words->starts_with("The modulation of the "));
-        CHECK(words->find("Hickory on ") != std::string::npos);
+        CHECK(words->find("Rill on ") != std::string::npos);
         CHECK(words->find(says) != std::string::npos);
         plain(*words);
     }
@@ -460,11 +459,11 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     };
     // A track's plug-in, removed from the FX window.
     auto made = requireValue(
-        f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     const model::Id route = modulate(fx, key);
@@ -486,7 +485,7 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     const std::string item = added["item"].asString();
     const model::Id take = *f.app->head().items.find(*model::Id::parse(item))->activeTake;
     auto onTake = requireValue(
-        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id takeFx = *model::Id::parse(onTake["fx"].asString());
     (void)modulate(takeFx, key);
     (void)modulate(takeFx, key);  // stacked: a second route
@@ -501,7 +500,7 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     // selected (a builtin action: its steps' warnings, collected).
     const model::Id pad = f.addTrack("Pad");
     auto onPad = requireValue(
-        f.run("fx.add", f.args({{"track", pad.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"track", pad.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id padFx = *model::Id::parse(onPad["fx"].asString());
     const model::Id padRoute = modulate(padFx, key);
     std::string padNamed = views::objectName(f.app->head(), padRoute);
@@ -531,11 +530,11 @@ TEST_CASE("names: a copy of a named take reads apart from the original") {
     const model::Id item = *model::Id::parse(added["item"].asString());
     const model::Id take = *f.app->head().items.find(item)->activeTake;
     auto made = requireValue(
-        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     json::Value points = json::Value::array(), point = json::Value::object();
@@ -557,8 +556,8 @@ TEST_CASE("names: a copy of a named take reads apart from the original") {
     CHECK(views::objectName(s, copy) == "Stabs, take 2");
     const model::Id copyFx = s.takes.find(copy)->chain.front();
     CHECK(views::objectName(s, fx) != views::objectName(s, copyFx));
-    CHECK(views::objectName(s, fx).starts_with("Hickory on Stabs, take 1 of "));
-    CHECK(views::objectName(s, copyFx).starts_with("Hickory on Stabs, take 2 of "));
+    CHECK(views::objectName(s, fx).starts_with("Rill on Stabs, take 1 of "));
+    CHECK(views::objectName(s, copyFx).starts_with("Rill on Stabs, take 2 of "));
     std::vector<std::string> notes;
     for (const auto& e : s.envelopes)
         if (e.value->target.param == key && e.value->target.object.kind == model::Kind::Fx)
@@ -602,11 +601,11 @@ TEST_CASE(
     const model::Id keys = f.addTrack("Keys");
     const model::Id drums = f.addTrack("Drums");
     auto made = requireValue(
-        f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});
@@ -636,11 +635,11 @@ TEST_CASE("modulation words: a send or a track move that would loop says so as i
     auto buss = requireValue(f.run("track.add", f.args({{"name", "Listened"}, {"type", "buss"}})));
     const std::string listened = buss["track"].asString();
     auto made = requireValue(
-        f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});
@@ -680,11 +679,11 @@ TEST_CASE("modulation words: a bound action's refusal is worded by its command")
     const std::string item = added["item"].asString();
     const model::Id take = *f.app->head().items.find(*model::Id::parse(item))->activeTake;
     auto made = requireValue(
-        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
+        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Rill")}})));
     const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});

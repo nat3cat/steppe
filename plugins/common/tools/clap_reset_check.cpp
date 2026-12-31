@@ -153,7 +153,7 @@ double nonDefaultValue(const host::ParamInfo& p) {
 
 // Whether moving this one parameter alone to `value` silences the plugin. It builds a fresh
 // instance and renders a second for each parameter, which dominates the run of a plugin with many
-// switches and choices (Pollard's 82 cost 164 instances, each decoding its samples), so the
+// switches and choices (Cirrus has sixteen bands of them), so the
 // answers are kept per parameter in `known` and the second block size reuses the first's. Whether
 // one parameter mutes a plugin does not depend on the host's block: the block-size check
 // (clap-block-check) is what pins that.

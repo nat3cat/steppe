@@ -9,7 +9,7 @@ The [stock instruments](stock-plugins.md#keys-strings-and-drums) below generate
 sound from motion, excitation, loss and radiation. Their scripts contain
 equations and fitted constants. They need no recordings, impulse responses,
 waveform cycles or sampled spectra. The measurements and comparison renders
-stay local. [Session readers](legacy-fitting.md) have their own fitting notes.
+stay local.
 
 ## Sources
 

@@ -206,12 +206,7 @@ const char* const kVendor = "@PRODUCT_VENDOR@";
   else()
     set(PRODUCT_ID "com.suppleaudio.${name}")
     set(version "1.0.0")
-    if(session_reader)
-      set(folder "${CMAKE_CURRENT_SOURCE_DIR}/../legacy/${name}")
-      set(stage "${CMAKE_BINARY_DIR}/plugins/sessions")
-    else()
-      set(folder "${CMAKE_CURRENT_SOURCE_DIR}/../${name}")
-    endif()
+    set(folder "${CMAKE_CURRENT_SOURCE_DIR}/../${name}")
     set(notices "${CMAKE_CURRENT_BINARY_DIR}/NOTICES.txt")
     set(script "${folder}/script/${name}.cpp")
     # Beside the catalog, the script whole: with the text of what it includes.
@@ -261,11 +256,7 @@ const char* const kVendor = "@PRODUCT_VENDOR@";
     ENTRY_SOURCE "${fw}/plugin/Entry.cpp" BUNDLE_IDENTIFIER "${PRODUCT_ID}" BUNDLE_VERSION "${version}"
     COPY_AFTER_BUILD FALSE PLUGIN_FORMATS ${formats} ASSET_OUTPUT_DIRECTORY "${output}")
   set(clap "${stage}/${artifact}.clap")
-  if(session_reader)
-    set_property(GLOBAL APPEND PROPERTY SUPPLE_SESSION_READERS "${artifact}")
-  else()
-    set_property(GLOBAL APPEND PROPERTY SUPPLE_STAGED_PLUGINS "${artifact}")
-  endif()
+  set_property(GLOBAL APPEND PROPERTY SUPPLE_STAGED_PLUGINS "${artifact}")
   foreach(format IN LISTS formats)
     string(TOLOWER "${format}" ext)
     set(module ${target}_${ext})
@@ -310,10 +301,6 @@ if(SUPPLE_BUILD_TESTS)
 endif()
 
 # Product name, and the knob and optional latency control to exercise in the host.
-set(session_reader ON)
-include(../legacy/Products.cmake)
-set(session_reader OFF)
-
 stock_plugin(Cirrus "Output")
 stock_plugin(Estuary "Mix")
 stock_plugin(Dew "Output" INSTRUMENT)

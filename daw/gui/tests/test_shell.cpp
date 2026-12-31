@@ -700,7 +700,7 @@ TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule"
         return button->textColor();
     };
     CHECK(colour(track).empty());
-    // Disabled: both tracks hold Hickory, so both marks; the rule is the chain's, as in the mixer.
+    // Disabled: both tracks hold Rill, so both marks; the rule is the chain's, as in the mixer.
     a.exec("plugin.override", R"({"plugin":")" + plugin + R"(","mode":"disable"})", origin);
     shell.sync();
     a.root->frame(false);

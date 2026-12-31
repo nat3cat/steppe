@@ -81,8 +81,7 @@ struct WholeApp {
         auto window = Application::MainWindow::open(options);
         if (!offscreenStarted(window)) return;
         engine::AppOptions engineOptions = Application::engineOptions(options);
-        engineOptions.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR),
-                                    std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"};
+        engineOptions.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
         auto engine = engine::EngineApp::create(engineOptions);
         REQUIRE(engine);
         installScanned(**engine, engineOptions.pluginPath);

@@ -83,7 +83,7 @@ struct RollEnvLane {
     model::Envelope envelope;  // as the session had it at the last reload
     views::EnvScale scale;
     double fallback = 0;  // the value without points
-    std::string title;    // "Volume (take)", "Teasel · Drive (take)": the lane's one name
+    std::string title;    // "Volume (take)", "Silt · Drive (take)": the lane's one name
     // A take FX parameter a modulation route shows (`lane`) without any
     // envelope on it: its value and the band, no points, no press but hide;
     // `env` and `envelope` name nothing.

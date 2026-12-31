@@ -465,22 +465,6 @@ void readInBridges(std::span<Module* const> modules, const fs::path& bridge,
 }
 }  // namespace
 
-void omitRetiredCopies(std::vector<fs::path>& files, const fs::path& stock,
-                       const fs::path& sessions) {
-    // Incremental builds and in-place upgrades may leave the previous
-    // public module in place. Never open it ahead of its private reader.
-    // A same-named plug-in anywhere outside our own staging area is the
-    // user's and follows the usual search-path rules.
-    if (stock == sessions) return;
-    std::set<fs::path> readers;
-    for (const auto& path : files)
-        if (path.parent_path() == sessions) readers.insert(path.filename());
-    if (readers.empty()) return;
-    std::erase_if(files, [&](const fs::path& path) {
-        return path.parent_path() == stock && readers.contains(path.filename());
-    });
-}
-
 Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const ScanOptions& options,
                                      ScanReport* report) {
     ScanReport found;
@@ -511,20 +495,13 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
     const auto directory =
         options.cacheDirectory.empty() ? cacheDirectory() : options.cacheDirectory;
     const auto stock = stockPluginDir();
-    const auto sessions = sessionPluginDir();
-    // An explicit scan of the readers alone is useful for inspecting them.
-    // In the application's search path they only resolve saved references.
-    const bool appScan = stock && std::find(paths.begin(), paths.end(), *stock) != paths.end();
-
     auto files = modules(paths);
-    if (appScan && sessions) omitRetiredCopies(files, *stock, *sessions);
     std::vector<Module> all(files.size());
     std::vector<Module*> supervised;
     for (std::size_t k = 0; k < files.size() && !cancelled(options); ++k) {
         Module& m = all[k];
         m.path = files[k];
-        const bool ours = (stock && m.path.parent_path() == *stock) ||
-                          (sessions && m.path.parent_path() == *sessions);
+        const bool ours = stock && m.path.parent_path() == *stock;
         if (options.forceInProcess || (ours && !options.superviseAll)) {
             m.outcome = scanModuleInProcess(m.path);
             continue;
@@ -554,8 +531,6 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
         if (m.cached) ++found.cachedModules;
         if (m.warning) found.warnings.push_back(std::move(*m.warning));
         if (*m.outcome) {
-            if (appScan && sessions && m.path.parent_path() == *sessions)
-                for (auto& plugin : **m.outcome) plugin.sessionOnly = true;
             std::move((*m.outcome)->begin(), (*m.outcome)->end(), std::back_inserter(plugins));
         } else
             found.failures.push_back({m.path, m.outcome->error(), m.cached});

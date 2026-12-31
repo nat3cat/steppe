@@ -3,7 +3,7 @@
 A stock plug-in is a [DSP script](../../skill/guides/dsp-language.md)
 compiled into a self-contained module. The [build list](../../plugins/stock/CMakeLists.txt)
 and the [plug-in guide](../../plugins/README.md) describe how to build and
-test one. Plug-ins with retired IDs live in [session readers](session-readers.md).
+test one.
 
 ## Signal and level
 

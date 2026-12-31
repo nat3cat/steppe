@@ -53,15 +53,15 @@ std::string envTitle(const model::Envelope& env);
 std::string fxParamTitle(const model::EnvTarget& target);
 // With a send's destination: "Send → Reverb · Volume"; a plug-in parameter
 // with its effect and the name its description gives (the scale's), else its
-// key: "Marram · Filter 1 Cutoff", and "(take)" after a take's effect's
+// key: "Sundog · Filter 1 Cutoff", and "(take)" after a take's effect's
 // (others as above).
 std::string envTitle(const model::Envelope& env, const model::Session& session,
                      const EnvScale* scale = nullptr);
 // That title in its parts: the parameter ("Filter 1 Cutoff", "Volume"),
-// what owns it ("Marram", "Teasel 2", "Send → Reverb", a group's name,
+// what owns it ("Sundog", "Silt 2", "Send → Reverb", a group's name,
 // "Bells » Osc"; "" for a strip's own), and a note ("(take)", "(take:
 // Stabs, bar 14)"). envTitle is "owner · param note"; a lane's header says
-// the parameter first (headerText: "Filter 1 Cutoff · Marram"), since that
+// the parameter first (headerText: "Filter 1 Cutoff · Sundog"), since that
 // is what tells two lanes apart.
 struct LaneTitle {
     std::string param, owner, note;

@@ -97,7 +97,7 @@ TEST_CASE("a label's mark follows its text, and a long text elides before it") {
     auto content = std::make_unique<Node>("root");
     content->layout.dir = Layout::Dir::Column;
     auto& shortName = content->emplace<Label>("short", "Gain", Font::Ui, "small");
-    auto& longName = content->emplace<Label>("long", "Hickory on the vocal bus, the long way round",
+    auto& longName = content->emplace<Label>("long", "Rill on the vocal bus, the long way round",
                                              Font::Ui, "small");
     for (Label* l : {&shortName, &longName}) {
         l->layout.width = SizeRule::fixed(110);
@@ -105,7 +105,7 @@ TEST_CASE("a label's mark follows its text, and a long text elides before it") {
     }
     root.setContent(std::move(content));
     root.frame(false);
-    CHECK(longName.valueText() == "Hickory on the vocal bus, the long way round");
+    CHECK(longName.valueText() == "Rill on the vocal bus, the long way round");
     CHECK(longName.mark() == "~");
     CHECK(longName.markColor() == "signal-cv");
     gui::Image img = root.readBack();

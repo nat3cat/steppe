@@ -119,14 +119,13 @@ SCENES = {
                     "Keys": (keys("F#m", "D", "A", "E"), "chords"),
                     "Lead": (VERSE_LEAD, "none")}),
 }
+# One plain oscillator at an even level: the checks read pitch and level back from the audio.
+PLAIN = {"halo": 0, "sub": 0, "ensemble": 0, "space": 0, "vibrato": 0, "sustain": 100, "depth": 0}
 TRACKS = {  # track -> its plug-in, patch and level
-    "Drums": ("drumlin", {}, -8),
-    "Bass": ("marram", {"osc1.wave": "saw", "filter1.type": "ladder", "filter1.cutoff": "350 Hz",
-                        "amp.attack": "5 ms", "amp.release": "120 ms"}, -6),
-    "Keys": ("marram", {"osc1.wave": "saw", "filter1.type": "ladder", "filter1.cutoff": "900 Hz",
-                        "amp.attack": "20 ms", "amp.release": "300 ms"}, -11),
-    "Lead": ("marram", {"osc1.wave": "square", "filter1.type": "svf", "filter1.cutoff": "2.5 kHz",
-                        "amp.attack": "5 ms", "amp.release": "150 ms"}, -12),
+    "Drums": ("cairn", {}, -8),
+    "Bass": ("sundog", {**PLAIN, "core": "saw", "cutoff": "350 Hz", "attack": "5 ms", "release": "120 ms"}, 0),
+    "Keys": ("sundog", {**PLAIN, "core": "saw", "cutoff": "900 Hz", "attack": "20 ms", "release": "300 ms"}, -5),
+    "Lead": ("sundog", {**PLAIN, "core": "pulse", "cutoff": "2.5 kHz", "attack": "5 ms", "release": "150 ms"}, -6),
 }
 
 
@@ -252,7 +251,7 @@ def build(song):
                   {"command": "fx.add", "as": name + "_fx", "args": {
                       "track": track, "plugin": STOCK + plugin, "patch": {"params": params}}}]
     steps += [{"command": "track.add", "args": {"name": "Verb", "type": "buss"}, "as": "Verb"},
-              {"command": "fx.add", "args": {"track": "${Verb.track}", "plugin": STOCK + "ghyll"}},
+              {"command": "fx.add", "args": {"track": "${Verb.track}", "plugin": STOCK + "cavern"}},
               {"command": "route.add", "args": {"from": "${Keys.track}", "to": "${Verb.track}"}},
               # One gain whose parameters have names only, as most third-party plug-ins', and one
               # with semantic keys.

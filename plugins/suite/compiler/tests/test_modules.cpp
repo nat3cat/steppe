@@ -204,7 +204,7 @@ TEST_CASE("plugins refuse the module-only surface") {
     CHECK(firstError(plugin("", "int x = seed();")) == "script.plugin.module");
     CHECK(firstError(plugin("", "auto t = transport();")) == "script.plugin.module");
     CHECK(firstError(plugin("void panel(Panel& p) {}", "")) == "script.plugin.panel");
-    // Existing plugins (Marram) use panel as an ordinary drawing helper.
+    // Scripts may use panel as an ordinary drawing helper.
     compileOk(
         plugin("void panel(Canvas& g, double x) { g.fillRect(x, 0, 10, 10); } "
                "void draw(Canvas& g) { panel(g, 20); }",

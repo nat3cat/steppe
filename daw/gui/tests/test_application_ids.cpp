@@ -141,8 +141,8 @@ struct Renumbering : gui::test::UiDriver {
         REQUIRE(r.a.exec("route.add", R"({"from":"tr_2","to":"tr_3"})")["id"].asString() == "sd_2");
     }
 #ifdef SUPPLE_GUI_TEST_STOCK_PLUGINS
-    static void addHickory(Renumbering& r) {
-        const auto listed = r.a.exec("plugin.list", R"({"filter":"Hickory"})");
+    static void addKestrel(Renumbering& r) {
+        const auto listed = r.a.exec("plugin.list", R"({"filter":"Kestrel"})");
         r.a.exec("fx.add", R"({"track":"tr_2","plugin":")" +
                                json::text(json::items(listed, "plugins").front(), "id") + "\"}");
     }
@@ -261,7 +261,7 @@ TEST_CASE("a track's name being typed stays with the track that gets another id 
 
 #ifdef SUPPLE_GUI_TEST_STOCK_PLUGINS
 TEST_CASE("a parameter's value being typed goes to the effect that gets another id") {
-    Renumbering f(Renumbering::addHickory);
+    Renumbering f(Renumbering::addKestrel);
     if (!f) return;
     const auto gain = [&](model::Id fx) {
         const auto& patch = f.head().fx.find(fx)->patch;
@@ -641,7 +641,7 @@ TEST_CASE("MIDI learn leaves what has the id of a control that isn't here alone"
 
 #ifdef SUPPLE_GUI_TEST_STOCK_PLUGINS
 TEST_CASE("the FX window's MIDI learn and an open plug-in browser go to what they were for") {
-    Renumbering f(Renumbering::addHickory);
+    Renumbering f(Renumbering::addKestrel);
     if (!f) return;
     SUBCASE("a parameter's MIDI button") {
         REQUIRE(f.a->fx.open(id("tr_2")));
@@ -668,7 +668,7 @@ TEST_CASE("the FX window's MIDI learn and an open plug-in browser go to what the
         const auto before = effects(id("tr_2"));
         REQUIRE(f.a->fx.openToAdd(f.a->selection, "tr_2"));
         f.a.frame();
-        root.text("Hickory");
+        root.text("Rill");
         SUBCASE("whose track got another id") {
             f.merge();
             REQUIRE(root.find("browser.search"));

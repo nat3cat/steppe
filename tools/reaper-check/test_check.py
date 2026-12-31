@@ -26,43 +26,17 @@ spec.loader.exec_module(check)
 class Helpers(unittest.TestCase):
     def test_all_stock_products_have_an_automation_case(self):
         products = set()
-        for path in ("plugins/stock/CMakeLists.txt", "plugins/legacy/Products.cmake"):
-            cmake = (check.ROOT / path).read_text(encoding="utf-8")
-            for name, flags in re.findall(r"^stock_plugin\((\w+)([^)]*)\)", cmake, re.MULTILINE):
-                player = name == "Player"
-                key = "com.suppleaudio." + ("script-player" if player else name.lower())
-                products.add(key)
-                case = check.CASES[key]
-                self.assertEqual(case.artifact, "Script Player" if player else name)
-                self.assertEqual(case.instrument, "INSTRUMENT" in flags)
-                self.assertNotEqual(case.first, case.second)
-                self.assertTrue(all(0 <= v <= 1 for v in (case.first, case.second)))
+        cmake = (check.ROOT / "plugins/stock/CMakeLists.txt").read_text(encoding="utf-8")
+        for name, flags in re.findall(r"^stock_plugin\((\w+)([^)]*)\)", cmake, re.MULTILINE):
+            player = name == "Player"
+            key = "com.suppleaudio." + ("script-player" if player else name.lower())
+            products.add(key)
+            case = check.CASES[key]
+            self.assertEqual(case.artifact, "Script Player" if player else name)
+            self.assertEqual(case.instrument, "INSTRUMENT" in flags)
+            self.assertNotEqual(case.first, case.second)
+            self.assertTrue(all(0 <= v <= 1 for v in (case.first, case.second)))
         self.assertEqual(products, set(check.CASES))
-
-    def test_stock_and_session_readers_use_separate_host_scans(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            build = root / "build/dev"
-            for folder, name in (("clap", "Cirrus"), ("sessions", "Yarrow")):
-                directory = build / "plugins" / folder
-                directory.mkdir(parents=True)
-                (directory / (name + ".clap")).write_bytes(b"test artifact")
-            scans = {}
-
-            def run(key, case, runner, folder, config, *args):
-                self.assertEqual(runner.ini.parent, config)
-                scans[key] = runner.ini.read_text()
-                return dict(plugin=key, load="pass", signal="pass", automation="pass",
-                            state="pass", editor="skipped", reason="")
-
-            with patch.object(check, "ROOT", root), patch.object(check.Path, "home", return_value=root), \
-                    patch.object(check, "test_signal"), patch.object(check, "check_plugin", side_effect=run), \
-                    redirect_stdout(StringIO()):
-                self.assertEqual(check.main(["--build-dir", str(build), "--reaper", "fake-reaper"]), 0)
-            self.assertIn(f"clap_path_linux-x86_64={build.resolve()}/plugins/clap\n",
-                          scans["com.suppleaudio.cirrus"])
-            self.assertIn(f"clap_path_linux-x86_64={build.resolve()}/plugins/sessions\n",
-                          scans["com.suppleaudio.yarrow"])
 
     def test_config_guard_detects_content_metadata_and_tree_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -155,7 +129,7 @@ class Helpers(unittest.TestCase):
 class EditorChecks(unittest.TestCase):
     def test_host_confirmation_requires_both_shown_and_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / "Hickory"
+            folder = Path(tmp) / "Rill"
             folder.mkdir()
             class Runner:
                 def run(self, args, label):
@@ -163,18 +137,18 @@ class EditorChecks(unittest.TestCase):
             runner = Runner()
             metadata = folder / "editor.tsv"
             metadata.write_text("shown\t1\nclosed\t1\ncomplete\t1\n")
-            result = check.check_editor("com.suppleaudio.hickory", runner, folder, Path(tmp) / "config")
+            result = check.check_editor("com.suppleaudio.rill", runner, folder, Path(tmp) / "config")
             self.assertEqual(result["closed"], "1")
-            self.assertEqual(runner.invocation, ([str(folder / "editor.lua")], "Hickory-editor"))
+            self.assertEqual(runner.invocation, ([str(folder / "editor.lua")], "Rill-editor"))
             # A successful exit or complete marker alone cannot pass the check.
             for content in ("complete\t1\n", "shown\t1\ncomplete\t1\n",
                             "shown\t1\nclosed\t1\n", "error\tUI failed\n"):
                 metadata.write_text(content)
                 with self.assertRaises(check.CheckError):
-                    check.check_editor("com.suppleaudio.hickory", runner, folder, Path(tmp) / "config")
+                    check.check_editor("com.suppleaudio.rill", runner, folder, Path(tmp) / "config")
             metadata.unlink()
             with self.assertRaisesRegex(check.CheckError, "editor did not produce metadata"):
-                check.check_editor("com.suppleaudio.hickory", runner, folder, Path(tmp) / "config")
+                check.check_editor("com.suppleaudio.rill", runner, folder, Path(tmp) / "config")
 
     def test_editor_is_checked_after_signal_failure_but_not_when_disabled(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -188,19 +162,19 @@ class EditorChecks(unittest.TestCase):
                     patch.object(check, "rms", return_value=0), \
                     patch.object(check, "difference", return_value=0), \
                     patch.object(check, "check_editor", return_value={"shown": "1", "closed": "1"}) as editor:
-                row = check.check_plugin("com.suppleaudio.hickory", check.CASES["com.suppleaudio.hickory"],
+                row = check.check_plugin("com.suppleaudio.rill", check.CASES["com.suppleaudio.rill"],
                                          Runner(), root / "enabled", root / "config", root / "source", True)
                 self.assertEqual((row["load"], row["signal"], row["editor"]), ("pass", "fail", "pass"))
                 editor.assert_called_once()
                 editor.reset_mock()
                 editor.side_effect = check.CheckError("editor failed")
-                row = check.check_plugin("com.suppleaudio.hickory", check.CASES["com.suppleaudio.hickory"],
+                row = check.check_plugin("com.suppleaudio.rill", check.CASES["com.suppleaudio.rill"],
                                          Runner(), root / "failed", root / "config", root / "source", True)
                 self.assertEqual((row["signal"], row["editor"]), ("fail", "fail"))
                 self.assertEqual(row["editor_reason"], "editor failed")
                 self.assertEqual(row["editor_error"]["code"], "check.failed")
                 editor.reset_mock()
-                row = check.check_plugin("com.suppleaudio.hickory", check.CASES["com.suppleaudio.hickory"],
+                row = check.check_plugin("com.suppleaudio.rill", check.CASES["com.suppleaudio.rill"],
                                          Runner(), root / "disabled", root / "config", root / "source")
                 self.assertEqual(row["editor"], "skipped")
                 self.assertEqual(row["editor_reason"], "--editor not requested")
@@ -211,8 +185,8 @@ class EditorChecks(unittest.TestCase):
             root = Path(tmp)
             plugins = root / "build/dev/plugins/clap"
             plugins.mkdir(parents=True)
-            (plugins / "Hickory.clap").write_bytes(b"test artifact")
-            row = {"plugin": "com.suppleaudio.hickory", "load": "pass", "signal": "pass",
+            (plugins / "Rill.clap").write_bytes(b"test artifact")
+            row = {"plugin": "com.suppleaudio.rill", "load": "pass", "signal": "pass",
                    "automation": "pass", "state": "pass", "editor": "fail", "reason": "UI failed"}
             with patch.object(check, "ROOT", root), patch.object(check.Path, "home", return_value=root), \
                     patch.object(check, "test_signal"), patch.object(check, "check_plugin", return_value=row) as plugin, \

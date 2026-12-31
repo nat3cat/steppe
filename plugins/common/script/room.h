@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-// The room Larch, Spruce and Drumlin play in: twelve early reflections, then
+// The room the instruments play in: twelve early reflections, then
 // eight feedback lines through a Hadamard matrix. Each instrument damps the
 // lines its own way between line() and feed(). Included in a script's
 // namespace.

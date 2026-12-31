@@ -3,9 +3,8 @@ RECORDINGS THE STOCK INSTRUMENTS WERE FITTED TO
 ==============================================================================
 The instruments below synthesize their sound. We measured the recordings to
 design and check the models. None of the recordings are in the plugins.
-Drumlin, Larch, Rowan and Spruce still play in saved sessions.
 
-Cairn and Drumlin
+Cairn
   Salamander Drumkit, version 1, by Alexander Holm
   https://archive.org/details/SalamanderDrumkit
   Creative Commons Attribution-ShareAlike 3.0
@@ -13,18 +12,18 @@ Cairn and Drumlin
   By its readme, share-alike applies only to changed samples and new sample
   libraries.
 
-Linden and Larch
+Linden
   Old Piano FB, recorded by Piotr Barcz, published by FreePats
   https://freepats.zenvoid.org/Piano/honky-tonk-piano.html
   CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
 
-Strata and Rowan
+Strata
   RickenbackerBass, by Chris Johnson, Airwindows
   https://www.airwindows.com/rickenbackerbass/
   MIT and Creative Commons Attribution 3.0
   https://creativecommons.org/licenses/by/3.0/
 
-Linden and Spruce
+Linden
   Salamander Grand Piano V3, by Alexander Holm
   https://archive.org/details/SalamanderGrandPianoV3
   Creative Commons Attribution 3.0
@@ -50,7 +49,6 @@ Linden, Aurora, Canopy, Dew, Flint, Grove, Rime and Zephyr
 ORIGINAL FACTORY RECORDINGS
 ==============================================================================
 Moraine's recordings are original performances by the stock instruments
-and effects. Shoal's are original synthetic percussion. Coppice and
-Pollard use original recordings of Marram.
+and effects. Shoal's are original synthetic percussion.
 Supple Audio dedicates these factory recordings to the public domain.
 CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/

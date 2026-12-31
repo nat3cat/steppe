@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-// What Lichen and Treeline measure loudness with: true peaks, K-weighting and
+// What Meridian and Kestrel measure loudness with: true peaks, K-weighting and
 // gated blocks, as BS.1770 and EBU 3342 say. Included in a script's
 // namespace, after kTaps (even, 48 at most) and kHalf, half of it.
 

@@ -41,7 +41,7 @@ TEST_CASE("mixer: a click on a plug-in still opens it; a drag within the chain r
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");
-    const auto p1 = f.addFx(a, "Hickory"), p2 = f.addFx(a, "Hickory"), p3 = f.addFx(a, "Hickory");
+    const auto p1 = f.addFx(a, "Rill"), p2 = f.addFx(a, "Rill"), p3 = f.addFx(a, "Rill");
     f.refresh();
     const auto before = f.steps();
     // A click, or a nudge under the threshold, is not a drag.
@@ -109,8 +109,8 @@ TEST_CASE(
     const auto a = f.addTrack("channel", "A");
     const auto b = f.addTrack("channel", "B");
     const auto master = std::string("tr_0");
-    const auto p1 = f.addFx(a, "Hickory");
-    const auto b1 = f.addFx(b, "Hickory");
+    const auto p1 = f.addFx(a, "Rill");
+    const auto b1 = f.addFx(b, "Rill");
     f.exec("fx.set", R"({"fx":")" + p1 + R"(","label":"Mine","wet":40})");
     f.refresh();
     const auto before = f.steps();
@@ -144,9 +144,9 @@ TEST_CASE("mixer: Ctrl+dragging a plug-in onto another strip copies its whole ch
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");
     const auto b = f.addTrack("channel", "B");
-    const auto p1 = f.addFx(a, "Hickory");
-    const auto p2 = f.addFx(a, "Hickory");
-    const auto b1 = f.addFx(b, "Hickory");
+    const auto p1 = f.addFx(a, "Rill");
+    const auto p2 = f.addFx(a, "Rill");
+    const auto b1 = f.addFx(b, "Rill");
     f.exec("fx.set", R"({"fx":")" + p2 + R"(","label":"Second"})");
     f.refresh();
     const auto before = f.steps();
@@ -477,10 +477,10 @@ TEST_CASE("mixer: a plug-in held at an end of its strip's plug-in list scrolls t
     const auto a = f.addTrack("channel", "A");
     const auto b = f.addTrack("channel", "B");
     std::vector<std::string> fx;
-    for (int i = 0; i < 20; ++i) fx.push_back(f.addFx(a, "Hickory"));
+    for (int i = 0; i < 20; ++i) fx.push_back(f.addFx(a, "Rill"));
     // The other strip's chain is longer than its list shows too.
     std::vector<std::string> others;
-    for (int i = 0; i < 12; ++i) others.push_back(f.addFx(b, "Hickory"));
+    for (int i = 0; i < 12; ++i) others.push_back(f.addFx(b, "Rill"));
     f.refresh();
     using T = ui::PointerEvent::Type;
     using Drop = gui::Mixer::DragView::Drop;
@@ -618,7 +618,7 @@ TEST_CASE("mixer: a plug-in or an output held over a pinned master scrolls no st
     for (int i = 0; i < 30; ++i) ids.push_back(f.addTrack("channel", "T"));
     const auto m2 = f.addTrack("master", "M2");
     const std::string first = ids.front();
-    const auto fx = f.addFx(first, "Hickory");
+    const auto fx = f.addFx(first, "Rill");
     f.refresh();
     using T = ui::PointerEvent::Type;
     using Drop = gui::Mixer::DragView::Drop;
@@ -678,7 +678,7 @@ TEST_CASE("mixer: a drag held still at the edge shows its target as the strips s
     std::vector<std::string> ids;
     for (int i = 0; i < 30; ++i) ids.push_back(f.addTrack("channel", "T"));
     const std::string first = ids.front();
-    const auto fx = f.addFx(first, "Hickory");
+    const auto fx = f.addFx(first, "Rill");
     f.refresh();
     using T = ui::PointerEvent::Type;
     using namespace std::chrono;
@@ -784,7 +784,7 @@ TEST_CASE("mixer: a plug-in list keeps its place when the strips are rebuilt") {
     const auto a = f.addTrack("channel", "A");
     const auto b = f.addTrack("channel", "B");
     std::vector<std::string> fx;
-    for (int i = 0; i < 12; ++i) fx.push_back(f.addFx(a, "Hickory"));
+    for (int i = 0; i < 12; ++i) fx.push_back(f.addFx(a, "Rill"));
     f.refresh();
     ui::PointerEvent wheel;
     wheel.type = ui::PointerEvent::Type::Wheel;
@@ -796,7 +796,7 @@ TEST_CASE("mixer: a plug-in list keeps its place when the strips are rebuilt") {
     const float y = old->bounds().y;
     REQUIRE(y < f.strip(a).chain->bounds().y - 10);
     // Another strip gets a plug-in: every strip is rebuilt.
-    f.addFx(b, "Hickory");
+    f.addFx(b, "Rill");
     f.refresh();
     CHECK(f.node("mixer.fx." + fx[0])->bounds().y == y);
     // A chain that got shorter than the list shows comes back to its top.

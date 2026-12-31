@@ -4,11 +4,9 @@ How many tracks play without an xrun, in Steppe (`b1`) and in REAPER with the
 same plug-ins, patches and notes (`b2`). Results worth keeping go into
 [docs/benchmarks.md](../../docs/benchmarks.md) by hand.
 
-The session is `host/engine/bench/session.json`: N tracks of a Marram pad →
-Yarrow → Sundew, one armed and monitored stereo input with the same chain, and
-Sundew on the master. The benchmark keeps this workload fixed for comparisons.
-Its three [session readers](../../docs/specs/session-readers.md) build in
-`build/<preset>/plugins/sessions/`.
+The session is `host/engine/bench/session.json`: N tracks of a Sundog pad →
+Cirrus → Undertow, one armed and monitored stereo input with the same chain, and
+Undertow on the master. The benchmark keeps this workload fixed for comparisons.
 `b2` exports the notes and the plug-ins' saved states and
 builds the REAPER project through ReaScript.
 
@@ -19,7 +17,7 @@ confirms it with a second run; the time is per trial.
 
 ```sh
 cmake --preset release
-cmake --build --preset release --target engine-bench plugin-marram plugin-yarrow plugin-sundew
+cmake --build --preset release --target engine-bench plugin-sundog plugin-cirrus plugin-undertow
 export SUPPLE_AUDIO_DEVICE_TEST=1
 python3 tools/bench/run.py b1 --engine build/release/host/engine/engine-bench \
   --device jack --search --anticipative both --seconds 300 --max-tracks 256

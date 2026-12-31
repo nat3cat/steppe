@@ -53,12 +53,7 @@ delete its line.
 - Bridging protects Steppe from a plug-in's crash. It is no sandbox against
   hostile code. A bridged plug-in on a monitored track costs a round trip per
   block.
-- Projects using the first Drumlin drum machine or the Alder electric piano
-  retain their settings and open with those parts silent. For a new part
-  try [Cairn](specs/cairn.md) or [Firefly](specs/firefly.md). The acoustic
-  Drumlin kit has a [session reader](specs/session-readers.md).
-- [Cirrus](specs/cirrus.md) and the Yarrow session reader have no
-  linear-phase mode.
+- [Cirrus](specs/cirrus.md) has no linear-phase mode.
 
 ## Music code and scripts
 

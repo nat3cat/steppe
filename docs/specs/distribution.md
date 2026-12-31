@@ -5,8 +5,7 @@ Why it is built this way: [ADR-0048](../decisions/0048-packaging-and-distributio
 [building](../guides/building.md#packages).
 
 `cmake --install` has two components. **Runtime** is the app, its helper
-programs, Script Player, the private readers for saved sessions, SDL3, the
-skill, fonts, licences and desktop integration. **Plugins** contains the
+programs, Script Player, SDL3, the skill, fonts, licences and desktop integration. **Plugins** contains the
 current stock CLAPs and their notices. The application ships with both.
 Only the latter component is also offered for use in other hosts.
 `package-runtime` builds exactly the targets both need, and
@@ -24,14 +23,12 @@ build tree. Fonts are in `fonts/` beside the skill.
 | macOS, from `Contents/MacOS` | `../PlugIns/CLAP` | `../PlugIns/Player` | `../Resources/skill` |
 | Windows | `plugins\clap` | `plugins\player` | `skill` |
 
-The session readers live beside the Script Player folder, in `sessions`
-(`Sessions` on macOS). `host::appendAppPluginPaths()` keeps explicit paths
-first, then adds the stock folder, session readers, Script Player and the
+`host::appendAppPluginPaths()` keeps explicit paths
+first, then adds the stock folder, Script Player and the
 standard paths. The engine and sandbox use that order. The GUI uses that
 list by default and replaces it altogether when given explicit plug-in paths.
-The app resolves old IDs without advertising the readers in
-the browser. Script Player is scanned under supervision like a third-party
-plug-in. Copies for other hosts exclude both private folders.
+Script Player is scanned under supervision like a third-party
+plug-in. Copies for other hosts exclude it.
 
 The skill is self-contained. `cmake/StageSkill.cmake` copies the example scores
 its guides link to.
@@ -56,7 +53,7 @@ refuses to finish when:
 The smoke test runs the installed app in an isolated user profile. It takes a
 GUI snapshot, finds the stock plug-ins and renders a factory recording through
 [Cornice](cornice.md) on the master. It checks the one-sample delay and the
-peak at full Drive. It also plays a saved session with two private readers and
+peak at full Drive. It also plays a saved session in a new process and
 creates and exports a playable instrument. While the app is closed the
 [MCP proxy](command-bus.md#mcp) lists its tools and a call gives the command
 to open the installed app.

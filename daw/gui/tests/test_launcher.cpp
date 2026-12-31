@@ -1355,7 +1355,7 @@ TEST_CASE(
     }
     REQUIRE_FALSE(scene.empty());
     const std::string fx =
-        f.exec("fx.add", R"({"take":")" + take + R"(","plugin":"Hickory"})")["fx"].asString();
+        f.exec("fx.add", R"({"take":")" + take + R"(","plugin":"Rill"})")["fx"].asString();
     const json::Value d = f.exec("fx.describe", R"({"fx":")" + fx + R"(","full":true})");
     std::string param;
     if (const json::Value* ps = d.find("params"); ps && ps->isObject())
@@ -1364,7 +1364,7 @@ TEST_CASE(
                 param.empty() && mod && mod->asBool())
                 param = m.key;
     if (param.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     // A follower listening to Drums: its rack hears Drums.

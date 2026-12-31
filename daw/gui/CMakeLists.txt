@@ -445,7 +445,6 @@ if(SUPPLE_BUILD_TESTS)
   supple_precompile(gui-app.tests doctest/doctest.h supple/engine/app.h supple/ui/root.h)
   target_compile_definitions(gui-app.tests PRIVATE SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
                              SUPPLE_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
-                             SUPPLE_SESSION_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/sessions"
                              FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
                              FIXTURE_PRESETS_PATH="$<TARGET_FILE:clap-host-preset-fixture>"
                              SUPPLE_GUI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden"
@@ -454,13 +453,11 @@ if(SUPPLE_BUILD_TESTS)
   # Building the test target alone must stage its runtime prerequisites.
   add_dependencies(gui-app.tests clap-host-fixtures clap-host-preset-fixture skill-tree ${PRODUCT_SLUG}-mcp)
   if(SUPPLE_BUILD_PLUGINS)
-    # Public instruments and effects for browser and editor tests, and the
-    # archived readers used to exercise saved chains and their editors.
-    add_dependencies(gui-app.tests plugin-zephyr plugin-linden plugin-firefly plugin-strata
+    # What the browser, chain and editor tests load.
+    add_dependencies(gui-app.tests plugin-player plugin-zephyr plugin-linden plugin-firefly plugin-strata
                      plugin-scree plugin-cirrus plugin-ibis plugin-aurora plugin-rill plugin-flint
-                     plugin-meridian plugin-kestrel plugin-cornice plugin-rime plugin-moraine)
-    add_dependencies(gui-app.tests plugin-player plugin-bracken plugin-hickory plugin-yarrow plugin-ghyll plugin-sundew
-                     plugin-gorse plugin-treeline plugin-sorrel plugin-teasel plugin-larch)
+                     plugin-meridian plugin-kestrel plugin-cornice plugin-rime plugin-moraine
+                     plugin-cavern plugin-undertow plugin-silt plugin-sundog plugin-eddy)
     target_compile_definitions(gui-app.tests PRIVATE SUPPLE_GUI_TEST_STOCK_PLUGINS=1)
   endif()
   target_compile_definitions(gui-app.tests PRIVATE SUPPLE_BRIDGE_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-bridge>")

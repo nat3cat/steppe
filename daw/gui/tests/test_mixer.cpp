@@ -78,7 +78,7 @@ TEST_CASE("mixer: a master stands apart; FX and + head the plug-in list") {
     CHECK(fx.bottom() <= sa.chain->bounds().y);
     CHECK(sa.name->bounds().right() >= strip.right() - 8);
     // No plug-in count beside "fx", however long the chain.
-    f.addFx(a, "Hickory");
+    f.addFx(a, "Rill");
     f.refresh();
     CHECK(f.strip(a).fx->valueText() == "FX");
 }
@@ -88,7 +88,7 @@ TEST_CASE(
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");
-    for (int i = 0; i < 12; ++i) f.addFx(a, "Hickory");
+    for (int i = 0; i < 12; ++i) f.addFx(a, "Rill");
     f.refresh();
     ui::Node* list = f.strip(a).chain;
     // The default height fits five plug-ins whole.
@@ -420,8 +420,8 @@ TEST_CASE("mixer: Alt+click on a plug-in removes it, in one undo step") {
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");
-    const auto p1 = f.addFx(a, "Hickory");
-    const auto p2 = f.addFx(a, "Hickory");
+    const auto p1 = f.addFx(a, "Rill");
+    const auto p2 = f.addFx(a, "Rill");
     f.refresh();
     const auto before = f.steps();
     ui::PointerEvent down;
@@ -500,7 +500,7 @@ TEST_CASE("mixer: a plug-in's right-click menu renames that instance") {
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");
-    const auto p1 = f.addFx(a, "Hickory");
+    const auto p1 = f.addFx(a, "Rill");
     f.refresh();
     const ui::Point at = f.centre(f.node("mixer.fx." + p1));
     f.rightClick(at);
@@ -509,7 +509,7 @@ TEST_CASE("mixer: a plug-in's right-click menu renames that instance") {
     f.menuRow(menu, 0);
     auto* field = dynamic_cast<ui::TextField*>(f.node("mixer.fxrename." + p1));
     REQUIRE(field);
-    CHECK(field->text() == "Hickory");
+    CHECK(field->text() == "Rill");
     field->setText("Lead trim");
     f.root->key(SDLK_RETURN);
     f.refresh();
@@ -522,7 +522,7 @@ TEST_CASE("mixer: a disabled plug-in is marked on its strip, with Enable first i
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");
-    const auto p1 = f.addFx(a, "Hickory");
+    const auto p1 = f.addFx(a, "Rill");
     f.refresh();
     auto* slot = dynamic_cast<ui::Button*>(f.node("mixer.fx." + p1));
     auto* fxButton = dynamic_cast<ui::Button*>(f.node("mixer.fxadd." + a));
@@ -533,7 +533,7 @@ TEST_CASE("mixer: a disabled plug-in is marked on its strip, with Enable first i
     {
         // Nothing in the project changes, and the strip follows (an override is not in the model).
         const auto version = f.app->head().version;
-        f.exec("plugin.override", R"({"plugin":"Hickory","mode":"disable"})");
+        f.exec("plugin.override", R"({"plugin":"Rill","mode":"disable"})");
         CHECK(f.app->head().version == version);
     }
     f.refresh();
@@ -561,7 +561,7 @@ TEST_CASE("mixer: a disabled plug-in is marked on its strip, with Enable first i
     REQUIRE(f.enables.size() == 1);
     CHECK(f.enables[0] == p1);
     // Loaded again: the marks go, and the menu has its three rows.
-    f.exec("plugin.override", R"({"plugin":"Hickory","mode":"normal"})");
+    f.exec("plugin.override", R"({"plugin":"Rill","mode":"normal"})");
     f.refresh();
     CHECK(dynamic_cast<ui::Button*>(f.node("mixer.fx." + p1))->valueText().find("(disabled)") ==
           std::string::npos);
@@ -592,9 +592,9 @@ TEST_CASE(
     if (!f.ok) return;
     f.mixer->attention().reports = failures;
     const auto a = f.addTrack("channel", "A");
-    const auto p1 = f.addFx(a, "Hickory");
-    const auto p2 = f.addFx(a, "Hickory");
-    const auto p3 = f.addFx(a, "Hickory");
+    const auto p1 = f.addFx(a, "Rill");
+    const auto p2 = f.addFx(a, "Rill");
+    const auto p3 = f.addFx(a, "Rill");
     f.exec("fx.set", R"({"fx":")" + p1 + R"(","bypass":true})");
     f.exec("fx.set", R"({"fx":")" + p2 + R"(","offline":true})");
     f.refresh();
@@ -609,7 +609,7 @@ TEST_CASE(
     CHECK(dynamic_cast<ui::Button*>(f.node("mixer.fxadd." + a))->textColor().empty());
 
     SUBCASE("disabled wins over bypassed and over offline; the bar is amber") {
-        f.exec("plugin.override", R"({"plugin":"Hickory","mode":"disable"})");
+        f.exec("plugin.override", R"({"plugin":"Rill","mode":"disable"})");
         f.refresh();
         for (const auto& id : {p1, p2, p3}) {
             CHECK(f.node("mixer.fx." + id)->valueText().ends_with(" (disabled)"));
@@ -664,7 +664,7 @@ TEST_CASE(
         std::string other;
         const auto listed = f.exec("plugin.list", "{}");
         for (const auto& p : listed.find("plugins")->asArray())
-            if (other.empty() && p.find("name")->asString() != "Hickory")
+            if (other.empty() && p.find("name")->asString() != "Rill")
                 other = p.find("id")->asString();
         if (other.empty()) return;  // a partial build has one plug-in only
         const auto q1 =
@@ -675,7 +675,7 @@ TEST_CASE(
                 .asString();
         f.exec("fx.set", R"({"fx":")" + q1 + R"(","bypass":true})");
         failures.try_emplace(*model::Id::parse(q2));
-        f.exec("plugin.override", R"({"plugin":"Hickory","mode":"disable"})");
+        f.exec("plugin.override", R"({"plugin":"Rill","mode":"disable"})");
         f.refresh();
         CHECK(f.node("mixer.fx." + q1)->valueText().ends_with(" (bypassed)"));
         CHECK(f.node("mixer.fx." + q2)->valueText().ends_with(" (failed)"));
@@ -683,7 +683,7 @@ TEST_CASE(
         f.snapshot("mixer-slot-states.png");
     }
     SUBCASE("a disabled plug-in that is also listed failed reads as disabled") {
-        f.exec("plugin.override", R"({"plugin":"Hickory","mode":"disable"})");
+        f.exec("plugin.override", R"({"plugin":"Rill","mode":"disable"})");
         failures.try_emplace(*model::Id::parse(p1));
         f.refresh();
         CHECK(f.node("mixer.fx." + p1)->valueText().ends_with(" (disabled)"));
@@ -695,8 +695,8 @@ TEST_CASE("mixer: a plug-in's right-click menu duplicates it after itself or del
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");
-    const auto p1 = f.addFx(a, "Hickory");
-    const auto p2 = f.addFx(a, "Hickory");
+    const auto p1 = f.addFx(a, "Rill");
+    const auto p2 = f.addFx(a, "Rill");
     f.exec("fx.set", R"({"fx":")" + p1 + R"(","label":"First"})");
     f.refresh();
     // The commands are Rename…, Duplicate and Delete.
@@ -726,7 +726,7 @@ TEST_CASE("mixer: the track menu duplicates the selected strips, and selects the
     const auto a = f.addTrack("channel", "A");
     const auto b = f.addTrack("channel", "B");
     const auto c = f.addTrack("channel", "C");
-    f.addFx(a, "Hickory");
+    f.addFx(a, "Rill");
     f.refresh();
     f.selection.selectTracks(ids({a, c}));
     f.refresh();
@@ -1088,9 +1088,9 @@ TEST_CASE("mixer: an empty chain is bare and a double-click adds; bypassed and o
     });
     const auto a = f.addTrack("channel", "A");
     const auto b = f.addTrack("channel", "B");
-    const auto p1 = f.addFx(b, "Hickory");
-    const auto p2 = f.addFx(b, "Hickory");
-    const auto p3 = f.addFx(b, "Hickory");
+    const auto p1 = f.addFx(b, "Rill");
+    const auto p2 = f.addFx(b, "Rill");
+    const auto p3 = f.addFx(b, "Rill");
     f.exec("fx.set", R"({"fx":")" + p2 + R"(","bypass":true})");
     f.exec("fx.set", R"({"fx":")" + p3 + R"(","offline":true})");
     f.refresh();
@@ -1123,7 +1123,7 @@ TEST_CASE("mixer: a plug-in's slot shows the bypass that a curve plays at the pl
     Fixture f;
     if (!f.ok) return;
     const auto track = f.addTrack("channel", "Drawn");
-    const auto fx = f.addFx(track, "Hickory");
+    const auto fx = f.addFx(track, "Rill");
     f.exec("fx.set", R"({"fx":")" + fx + R"(","bypass":true})");
     f.exec("env.add",
            R"({"fx":")" + fx +
@@ -1259,7 +1259,7 @@ TEST_CASE("mixer: a channel fed by a rack shows a rack slot above its plug-ins")
     f.mixer->openRack = [&](const model::Id& rack) { opened.push_back(rack.str()); };
     json::Value made = f.exec("rack.add", R"({"name":"Lead"})");
     const std::string rack = made["rack"].asString(), track = made["track"].asString();
-    const auto fx = f.addFx(track, "Hickory");
+    const auto fx = f.addFx(track, "Rill");
     const auto plain = f.addTrack("channel", "Plain");
     f.refresh();
     // One line, named after the rack, above the plug-ins; none elsewhere.

@@ -207,52 +207,10 @@ TEST_CASE_FIXTURE(DescribeRig, "plugin.describe filters semantic parameters, nev
     CHECK(none["patch"] == all["patch"]);
 }
 
-TEST_CASE("the application resolves saved plug-in IDs without offering them in the browser") {
-    const auto stock = host::stockPluginDir();
-    const auto readers = host::sessionPluginDir();
-    if (!stock || !readers) {
-        MESSAGE("partial build without installed plug-ins");
-        return;
-    }
-    REQUIRE(fs::exists(*stock / "Cirrus.clap"));
-    REQUIRE(fs::exists(*readers / "Yarrow.clap"));
-    Root root;
-    AppOptions options;
-    options.workdir = root.path;
-    options.pluginPath = {*stock, *readers};
-    auto app = engine_fixture::createApp(options, model::Project::linear());
-    engine_fixture::EngineRegistry registry;
-    cmd::Dispatcher d{registry, *app};
-    for (const char* name : {"plugin.list", "plugin.scan"}) {
-        const auto result = d.execute(
-            {name, name == std::string_view("plugin.scan") ? j(R"({"wait":true})") : j("{}"),
-             kTest});
-        REQUIRE(result);
-        bool found = false;
-        REQUIRE(result->find("plugins"));
-        for (const auto& plugin : result->find("plugins")->asArray()) {
-            REQUIRE(plugin.find("id"));
-            found |= *plugin.find("id") == "com.suppleaudio.cirrus";
-            CHECK(*plugin.find("id") != "com.suppleaudio.yarrow");
-        }
-        CHECK(found);
-    }
-    auto old = d.execute({"plugin.describe", ask("com.suppleaudio.yarrow"), kTest});
-    REQUIRE(old);
-    CHECK((*old)["name"] == "Yarrow");
-    CHECK_FALSE(d.execute({"plugin.describe", ask("Yarrow"), kTest}));
-    CHECK(d.execute({"plugin.describe", ask("Cirrus"), kTest}));
-    // The unavailable electric piano must never resolve to an unrelated instrument.
-    CHECK_FALSE(d.execute({"plugin.describe", ask("com.suppleaudio.alder"), kTest}));
-    auto piano = d.execute({"plugin.describe", ask("com.suppleaudio.linden"), kTest});
-    REQUIRE(piano);
-    CHECK((*piano)["name"] == "Linden");
-}
-
-TEST_CASE("plugin.describe filters a session reader's parameters by group") {
-    const auto module = fs::path(SESSION_CLAP_DIR) / "Hickory.clap";
+TEST_CASE("plugin.describe filters a stock plug-in's parameters by group") {
+    const auto module = fs::path(STOCK_CLAP_DIR) / "Rill.clap";
     if (!fs::exists(module)) {
-        MESSAGE("Hickory.clap not built: skipping the plugin.describe group test");
+        MESSAGE("Rill.clap not built: skipping the plugin.describe group test");
         return;
     }
     Root root;
@@ -263,24 +221,24 @@ TEST_CASE("plugin.describe filters a session reader's parameters by group") {
     engine_fixture::EngineRegistry registry;
     cmd::Dispatcher d{registry, *app};
     auto describe = [&](std::string_view filter) {
-        auto r = d.execute({"plugin.describe", ask("com.suppleaudio.hickory", filter), kTest});
+        auto r = d.execute({"plugin.describe", ask("com.suppleaudio.rill", filter), kTest});
         REQUIRE(r);
         return std::move(*r);
     };
     auto all = describe({});
     CHECK(all["params_total"].asInt() == static_cast<std::int64_t>(all["params"].size()));
-    auto lowEnd = describe("lOw eNd");
-    const auto expected = matching(all["params"], "low end");
-    CHECK(lowEnd["params"] == expected);
-    CHECK(lowEnd["params_total"].asInt() == static_cast<std::int64_t>(expected.size()));
+    auto timing = describe("tImInG");
+    const auto expected = matching(all["params"], "timing");
+    CHECK(timing["params"] == expected);
+    CHECK(timing["params_total"].asInt() == static_cast<std::int64_t>(expected.size()));
     CHECK(expected.size() < all["params"].size());
-    // The "Low End" group's keys say low_end, so only the group itself can match.
+    // The "Timing" group's keys say what each does, so only the group itself can match.
     const auto& found = expected.asObject();
     CHECK(std::any_of(found.begin(), found.end(), [](const auto& entry) {
-        return lower(entry.key).find("low end") == std::string::npos &&
-               lower(entry.value.find("name")->asString()).find("low end") == std::string::npos;
+        return lower(entry.key).find("timing") == std::string::npos &&
+               lower(entry.value.find("name")->asString()).find("timing") == std::string::npos;
     }));
-    CHECK(lowEnd["patch"] == all["patch"]);
+    CHECK(timing["patch"] == all["patch"]);
 }
 
 TEST_CASE_FIXTURE(DescribeRig, "plugin.describe's patch is what fx.add takes, and stays apart") {
@@ -407,11 +365,11 @@ TEST_CASE_FIXTURE(AppRig, "plugin.list's feature keeps plug-ins that declare exa
 }
 
 TEST_CASE("an older project's gains know which of the program's plug-ins play a take's notes") {
-    const fs::path folders[] = {STOCK_CLAP_DIR, SESSION_CLAP_DIR};
+    const fs::path folders[] = {STOCK_CLAP_DIR};
     AppOptions options;
     Root root;
     options.workdir = root.path;
-    options.pluginPath = {folders[0], folders[1]};
+    options.pluginPath = {folders[0]};
     auto app = engine_fixture::createApp(options, model::Project::linear());
     // One item each, with a gain and that plug-in alone on its take.
     std::string items, takes, fx, midi;

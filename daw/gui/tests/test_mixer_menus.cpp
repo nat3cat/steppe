@@ -765,43 +765,43 @@ TEST_CASE("mixer: a modulated plug-in's slot and its strip's fx carry the modula
     Fixture f;
     if (!f.ok) return;
     const auto keys = f.addTrack("channel", "Keys");
-    const auto plain = f.addFx(keys, "Hickory");
-    const auto moved = f.addFx(keys, "Hickory");
+    const auto plain = f.addFx(keys, "Rill");
+    const auto moved = f.addFx(keys, "Rill");
     const std::string param = modulatableParam(f, moved);
     if (param.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     f.refresh();
     CHECK(f.strip(keys).fx->mark().empty());
-    CHECK(f.node("mixer.fx." + moved)->valueText() == "Hickory");
+    CHECK(f.node("mixer.fx." + moved)->valueText() == "Rill");
     const std::string route = f.exec("modulate", R"({"target":{"fx":")" + moved + R"(","param":")" +
                                                      param + R"("},"source":"lfo"})")["modulation"]
                                   .asString();
     f.refresh();
     CHECK(f.strip(keys).fx->mark() == views::kModMark);
     CHECK(f.strip(keys).fx->valueText() == "FX");
-    CHECK(f.node("mixer.fx." + moved)->valueText() == "Hickory (modulated)");
-    CHECK(f.node("mixer.fx." + plain)->valueText() == "Hickory");
+    CHECK(f.node("mixer.fx." + moved)->valueText() == "Rill (modulated)");
+    CHECK(f.node("mixer.fx." + plain)->valueText() == "Rill");
     f.snapshot("mixer-modulated-slot.png");
     CHECK(f.strip(keys).fx->markColor() == "signal-cv");
     // Every route off: still marked (its lane stays), the mark dimmed.
     f.exec("modulation.set", R"({"modulation":")" + route + R"(","enabled":false})");
     f.refresh();
-    CHECK(f.node("mixer.fx." + moved)->valueText() == "Hickory (modulation off)");
+    CHECK(f.node("mixer.fx." + moved)->valueText() == "Rill (modulation off)");
     CHECK(f.strip(keys).fx->mark() == views::kModMark);
     CHECK(f.strip(keys).fx->markColor() == "ink-faint");
     f.snapshot("mixer-modulation-off.png");
     // On again: normal.
     f.exec("modulation.set", R"({"modulation":")" + route + R"(","enabled":true})");
     f.refresh();
-    CHECK(f.node("mixer.fx." + moved)->valueText() == "Hickory (modulated)");
+    CHECK(f.node("mixer.fx." + moved)->valueText() == "Rill (modulated)");
     CHECK(f.strip(keys).fx->markColor() == "signal-cv");
     // Without its route, no mark.
     f.exec("modulation.remove", R"({"modulation":")" + route + R"("})");
     f.refresh();
     CHECK(f.strip(keys).fx->mark().empty());
-    CHECK(f.node("mixer.fx." + moved)->valueText() == "Hickory");
+    CHECK(f.node("mixer.fx." + moved)->valueText() == "Rill");
 }
 
 TEST_CASE("mixer: a strip's modulator racks show as mod slots") {
@@ -812,7 +812,7 @@ TEST_CASE("mixer: a strip's modulator racks show as mod slots") {
     json::Value made = f.exec("rack.add", R"({"name":"Lead"})");
     const std::string lead = made["rack"].asString(), leadTrack = made["track"].asString();
     const auto keys = f.addTrack("channel", "Keys");
-    const auto fx = f.addFx(keys, "Hickory");
+    const auto fx = f.addFx(keys, "Rill");
     // Keys homes "Idle" (an LFO, no Mod Out), then "Mods" (a Mod Out), whose
     // Out takes over the channel's input (rack.add); the Lead rack, which
     // feeds its channel, gains a Mod Out too. (Only a channel homes a rack.)
@@ -951,10 +951,10 @@ TEST_CASE("mixer: a frozen print's route cannot be removed; refusals read in the
     Fixture f;
     if (!f.ok) return;
     const auto keys = f.addTrack("channel", "Keys");
-    const auto fx = f.addFx(keys, "Hickory");
+    const auto fx = f.addFx(keys, "Rill");
     const std::string param = modulatableParam(f, fx);
     if (param.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
+        MESSAGE("skipped: Rill has no modulatable parameter in this build");
         return;
     }
     const std::string route = f.exec("modulate", R"({"target":{"fx":")" + fx + R"(","param":")" +
@@ -1031,7 +1031,7 @@ TEST_CASE("mixer: the status line says which key a copied plug-in had to leave")
     std::vector<std::string> said;
     f.notices.onSay = [&](const std::string& text) { said.push_back(text); };
     const std::string kick = f.addTrack("channel", "Kick"), bass = f.addTrack("channel", "Bass");
-    const std::string duck = f.addFx(bass, "Hickory");
+    const std::string duck = f.addFx(bass, "Rill");
     model::Route key;
     key.from.track = *model::Id::parse(kick);
     key.to.fx = *model::Id::parse(duck);
