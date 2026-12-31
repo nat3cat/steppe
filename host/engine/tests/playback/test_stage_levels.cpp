@@ -643,3 +643,20 @@ TEST_CASE("levels: an envelope that comes or goes leaves the sound where it is" 
             }
         }
 }
+
+TEST_CASE(
+    "levels: what passes a missing plug-in beside a late one plays on over an edit elsewhere" *
+    doctest::description("rt")) {
+    const Wide wide;
+    const model::Session s = Wide::session(
+        {pinned(engine_fixture::fxOf("com.suppleaudio.test.not-installed"), {1, 2}, {1, 2}),
+         beside(pinned(gain(-6, true), {5, 6}, {5, 6}))},
+        1);
+    const model::Session edited = with(s, [](model::EditTxn& t) { engine_fixture::addChannel(t); });
+    for (const EngineOptions& options : kEngines) {
+        CAPTURE(options.anticipative);
+        const Channels out = wide.play(options, 96, {{s, kBefore}, {edited, 9600}});
+        CHECK(*std::max_element(out[0].begin(), out[0].end()) > .4f);
+        CHECK(out[0] == wide.play(options, 96, {{s, kBefore + 9600}})[0]);
+    }
+}

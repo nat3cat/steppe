@@ -843,7 +843,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         st.dry.process(sum.l.data(), sum.r.data(), n);
         return StageRun::Ran;
     }
-    st.activation = st.instance->activations();
+    st.activation = activationNow(st);
     const auto os = static_cast<std::uint32_t>(st.os);
     const float* in[2] = {sum.l.data(), sum.r.data()};
     float* out[2] = {st.out.l.data(), st.out.r.data()};

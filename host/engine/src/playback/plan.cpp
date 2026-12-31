@@ -395,8 +395,7 @@ void carryHeldNotes(Node& n) SUPPLE_RT {
         return x.noteTarget < 0 ? nullptr : &x.chain[static_cast<std::size_t>(x.noteTarget)];
     };
     const Stage* const st = target(n);
-    if (!st || st->runs == Stage::Runs::Anew || !st->instance || st->was != target(*n.was))
-        n.held.fill(0);
+    if (!st || st->runs == Stage::Runs::Anew || st->was != target(*n.was)) n.held.fill(0);
 }
 
 // A device's notes that sound where the track no longer hears it as before end with the next block,
@@ -491,22 +490,20 @@ void carryResamplers(std::vector<OversampledChannel>& to,
 void carryStages(std::vector<Stage>& chain) SUPPLE_RT {
     for (Stage& st : chain) {
         if (st.elsewhere) carrySent(st, *st.elsewhere);
-        if (!st.instance || st.runs == Stage::Runs::Anew) continue;
+        if (st.runs == Stage::Runs::Anew) continue;
         Stage* const os = st.was;
         static_cast<StageRunning&>(st) = *os;
+        st.activation = activationNow(st);
         static_cast<StagePlace&>(st.levels) = os->levels;
         carrySent(st, *os);
         carryVoices(st, *os);
-        const bool sameDelay = carryDelay(st.dry, os->dry);
-        if (sameDelay)
+        if (carryDelay(st.dry, os->dry))
             for (std::size_t k = 0; k < std::min(st.branch.size(), os->branch.size()); ++k)
                 if (st.branch[k].channel == os->branch[k].channel)
                     carryDelay(st.branch[k].align, os->branch[k].align);
         // What the resamplers hold is on its way through the plug-in, whatever its own latency is
-        // now said to be, unless it has restarted.
-        const bool playsOn = os->activation == st.instance->activations();
-        const bool sameRate = st.os == os->os && (playsOn || (sameDelay && st.osPad == os->osPad));
-        if (sameRate) {
+        // now said to be.
+        if (st.runs >= Stage::Runs::On && st.os == os->os) {
             carryResamplers(st.osIn, os->osIn);
             carryResamplers(st.osKey, os->osKey);
             carryResamplers(st.osOut, os->osOut);
@@ -563,7 +560,7 @@ void carryTake(const Node& n, TakeChain& tc, double rate) SUPPLE_RT {
                                     : &chain.chain[static_cast<std::size_t>(chain.noteTarget)];
     };
     for (Stage& st : tc.chain) {
-        if (!st.instance || st.runs == Stage::Runs::Anew) continue;
+        if (st.runs == Stage::Runs::Anew) continue;
         if (&st == hears(tc)) {
             st.letsGo = false;
         } else if (st.was == hears(otc)) {

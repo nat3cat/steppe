@@ -1271,6 +1271,7 @@ Status prepare(Plan& p, const Session& s) {
     for (Node& node : p.nodes)
         forEachStage(node, [&](Stage& st) {
             st.takenOut = st.instance && !instanceRunnable(st.instance, restartingNow);
+            st.activation = activationNow(st);
         });
     solveLatencies(p);
     alignAutomation(p);

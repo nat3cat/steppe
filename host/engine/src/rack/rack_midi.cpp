@@ -1364,8 +1364,7 @@ void carryBus(Node& node) SUPPLE_RT {
     for (const int index : node.midiBusStages) {
         Stage& st = node.chain[static_cast<std::size_t>(index)];
         const Stage* const os = st.was;
-        if (!st.instance || st.runs == Stage::Runs::Anew || os->busHeld.size() != st.busHeld.size())
-            continue;
+        if (st.runs == Stage::Runs::Anew || os->busHeld.size() != st.busHeld.size()) continue;
         std::copy(os->busHeld.begin(), os->busHeld.end(), st.busHeld.begin());
         if (node.midiBusRemap.size() < node.midiBusRemap.capacity())
             node.midiBusRemap.emplace_back(os->busBase, st.busBase);

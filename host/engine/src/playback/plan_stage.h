@@ -105,7 +105,7 @@ struct StagePlan {
     const Stage* elsewhere = nullptr;
     enum class Runs : std::uint8_t {
         Anew,   // the plug-in was not in the chain; `was` had the same effect with another, or null
-        Again,  // it was, and has been restarted since
+        Again,  // it was, and has been restarted since, or has missed what passed by it
         On,     // it still holds what is on its way through it, but is heard otherwise
         Alike,  // and is heard as before
     } runs = Runs::Anew;
@@ -290,7 +290,7 @@ struct StageRunning {
     const host::Instance* told = nullptr;
     std::uint32_t toldResets = 0, toldActivations = 0;
     bool reached = false;
-    std::uint32_t activation = 0;  // Instance::activations() as it ran last
+    std::uint32_t activation = 0;  // Instance::activations() when what it holds began
     std::uint32_t nextNoteId = 0;
     // On the MIDI bus in the last block (running, not bypassed: else the bus passes). And for each
     // of its first 8 output ports, the channels (a bit each) its MIDI output has moved a
@@ -319,6 +319,10 @@ struct StageRunning {
 // them, and none here.
 struct Stage : StagePlan, StageSent, StageRunning {};
 
+// 0 without a plug-in.
+inline std::uint32_t activationNow(const Stage& st) SUPPLE_RT {
+    return st.instance ? st.instance->activations() : 0;
+}
 // The latency a stage adds to its chain's compensation.
 inline std::int64_t compLatency(const Stage& st) { return st.pdcIgnore ? 0 : st.latency; }
 

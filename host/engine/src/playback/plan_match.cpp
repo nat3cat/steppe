@@ -25,8 +25,7 @@ bool playsAlike(const Stage& a, const Stage& b) SUPPLE_RT {
 Stage::Runs runs(const Stage& st, const Stage& was) SUPPLE_RT {
     using Runs = Stage::Runs;
     if (st.instance != was.instance) return Runs::Anew;
-    // (One that was taken out starts anew.)
-    if (was.takenOut && !st.takenOut) return Runs::Again;
+    if ((was.takenOut && !st.takenOut) || was.activation != activationNow(st)) return Runs::Again;
     return playsAlike(st, was) ? Runs::Alike : Runs::On;
 }
 
