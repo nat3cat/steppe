@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <charconv>
 #include <cinttypes>
 #include <cstdio>
@@ -214,6 +215,16 @@ void print(const char* name, const std::vector<std::vector<float>>& audio) {
             if (std::size_t(from) < c.size()) std::cout << " " << c[std::size_t(from)];
         std::cout << "\n";
     }
+}
+
+// What a run sounded like, to the bit, in one number: two builds that print the same sums play the
+// same songs.
+void printSum(const char* name, const std::vector<std::vector<float>>& audio) {
+    if (!std::getenv("SUPPLE_SONGS_SUMS")) return;
+    std::uint64_t sum = 0xcbf29ce484222325u;
+    for (const auto& c : audio)
+        for (const float x : c) sum = (sum ^ std::bit_cast<std::uint32_t>(x)) * 0x100000001b3u;
+    std::cout << "sum " << name << " " << std::hex << sum << std::dec << "\n";
 }
 
 Heard Player::play(const How& how) const {
@@ -742,6 +753,7 @@ Failure Player::check() const {
         heard.push_back(play(how));
         if (!heard.back().error.empty())
             return {std::string(how.name) + "-error", heard.back().error};
+        printSum(how.name, heard.back().out);
         if (how.smooth) {
             if (auto failure = steps(how, heard.back())) return failure;
             continue;
@@ -1156,6 +1168,7 @@ TEST_CASE("random songs sound as they say while they are edited" * doctest::desc
         const std::uint32_t renderBlocks[] = {64, 128, 256, 1024};
         const Trial trial{blocks[r.pick(6)], renderBlocks[r.pick(4)]};
         const auto song = Writer(seed).write();
+        if (std::getenv("SUPPLE_SONGS_SUMS")) std::cout << "song " << seed << "\n";
         Song made;
         auto failure = trial.run(song, &made);
         rows += song.size();

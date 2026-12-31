@@ -95,6 +95,7 @@ after the edit, and a fade of its level, make them.
 | `SUPPLE_SONGS_SHRINK=1` | leave out all that a failure doesn't need, and print what remains |
 | `SUPPLE_SONGS_REPLAY` | play such a list again from a file: its first line has the block sizes, each other one a row |
 | `SUPPLE_SONGS_HEAR=<from>-<to>/<step>` | print these frames of every run |
+| `SUPPLE_SONGS_SUMS=1` | print a sum of what each run played: two builds with the same sums play these songs alike, to the bit |
 | `SUPPLE_SONGS_REFUSED=1` | count the commands that were refused, by reason |
 
 ```sh
