@@ -910,8 +910,14 @@ void Writer::edit() {
             }
             break;
         case 36:
-            if (const auto* f = fx())
-                row("fx.move", {{"fx", *f}, {"index", std::int64_t(r.pick(3))}});
+            if (const auto* f = fx()) {
+                auto args = json::Value::object({{"fx", *f}});
+                if (r.one(2))
+                    args["index"] = std::int64_t(r.pick(3));
+                else  // to another track or the master: another executor may play it from then on
+                    args["track"] = r.one(5) ? std::string("tr_0") : r.of(tracks_);
+                row("fx.move", args);
+            }
             break;
         case 37:
         case 38:
@@ -1009,8 +1015,8 @@ void Writer::edit() {
 
 void Writer::arm(const std::string& track) {
     const bool on = r.one(2);
-    auto args =
-        json::Value::object({{"track", track}, {"armed", on}, {"monitor", on ? "on" : "off"}});
+    const char* monitor = !on ? "off" : r.one(4) ? "auto" : "on";
+    auto args = json::Value::object({{"track", track}, {"armed", on}, {"monitor", monitor}});
     if (on) args["record_midi"] = "key";
     row("track.set", args);
 }
@@ -1082,11 +1088,11 @@ Rows Writer::write() {
     style.frozen = r.one(5);
     style.tempo = r.one(3);
     style.loop = drawn(3);
-    style.live = r.one(5);
+    style.live = r.one(2);
     style.resting = r.one(3);
     style.stretched = r.one(4);
     style.vca = r.one(5);
-    style.playrate = r.one(4) ? int(1 + r.pick(3)) : 0;
+    style.playrate = r.one(3) ? int(1 + r.pick(3)) : 0;
 
     if (style.tempo) {
         auto points = json::Value::array();
