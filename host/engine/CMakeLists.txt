@@ -755,7 +755,8 @@ set_tests_properties(engine-plan-soak.tests PROPERTIES LABELS "engine;rt;gcc-ski
 file(GLOB _soak_replays CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/fuzz/plan-soak-corpus/*.jsonl)
 foreach(_replay ${_soak_replays})
   get_filename_component(_name ${_replay} NAME_WE)
-  add_test(NAME engine-plan-soak.replay.${_name} COMMAND engine-plan-soak.tests)
+  # The other tests of the program don't read the journal.
+  add_test(NAME engine-plan-soak.replay.${_name} COMMAND engine-plan-soak.tests "-tc=seeded plan-swap soak*")
   set_tests_properties(engine-plan-soak.replay.${_name} PROPERTIES LABELS "engine;rt"
     ENVIRONMENT "SUPPLE_SOAK_REPLAY=${_replay};${_soak_environment}")
 endforeach()
