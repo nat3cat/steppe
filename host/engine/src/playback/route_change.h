@@ -23,6 +23,9 @@ void joinInEdges(Plan& to, Node& n, Plan& from) SUPPLE_RT;
 // The edges into `n`, which has just started afresh, from strips that ring on over a cut: what they
 // bring has been playing, and arrives here for the first time.
 void hearRingingIns(Plan& p, Node& n) SUPPLE_RT;
+// The edges from strips that were live in `from`, which `to` leaves to the renderer where the song
+// doesn't play on: what is on its way through them is gone, and what each brought last fades.
+void endLeftIns(Plan& to, const Plan& from) SUPPLE_RT;
 // Each place in a node's chain and its input chain, by what plays into it now and before.
 void carryChainSteps(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT;
 // How the plug-ins of a take that plays on come to what they hear in `tc` (Stage::lacks), and the

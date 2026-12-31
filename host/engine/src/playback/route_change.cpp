@@ -262,6 +262,20 @@ void hearRingingIns(Plan& p, Node& n) SUPPLE_RT {
             begin(p, edge, nullptr);
 }
 
+void endLeftIns(Plan& to, const Plan& from) SUPPLE_RT {
+    for (const std::size_t ei : to.frontier) {
+        Edge& edge = to.edges[ei];
+        const Node* const source = findNode(from, edge.fromId);
+        if (edge.midi || !source || !source->live) continue;
+        edge.delay.clear();
+        restart(edge.restartTails, to.rate, 0);
+        for (Edge::AuxLink& link : edge.auxLinks) {
+            link.delay.clear();
+            link.restart.restart(to.rate, true);
+        }
+    }
+}
+
 namespace {
 
 // The unit of `was` that runs plug-ins of the one of `chain` in [first, end), by its first stage.

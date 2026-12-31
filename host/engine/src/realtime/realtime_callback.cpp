@@ -992,13 +992,16 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
         if (hand->handEpoch > e) break;
         // (A new epoch that is not placed yet waits with it, liveRender.) What a plug-in still has
         // on its way goes with the plan, where the renderer runs the strip from then on.
-        callback().fadesFirst_ =
-            (!playing || (!lx.ready_ && !lx.entered_)) &&
-            fadesFirst(lx.plan_, *hand, false, playing || !lx.plan_ ? 0 : lx.plan_->latest);
+        const bool cuts = !playing || (!lx.ready_ && !lx.entered_);
+        const std::int64_t onTheWay = lx.plan_ ? lx.plan_->latest : 0;
+        callback().fadesFirst_ = cuts && fadesFirst(lx.plan_, *hand, false, playing ? 0 : onTheWay);
         if (callback().fadesFirst_) break;
         const auto here = lx.plan_ && lx.plan_->split && lx.ready_ ? lx.stream_ : playedStream(e);
         if (!oldEpoch && playing && here < hand->handAt)
             return static_cast<std::uint32_t>(std::min<std::int64_t>(k, hand->handAt - here));
+        // A start doesn't wait for what is on the way, which ends there.
+        if (playing && here == 0 && fadesFirst(lx.plan_, *hand, false, onTheWay))
+            callback().smoother_->leave();
         // Exactly at the handoff, playing, in its epoch: the renderer's carried
         // state is the callback's here (adopt()).
         const AdoptArgs args{

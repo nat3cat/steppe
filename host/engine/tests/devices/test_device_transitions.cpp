@@ -699,6 +699,94 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
             }
 }
 
+TEST_CASE("what a strip still has on its way after a stop fades when the strip goes" *
+          doctest::description("rt")) {
+    // Somebody is heard through the track, whose plug-in rings on behind the stop. The track is
+    // disarmed before that, or while it does, and the song may start again meanwhile.
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    const auto silence = [](std::int64_t, std::uint32_t) { return 0.0f; };
+    enum class Edit : std::uint8_t { BeforeStop, Later, WithStart };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const auto late : {Layout::Late::Track, Layout::Late::Master})
+            for (const auto& [rate, beside] : {std::pair{1.0, 0}, {1.5, 0}, {1.0, 1}, {1.0, 2}})
+                for (const Edit when : {Edit::BeforeStop, Edit::Later, Edit::WithStart})
+                    for (const bool starts : {false, true})
+                        for (const std::int64_t after : {64, 192, 384, 512, 576, 704, 960}) {
+                            if (when == Edit::WithStart && !starts) continue;
+                            CAPTURE(options.anticipative);
+                            CAPTURE(int(late));
+                            CAPTURE(rate);
+                            CAPTURE(beside);
+                            CAPTURE(int(when));
+                            CAPTURE(starts);
+                            CAPTURE(after);
+                            const auto song = [&](bool armed) {
+                                model::EditTxn edit(
+                                    dcSession(file, {.monitor = true, .own = true, .late = late}),
+                                    1);
+                                model::Project project = edit.project();
+                                project.playrate = {rate, false};
+                                edit.setProject(project);
+                                if (beside > 0) {  // and somebody is heard here all along
+                                    model::Track other;
+                                    other.parent = kMaster;
+                                    const Id made = edit.create(other);
+                                    model::Route input;
+                                    input.from.hwChannels = std::vector<int>{1, 2};
+                                    input.to.track = made;
+                                    const Id in = edit.create(input);
+                                    edit.modify<model::Track>(made, [&](model::Track& x) {
+                                        x.record.input = in;
+                                        x.record.monitor = model::Monitor::On;
+                                        x.record.armed = true;
+                                    });
+                                    // Later than the other, which waits for it.
+                                    for (int i = 0; beside == 2 && i < 2; ++i) {
+                                        const auto fx = *edit.base().fx.begin()->value;
+                                        const Id copy = edit.create(model::FxInstance(fx));
+                                        edit.modify<model::Track>(made, [&](model::Track& x) {
+                                            x.chain.push_back(copy);
+                                        });
+                                    }
+                                    edit.modify<model::Track>(kMaster, [&](model::Track& x) {
+                                        x.children.push_back(made);
+                                    });
+                                }
+                                for (const auto& track : edit.base().tracks)
+                                    if (track.value->record.armed && !armed)
+                                        edit.modify<model::Track>(track.id, [](model::Track& x) {
+                                            x.record.armed = false;
+                                            x.record.monitor = model::Monitor::Off;
+                                        });
+                                return edit.commit().value();
+                            };
+                            Rig rig(smoothing(options, true), song(true), silence);
+                            const model::Session bare = song(false);
+                            rig.play();
+                            rig.run(9600);
+                            const std::int64_t mark = rig.frame();
+                            const auto disarm = [&] { REQUIRE(rig.engine.load(bare)); };
+                            if (when == Edit::BeforeStop) disarm();
+                            rig.rendererRests();
+                            rig.pause();
+                            rig.runInStep(after);
+                            if (when != Edit::BeforeStop) disarm();
+                            if (when == Edit::Later) rig.runInStep(kBlock);
+                            if (starts) rig.play();
+                            rig.runInStep(4800);
+                            rig.run(4800);
+                            CHECK(rig.engine.processErrors() == 0);
+                            const auto x = rig.out(0);
+                            const double level = double(x[std::size_t(mark - 1)]);
+                            CHECK(level > 0.1);
+                            CHECK(double(x.back()) == doctest::Approx(starts ? level : 0));
+                            CHECK(largestStep(x, mark) <= kSmoothStep * level);
+                            CHECK(double(*std::max_element(x.begin() + mark, x.end())) <
+                                  1.01 * level);
+                        }
+}
+
 TEST_CASE("a send made or taken away beside a jump comes and goes with what rings on" *
           doctest::description("rt")) {
     // The track is live, so what the jump ends of it rings on in its strip. A buss that nobody was

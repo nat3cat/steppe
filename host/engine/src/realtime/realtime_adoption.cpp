@@ -413,6 +413,9 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
             }
         }
     }
+    if (args.executor == Executor::Live && next.split && previous && previous->split &&
+        !args.continuous)
+        detail::endLeftIns(next, *previous);
     // (e) Its acknowledgements: the live region's class moves, judged on its
     // old plan (the nodes it carried are the callback's own), then the
     // returns; the renderer's before the callback can see the plan. (Only a

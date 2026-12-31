@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 #include "playback/cut_window.h"
@@ -220,6 +221,7 @@ class DeviceSmoother {
     void reset(bool enabled, std::uint32_t most) {
         fade_.reset(enabled, most);
         exclude_ = 0;
+        leaves_ = false;
         tails_.fill({});
         heard_.fill(0);
     }
@@ -229,6 +231,10 @@ class DeviceSmoother {
         return fade_.ending(cut, late);
     }
     std::uint32_t endsIn(double rate) const noexcept SUPPLE_RT { return fade_.endsIn(rate); }
+
+    // Audio thread: a plan goes while its strips that input reached still ring on: the channels
+    // that it leaves to this fade out what they were last heard to play.
+    void leave() noexcept SUPPLE_RT { leaves_ = true; }
 
     // Audio thread: the gains of the next part, for what the plan fades itself
     // (CutTail) and then for apply(). Null: the part is longer than a window.
@@ -248,6 +254,7 @@ class DeviceSmoother {
         if (frames == 0) return;
         const std::uint64_t changed = exclude_ ^ exclude;
         exclude_ = exclude;
+        const bool leaves = std::exchange(leaves_, false);
         for (std::uint32_t c = 0; c < std::min(channels, kChannels); ++c) {
             float* x = out[c] + offset;
             CutTail& tail = tails_[c];
@@ -260,6 +267,7 @@ class DeviceSmoother {
                     tail.moveHere(heard_[c], fade_.length());
                 else
                     tail.move();
+                if (here && !fades && leaves) tail.endsHere(heard_[c], fade_.length());
                 if (here && !shaped) tail.staysHere();
             }
             if (cut.fades)
@@ -288,6 +296,7 @@ class DeviceSmoother {
     std::array<CutTail, kChannels> tails_{};
     std::array<float, kChannels> heard_{};  // the last frame of each
     std::uint64_t exclude_ = 0;             // the channels left alone
+    bool leaves_ = false;
 };
 
 }  // namespace supple::engine::detail

@@ -49,6 +49,8 @@ struct CutWindow {
     }
     // Whether it has begun to, before the part.
     bool rises() const noexcept SUPPLE_RT { return curve && risen > 0; }
+    // Whether the song's first frame since the cut is the part's.
+    bool begins() const noexcept SUPPLE_RT { return curve && risen == 0 && !firstStarts; }
     // Up to two fades meet in a part: `first` in the frames before `split`,
     // `second` from there. Each has a number of its own.
     std::uint32_t split = 0;
@@ -126,8 +128,12 @@ struct CutTail {
                 !std::exchange(alone, false) && cut.rises() && other != cut.first ? cut.first : 0;
         const bool rises =
             here != (other != 0 && other == (i < cut.split ? cut.first : cut.second));
+        const float rang = i == 0 && cut.begins() ? last - ending : 0;
         const float ends = decay(cut, i, arrives);
         const float y = ends + (rises ? x * cut.up(i, late) : x);
+        // What plug-ins still had on their way as the song starts ends there.
+        if (rang != 0 && here && !(begins && known))
+            departing.add(rang - (y - ends), static_cast<std::uint32_t>(cut.length));
         if (begins && known && !cut.firstStarts) departing.add(last - y, departing.length);
         last = here ? y : 0;
         return y;
@@ -167,6 +173,8 @@ struct CutTail {
         known = true;
         if (!departing.running()) departing.length = frames;
     }
+    // Here, where `x` was the last of it, and nothing of it comes any more.
+    void endsHere(float x, std::uint32_t frames) noexcept SUPPLE_RT { departing.add(x, frames); }
     // But what has begun to rise does so here too: nobody does it elsewhere any more.
     void staysHere() noexcept SUPPLE_RT { alone = true; }
 
