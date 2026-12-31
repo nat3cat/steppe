@@ -267,19 +267,15 @@ void trackVoices(Stage& st, bool hearsDevice) SUPPLE_RT {
 
 // Releases preserve note ids so an end for an old loop does not terminate
 // its newly retriggered overlapping voice. Live notes survive a transport wrap.
-void releaseVoices(Stage& st, bool includeLive, bool onlyPending, std::int64_t pos,
-                   bool endDevice) SUPPLE_RT {
+void releaseVoices(Stage& st, bool includeLive, bool onlyPending, std::int64_t pos) SUPPLE_RT {
     for (const auto& voice : st.voices) {
-        // `endDevice`: the device input is no longer heard (carryLiveNotes);
-        // its voices end, the timeline's and the racks' play on.
-        const bool device = endDevice && ofDevice(voice);
-        bool pending = voice.release || device;
+        bool pending = voice.release;
         if (onlyPending && voice.sourceId >= 0 &&
             static_cast<std::size_t>(voice.sourceId) < st.noteSources.size()) {
             const auto& source = st.noteSources[static_cast<std::size_t>(voice.sourceId)];
             pending |= source.end < pos || source.start > pos;
         }
-        if (!device && ((voice.live && !includeLive) || (onlyPending && !pending))) continue;
+        if ((voice.live && !includeLive) || (onlyPending && !pending)) continue;
         if (st.blockEvents.size() == st.blockEvents.capacity()) break;
         host::Event off;
         off.kind = host::Event::Kind::NoteOff;

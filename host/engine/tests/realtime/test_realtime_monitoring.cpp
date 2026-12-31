@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <thread>
@@ -511,6 +512,166 @@ TEST_CASE("a monitored MIDI route change releases held notes" * doctest::descrip
             if (change == 0) CHECK(peak(12000, 17000) > 0.1);  // unchanged route carries
             CHECK(peak(21000, 30000) == 0.0);  // the old device's off is filtered after edits
         }
+}
+
+namespace {
+// Who sounds the keys that keyboardSession's track hears: its own instrument, one that it sends to,
+// at once or by way of another track, or one behind a rack's Notes module, which it sends to or
+// which follows it.
+enum class Heard { Itself, Sent, SentOn, SentToRack, InRack };
+
+// `besides`: another keyboard plays that track too, so that it is live whatever becomes of its own.
+model::Session keysHeard(Heard by, bool besides) {
+    const model::Session s = keyboardSession();
+    model::EditTxn t(s, 2);
+    const Id keys = s.tracks.find(kMaster)->children.front();
+    const auto track = [&](std::vector<Id> chain = {}) {
+        model::Track tr;
+        tr.parent = kMaster;
+        tr.chain = std::move(chain);
+        const Id id = t.create(tr);
+        t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(id); });
+        return id;
+    };
+    const auto send = [&](Id from, model::RouteEnd to) {
+        model::Route r;
+        r.from.track = from;
+        r.to = to;
+        r.midi = model::MidiRouting{};
+        t.create(r);
+    };
+    if (besides) {
+        const Id other = track();
+        model::Route device;
+        device.from.midiDevice = "pads";
+        device.to.track = other;
+        device.midi = model::MidiRouting{};
+        const Id input = t.create(device);
+        t.modify<model::Track>(other, [&](model::Track& x) {
+            x.record.armed = true;
+            x.record.monitor = model::Monitor::On;
+            x.record.input = input;
+        });
+        send(other, {.track = keys});
+    }
+    if (by == Heard::Itself) return requireValue(t.commit());
+    const auto chain = s.tracks.find(keys)->chain;
+    t.modify<model::Track>(keys, [](model::Track& x) { x.chain.clear(); });
+    if (by == Heard::Sent || by == Heard::SentOn) {
+        const Id synth = track(chain);
+        const Id last = by == Heard::Sent ? keys : track();
+        if (last != keys) send(keys, {.track = last});
+        send(last, {.track = synth});
+        return requireValue(t.commit());
+    }
+    const Id racked = track();
+    const Id rack = t.create(model::Rack{racked, ""});
+    const auto module = [&](std::string_view type, std::optional<Id> fx = {}) {
+        model::RackModule m;
+        m.rack = rack;
+        m.type = std::string(type);
+        m.version = "1.0.0";
+        m.fx = fx;
+        if (type == model::kNotesModule && by == Heard::InRack) m.source = keys;
+        return t.create(m);
+    };
+    const Id notes = module(model::kNotesModule);
+    const Id voice = module(model::kPluginModule, chain.front());
+    const Id out = module(model::kOutModule);
+    for (const char* port : {"pitch", "gate", "velocity"})
+        t.create(model::Cable{{notes, port}, {voice, port}, std::nullopt, ""});
+    t.create(model::Cable{{voice, "out_l"}, {out, "l"}, std::nullopt, ""});
+    model::Route input;
+    input.from.module = out;
+    input.to.track = racked;
+    const Id in = t.create(input);
+    t.modify<model::Track>(racked, [&](model::Track& x) { x.record.input = in; });
+    if (by == Heard::SentToRack) send(keys, {.module = notes});
+    return requireValue(t.commit());
+}
+}  // namespace
+
+TEST_CASE("a held key ends wherever it sounds when its track hears another input or none" *
+          doctest::description("rt")) {
+    const auto route = [](auto change) {
+        return [=](model::EditTxn& t, Id, Id input) { t.modify<model::Route>(input, change); };
+    };
+    const auto strip = [](auto change) {
+        return [=](model::EditTxn& t, Id keys, Id) { t.modify<model::Track>(keys, change); };
+    };
+    const std::vector<std::pair<std::string, std::function<void(model::EditTxn&, Id, Id)>>>
+        changes = {
+            {"channel", route([](model::Route& r) { r.midi->fromChannel = 2; })},
+            {"device", route([](model::Route& r) { r.from.midiDevice = "pads"; })},
+            {"input", strip([](model::Track& x) { x.record.input.reset(); })},
+            {"monitoring", strip([](model::Track& x) { x.record.monitor = model::Monitor::Off; })},
+            {"arm", strip([](model::Track& x) { x.record.armed = false; })}};
+    const auto ends = [&](const EngineOptions& options, Heard by, bool besides,
+                          const auto& change) {
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true},
+                      keyboard({{500, 0x90, 60, 100}, {16000, 0x80, 60, 0}}, 20480));
+        const model::Session s = keysHeard(by, besides);
+        REQUIRE(engine.load(s));
+        REQUIRE(engine.awaitPlan());
+        backend.run(40);  // the key is down at the edit
+        model::EditTxn t(s, 3);
+        const Id keys = s.tracks.find(kMaster)->children.front();
+        change(t, keys, *s.tracks.find(keys)->record.input);
+        REQUIRE(engine.load(requireValue(t.commit())));
+        REQUIRE(engine.awaitPlan());
+        backend.run(40);
+        engine.stop();
+        const auto& audio = backend.capture().channels[0];
+        CHECK(peakOf(audio, 5000, 10000) > 0.1);
+        CHECK(peakOf(audio, 13000, 20480) < 1e-5);
+    };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const Heard by :
+             {Heard::Itself, Heard::Sent, Heard::SentOn, Heard::SentToRack, Heard::InRack})
+            for (const bool besides : {false, true})
+                for (const auto& [name, change] : changes) {
+                    INFO("anticipative " << options.anticipative << ", heard by " << int(by)
+                                         << ", another player " << besides << ", " << name);
+                    ends(options, by, besides, change);
+                }
+}
+
+TEST_CASE("a held key ends wherever it sounds when the song starts under automatic monitoring" *
+          doctest::description("rt")) {
+    const auto starts = [](const EngineOptions& options, Heard by, bool switched) {
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true},
+                      keyboard({{500, 0x90, 60, 100}, {24000, 0x80, 60, 0}}, 30720));
+        const model::Session s = keysHeard(by, false);
+        model::EditTxn t(s, 3);
+        t.modify<model::Track>(s.tracks.find(kMaster)->children.front(),
+                               [](model::Track& x) { x.record.monitor = model::Monitor::Auto; });
+        const model::Session automatic = requireValue(t.commit());
+        REQUIRE(engine.load(switched ? s : automatic));
+        REQUIRE(engine.awaitPlan());
+        backend.run(20);
+        // While nothing plays the device is heard as before.
+        if (switched) REQUIRE(engine.load(automatic));
+        REQUIRE(engine.awaitPlan());
+        backend.run(40);
+        engine.play();
+        REQUIRE(engine.awaitTransport());
+        backend.run(60);
+        engine.stop();
+        const auto& audio = backend.capture().channels[0];
+        CHECK(peakOf(audio, 2000, 5000) > 0.1);
+        CHECK(peakOf(audio, 8000, 15000) > 0.1);
+        CHECK(peakOf(audio, 20000, 30720) < 1e-5);
+    };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const Heard by :
+             {Heard::Itself, Heard::Sent, Heard::SentOn, Heard::SentToRack, Heard::InRack})
+            for (const bool switched : {false, true}) {
+                INFO("anticipative " << options.anticipative << ", heard by " << int(by)
+                                     << ", switched to it while the key was down " << switched);
+                starts(options, by, switched);
+            }
 }
 
 TEST_CASE("a note sent to a track plays on where the loop wraps as the track's own input changes" *

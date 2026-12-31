@@ -756,22 +756,18 @@ void NodeBlock::trackMidi() SUPPLE_RT {
     const bool plays = transport.playing && !node.chasing.due;
     node.chasing.began = !plays;
     const bool preFxTarget = beginMidiBus(node, self, plays);
-    const bool endDevice = std::exchange(node.releaseLive, false);
     const bool wrapped = std::exchange(node.releaseHeld, false);
     const bool cut = std::exchange(node.releaseSong, false);
     if (wrapped || cut) {
         node.midiReleaseTimeline = true;
         if (node.noteTarget >= 0)
-            releaseVoices(node.chain[static_cast<std::size_t>(node.noteTarget)], false, false, 0,
-                          endDevice);
+            releaseVoices(node.chain[static_cast<std::size_t>(node.noteTarget)], false);
     } else if (node.noteTarget >= 0) {
         releaseVoices(node.chain[static_cast<std::size_t>(node.noteTarget)], true, true,
-                      static_cast<std::int64_t>(mappedAt(p, node.live, pos, node.timelineShift)),
-                      endDevice);
+                      static_cast<std::int64_t>(mappedAt(p, node.live, pos, node.timelineShift)));
     }
-    const bool hears = hearInput && !endDevice;
-    beginTrackMidi(node, transport.playing, hears);
-    node.controls.hear(hears && node.midiIn.has_value());
+    beginTrackMidi(node, transport.playing, hearInput);
+    node.controls.hear(hearInput && node.midiIn.has_value());
     leaveSends(p, node, cut);
     if (cut) putControlsBack();
     timelineMidi();

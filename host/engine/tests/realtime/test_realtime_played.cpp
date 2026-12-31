@@ -298,6 +298,38 @@ TEST_CASE("played: a cut puts the song's controllers back on a synth played by a
                     }
 }
 
+TEST_CASE("played: a pedal that is down as its keyboard is taken away comes up at the next cut" *
+          doctest::description("rt")) {
+    // Nobody hears it come up. No key is down with it, on the track or on one that it sends to.
+    using Controllers = std::map<std::array<int, 2>, int>;
+    const model::Session base =
+        heldNoteSession(true, model::Monitor::On, "com.suppleaudio.test.sine");
+    for (const EngineOptions& options : kExecutors)
+        for (const bool sent : {false, true})
+            for (const bool stops : {false, true}) {
+                INFO("anticipative " << options.anticipative << ", sent " << sent << ", stops "
+                                     << stops);
+                const model::Session session = sent ? sentOn(base) : base;
+                Player p{24000, options, {{250, 0xb0, 64, 100}, {16000, 0xb0, 64, 0}}};
+                p.load(session);
+                p.engine.play();
+                CHECK(leftBy(p, 6400).controllers == Controllers{{{0xb0, 64}, 100}});
+                model::EditTxn t(session, session.version + 1);
+                for (const auto& e : session.routes)
+                    if (e.value->from.midiDevice)
+                        t.modify<model::Route>(e.id,
+                                               [](model::Route& r) { r.midi->fromChannel = 2; });
+                p.load(t.commit().value());
+                CHECK(leftBy(p, 8000).controllers.empty());
+                if (stops)
+                    p.engine.pause();
+                else
+                    p.engine.seek(0);
+                CHECK(leftBy(p, 12000).controllers == Controllers{{{0xb0, 64}, 0}});
+                CHECK(leftBy(p, 20000).controllers.empty());
+            }
+}
+
 TEST_CASE("played: what the song has let go of before a start stays where the player has it" *
           doctest::description("rt")) {
     // Every take under a pedal ends with letting go of it. Somebody plays along with a pedal, a

@@ -105,6 +105,7 @@ void matchNodes(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SU
         n.changesHands = n.was && !inClass(fromClass, n.was->live);
         if (n.changesHands) n.was = nullptr;
         if (!n.was) continue;
+        n.deviceGoesOn = n.midiIn && n.was->midiIn && n.midiIn->hearsAs(*n.was->midiIn);
         matchChain(n.rackStages, n.was->rackStages);
         matchChain(n.inputChain, n.was->inputChain);
         matchChain(n.chain, n.was->chain);

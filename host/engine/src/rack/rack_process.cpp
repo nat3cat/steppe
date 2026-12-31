@@ -326,11 +326,15 @@ void ratedTimelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos, std:
     for (const auto& e : feed.midiStage.blockEvents) append(feed, e, e.time);
 }
 
-// A device's MIDI: the feed's own, and its source track's while that monitors.
+// A device's MIDI: the feed's own, and its source track's while that monitors. The keys of that one
+// have ids, so that they alone end where it isn't heard any more: with automatic monitoring as the
+// song starts.
 void deviceMidi(const Plan& p, NotesFeed& feed, std::uint32_t frames, bool playing) SUPPLE_RT {
     const bool hearSource =
         feed.sourceDevice && (!feed.sourceAuto || !playing || p.deviceRecording);
     feed.controls.hear(feed.device || hearSource);
+    static constexpr int kOwnKeys[] = {-1};
+    if (!hearSource) feed.notes->retainSource(1, kOwnKeys);
     if ((!feed.device && !hearSource) || p.deviceMidi.empty()) return;
     const std::size_t before = feed.block.size();
     for (const MidiInputEvent& ev : p.deviceMidi) {
@@ -342,7 +346,9 @@ void deviceMidi(const Plan& p, NotesFeed& feed, std::uint32_t frames, bool playi
         if (!direct &&
             !(hearSource && routeMidi(ev, feed.sourcePorts, feed.fromChannel, feed.toChannel, m)))
             continue;
-        feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1], m[2], true, 1});
+        const bool ofKey = (m[0] & 0xf0) <= 0xa0;
+        feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1], m[2], true, 1,
+                              direct || !ofKey ? -1 : (m[0] & 15) * 128 + m[1]});
     }
     if (feed.block.size() > before)
         stableTimeSortWithScratch(

@@ -94,8 +94,8 @@ void feedPast(const Plan& p, const Node& node, const NotesFeed& feed, std::int64
 // the MIDI device's.
 void trackVoices(Stage& st, bool hearsDevice) SUPPLE_RT;
 // Ends the notes `st` holds at the block's start.
-void releaseVoices(Stage& st, bool includeLive, bool onlyPending = false, std::int64_t pos = 0,
-                   bool endDevice = false) SUPPLE_RT;
+void releaseVoices(Stage& st, bool includeLive, bool onlyPending = false,
+                   std::int64_t pos = 0) SUPPLE_RT;
 
 // The plan sample heard at device frame `device`, for something `shift` later.
 double mappedAt(const Plan& p, bool live, std::int64_t device, std::int64_t shift) SUPPLE_RT;

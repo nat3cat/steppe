@@ -105,7 +105,6 @@ RackPool::NotesInput notesInput(const Session& s, const model::RackModule& m) {
         return input;
     if (const auto* route = model::midiInputRoute(s, input.source)) {
         input.monitoring = true;
-        input.tapeAuto = track->record.monitor == model::Monitor::Auto;
         input.sourceDevice = route->from.midiDevice;
         input.fromChannel = route->midi ? route->midi->fromChannel : 0;
         input.toChannel = route->midi ? route->midi->toChannel : 0;
@@ -175,7 +174,7 @@ void RackCompiler::bindNotes(Id id, const model::RackModule& m, rack::host::Note
         feed.sourceDevice = input.sourceDevice;
         feed.fromChannel = input.fromChannel;
         feed.toChannel = input.toChannel;
-        feed.sourceAuto = input.tapeAuto;
+        feed.sourceAuto = s_.tracks.find(input.source)->record.monitor == model::Monitor::Auto;
     }
     r_->notes.push_back(std::move(feed));
 }

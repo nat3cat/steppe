@@ -180,7 +180,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Goes goes) SUPPLE_RT {
         for (auto* chain : {&n.rackStages, &n.inputChain, &n.chain})
             for (Stage& st : *chain) restartStage(st);
         resetTrackMidi(n);
-        n.releaseHeld = n.releaseLive = n.releaseSong = false;
+        n.releaseHeld = n.releaseSong = false;
         n.controls.forget();
         n.encoder.reset();
         n.keyEncoder.reset();

@@ -312,6 +312,9 @@ struct NodePlan {
     // new, or `changesHands`: it was the other executor's.
     Node* was = nullptr;
     bool changesHands = false;
+    // ... and whether it hears the MIDI device on as that one did. If not, the keys held there end
+    // with the next block, whoever sounds them.
+    bool deviceGoesOn = false;
     bool live = false;  // it monitors, or is fed by a node that does
     // What edges that a new plan lacks last brought here, fading out: `gone` with the inputs of
     // each channel of the strip, before the decode for the pair of those that are encoded
@@ -503,6 +506,10 @@ struct NodePlan {
         std::string device;
         int fromChannel = 0, toChannel = 0;
         std::uint64_t ports = 0;
+        // Whether the keys held on the one get their ends through the other.
+        bool hearsAs(const MidiIn& o) const SUPPLE_RT {
+            return ports == o.ports && fromChannel == o.fromChannel && toChannel == o.toChannel;
+        }
     };
     std::optional<MidiIn> midiIn;
     Automation autoVolume, autoPan, autoMute;
@@ -541,7 +548,6 @@ struct NodeRunning {
     // then it is the song's alone, which a cut ends as it does elsewhere (ringsOn).
     bool wasHeard = false;
     bool releaseHeld = false;  // the song's notes end at the start of the next block (a loop wrap)
-    bool releaseLive = false;  // the device's notes end (its input is no longer heard)
     // A cut the strip plays through (`heard`): the song's notes end at the
     // start of the next block, and the controllers it moved go back.
     bool releaseSong = false;

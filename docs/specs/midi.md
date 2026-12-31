@@ -45,8 +45,10 @@ too, also after an edit of the harmony, under which a held note keeps its key. O
 file has a pressure, the end of its note and the next note of the key within one tick, the pressure moves a tick ahead
 of that note.
 
-**When a track stops hearing its device** (disarmed, no longer monitored, another device or channel), only that device's
-notes end. What items and sends play goes on.
+**When a track stops hearing its device** (disarmed, no longer monitored, another device or channel, or automatic
+monitoring as the song starts), only that device's notes end, on every instrument that hears them: its own, one behind
+its sends and one in a rack that follows it. A pedal held there comes up at the next cut. What items and sends play goes
+on.
 
 ## Starting in the middle
 

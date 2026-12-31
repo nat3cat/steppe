@@ -34,7 +34,7 @@ class RackPool {
         model::Id source;
         std::optional<std::string> device, sourceDevice;
         int fromChannel = 0, toChannel = 0;
-        bool monitoring = false, tapeAuto = false;
+        bool monitoring = false;
         bool operator==(const NotesInput&) const = default;
     };
     // The instance for `id` of `type` (null: the catalog does not know the

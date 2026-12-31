@@ -562,8 +562,8 @@ class StreamWriter {
     void release(int slot, std::uint32_t time) SUPPLE_RT {
         const auto v = node_.midiHeld[static_cast<std::size_t>(slot)];
         const auto off = message(static_cast<std::uint8_t>(0x80 | v.channel), v.key, 0, slot, time);
-        // An orphan item note or key is the note target's own to end (its
-        // carry, releaseLive); a routed one it hears end here.
+        // An orphan item note or key is the note target's own to end
+        // (carryVoices, carryPool); a routed one it hears end here.
         emit(off,
              v.orphan && v.kind != MidiSlot::Kind::Routed ? kNotTargetNote
                                                           : instrumentId(v.kind, v.input, slot),
@@ -1307,8 +1307,9 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
 
 namespace {
 // A track's pool: held voices keep their slots where they still fit. Item
-// notes follow their musical identity, keys their key; routed voices wait
-// for the send that delivered them (carryEdge), else end as orphans.
+// notes follow their musical identity, keys their key while their device goes
+// on; routed voices wait for the send that delivered them (carryEdge). Else
+// they end as orphans, for the note target and for the sends.
 void carryPool(Node& node) SUPPLE_RT {
     const Node& old = *node.was;
     auto& pool = node.midiHeld;
@@ -1317,7 +1318,7 @@ void carryPool(Node& node) SUPPLE_RT {
         std::int32_t input = -1;
         if (!v.orphan && v.kind == MidiSlot::Kind::Timeline)
             input = timelineInput(old, node, v.input);
-        else if (!v.orphan && v.kind == MidiSlot::Kind::Live && node.midiIn)
+        else if (!v.orphan && v.kind == MidiSlot::Kind::Live && node.deviceGoesOn)
             input = node.midiLiveBase + (v.input - old.midiLiveBase);
         v.orphan = input < 0;
         v.input = input;
@@ -1339,19 +1340,20 @@ void carryPool(Node& node) SUPPLE_RT {
         node.midiFree.pop_back();
         place(s, to);
     }
-    // The note target's routed voices follow their slots.
-    if (node.noteTarget >= 0) {
-        auto& stage = node.chain[static_cast<std::size_t>(node.noteTarget)];
-        for (auto& voice : stage.voices) {
-            if (voice.origin.item != kRackNoteOrigin || voice.sourceId < kRoutedNoteBase) continue;
+    // Nor is a pedal heard that comes up on a device that is gone.
+    if (!node.deviceGoesOn) node.controls.hear(false);
+    // The note target's keys go as theirs, and its routed voices follow their slots.
+    if (node.noteTarget < 0) return;
+    for (auto& voice : node.chain[static_cast<std::size_t>(node.noteTarget)].voices) {
+        bool ends = ofDevice(voice) && !node.deviceGoesOn;
+        if (voice.origin.item == kRackNoteOrigin && voice.sourceId >= kRoutedNoteBase) {
             const int slot = remapSlot(node, voice.sourceId - kRoutedNoteBase);
-            if (slot < 0) {
-                voice.release = true;
-                voice.live = false;
-            } else {
-                voice.sourceId = kRoutedNoteBase + slot;
-            }
+            if (slot >= 0) voice.sourceId = kRoutedNoteBase + slot;
+            ends = slot < 0;
         }
+        if (!ends) continue;
+        voice.release = true;
+        voice.live = false;
     }
 }
 

@@ -390,20 +390,6 @@ void carryStrip(Plan& to, Node& n) SUPPLE_RT {
     }
 }
 
-// A device's notes that sound where the track no longer hears it as before end with the next block,
-// and only they: no note hangs when monitoring goes off, and the song's play on. (Auto monitoring
-// doesn't hear the device while the song plays, so a change of mode may stop it.)
-void carryLiveNotes(Node& n) SUPPLE_RT {
-    const auto &was = n.was->midiIn, &now = n.midiIn;
-    if (!was || (now && now->ports == was->ports && now->fromChannel == was->fromChannel &&
-                 now->toChannel == was->toChannel && n.tapeAuto == n.was->tapeAuto))
-        return;
-    const int target = n.was->noteTarget;
-    if (target < 0) return;
-    const auto& voices = n.was->chain[static_cast<std::size_t>(target)].voices;
-    n.releaseLive |= std::any_of(voices.begin(), voices.end(), ofDevice);
-}
-
 // What a stage's plug-in was last sent, and by CLAP id the modulation and
 // each lane's held sum, echo window and write hold. `ParamLane::held` and `holdReleaseGen` are the
 // plan's own already (its initial bank); a latch goes along unless its
@@ -583,7 +569,6 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         // Only what this executor processed (the other one writes the rest).
         Node& old = *n.was;
         static_cast<NodeRunning&>(n) = old;
-        carryLiveNotes(n);
         n.chasing.carry(old.chasing);
         carryLaunch(old, n);  // what the channel plays, by clip (ADR-0097)
         retimeLaunch(n, to);
