@@ -252,28 +252,6 @@ Node* findNode(Plan& p, Id id) SUPPLE_RT {
     return const_cast<Node*>(findNode(std::as_const(p), id));
 }
 
-void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT {
-    for (Node& old : from.nodes) {
-        if (!old.midiIn) continue;
-        const bool sounding = std::any_of(old.liveHeld.begin(), old.liveHeld.end(),
-                                          [](std::uint8_t c) { return c != 0; });
-        if (!sounding) continue;
-        Node* const found = findNode(to, old.id);
-        if (!found || (liveOnly && !found->live)) continue;
-        Node& n = *found;
-        // Auto monitoring does not hear the input while playing, so a
-        // change of mode may stop it: what it held ends either way.
-        const bool sameRoute = n.midiIn && n.midiIn->ports == old.midiIn->ports &&
-                               n.midiIn->fromChannel == old.midiIn->fromChannel &&
-                               n.midiIn->toChannel == old.midiIn->toChannel &&
-                               n.tapeAuto == old.tapeAuto;
-        if (sameRoute)
-            n.liveHeld = old.liveHeld;  // still live: its note-offs will come
-        else
-            n.releaseLive = true;  // the device's voices end at the next block's start
-    }
-}
-
 void writeOutputs(Plan& p, float* const* out, std::uint32_t width, std::uint32_t offset,
                   std::uint32_t k) SUPPLE_RT {
     std::array<bool, 64> written{};
@@ -419,6 +397,19 @@ void carryHeldNotes(Node& n) SUPPLE_RT {
     const Stage* const st = target(n);
     if (!st || st->runs == Stage::Runs::Anew || !st->instance || st->was != target(*n.was))
         n.held.fill(0);
+}
+
+// A device's notes that sound where the track no longer hears it as before end with the next block,
+// and only they: no note hangs when monitoring goes off, and the song's play on. (Auto monitoring
+// doesn't hear the device while the song plays, so a change of mode may stop it.)
+void carryLiveNotes(Node& n) SUPPLE_RT {
+    const auto &was = n.was->midiIn, &now = n.midiIn;
+    if (!was || (now && now->ports == was->ports && now->fromChannel == was->fromChannel &&
+                 now->toChannel == was->toChannel && n.tapeAuto == n.was->tapeAuto))
+        return;
+    n.releaseLive |= std::any_of(n.liveHeld.begin(), n.liveHeld.end(),
+                                 [](std::uint8_t count) SUPPLE_RT { return count != 0; });
+    n.liveHeld.fill(0);
 }
 
 // What a stage's plug-in was last sent, and by CLAP id the modulation and
@@ -619,9 +610,8 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         }
         // Only what this executor processed (the other one writes the rest).
         Node& old = *n.was;
-        const bool releasesLive = n.releaseLive;  // carryLiveNotes
         static_cast<NodeRunning&>(n) = old;
-        n.releaseLive |= releasesLive;
+        carryLiveNotes(n);
         n.chasing.carry(old.chasing);
         carryLaunch(old, n);  // what the channel plays, by clip (ADR-0097)
         retimeLaunch(n, to);

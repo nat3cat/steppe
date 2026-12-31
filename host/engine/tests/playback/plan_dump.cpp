@@ -615,15 +615,14 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   sounding, noteTarget, volumeDb, pan, staticGain, panSettings,
                                   panCache, type, mute, master, decodeInput, phaseInvert, mono,
                                   soloSilenced, postKeyed, postLinked, stageSlot, decoder, encoder,
-                                  keyEncoder, monitorInputs, tapeAuto, midiIn, liveHeld, live,
-                                  autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
-                                  autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
-                                  holdPanBoost, holdVolume, holdPan, vcas, postLink, meterSlot,
-                                  meterGeneration, meterPeak, meterSumSq] =
-        static_cast<const NodePlan&>(n);
-    [[maybe_unused]] const auto& [wasHeard, held, releaseHeld, releaseLive, releaseSong, controls,
-                                  midiEpoch, midiLeft, postReached, fader, keyFader, utility,
-                                  goneEncoded, itemTails, itemSteps, played] =
+                                  keyEncoder, monitorInputs, tapeAuto, midiIn, live, autoVolume,
+                                  autoPan, autoMute, autoWidth, autoPanLeft, autoPanRight,
+                                  autoPanBoost, holdWidth, holdPanLeft, holdPanRight, holdPanBoost,
+                                  holdVolume, holdPan, vcas, postLink, meterSlot, meterGeneration,
+                                  meterPeak, meterSumSq] = static_cast<const NodePlan&>(n);
+    [[maybe_unused]] const auto& [wasHeard, held, liveHeld, releaseHeld, releaseLive, releaseSong,
+                                  controls, midiEpoch, midiLeft, postReached, fader, keyFader,
+                                  utility, goneEncoded, itemTails, itemSteps, played] =
         static_cast<const NodeRunning&>(n);
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);

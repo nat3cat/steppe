@@ -1292,8 +1292,6 @@ struct Engine::Impl {
         // (a) Only the live region adopts split plans alone (it runs nothing
         // else).
         constexpr bool splitOnly() const noexcept { return executor == Executor::Live; }
-        // (a) It hears the device's notes (carryLiveNotes), and on which nodes.
-        constexpr bool hearsDevice() const noexcept { return executor != Executor::Renderer; }
         // (a), (b), (d), (f) The renderer hands the plan to the callback: the
         // live share it carried, the plan's hand position, the handoff.
         constexpr bool handsOff() const noexcept { return executor == Executor::Renderer; }

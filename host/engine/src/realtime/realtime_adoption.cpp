@@ -252,7 +252,6 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
                        : songSample(*previous, x.pos_));
     // (a) Carry what this executor ran of the old plan.
     if (previous && next && (!args.splitOnly() || next->split)) {
-        if (args.hearsDevice()) detail::carryLiveNotes(*previous, *next, cls == NodeClass::Live);
         // Only this executor knows the loop it will apply at the first
         // window. A different transport epoch invalidates that prediction.
         const LoopRange* loop = nullptr;

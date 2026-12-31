@@ -14,15 +14,6 @@ namespace supple::engine::detail {
 // a written address, including their key before harmony was applied.
 const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t id) SUPPLE_RT;
 
-// A plan swap (ADR-0068): device notes still sounding on a track carry over
-// to the new plan's node, which releases them, and only them, if it no longer
-// hears the same MIDI input (so monitoring off never leaves a note hanging,
-// and timeline notes play on). `liveOnly`: only into live nodes (the
-// anticipative callback). A node leaving the live region belongs to the
-// renderer, and its instance was reset on the way out; one entering it
-// arrives with the renderer's state instead (the renderer's adoptSwap), which
-// holds no device notes.
-void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT;
 // A plan swap (engine.md): the
 // Console state, fader ramps, stage wet levels and matching dry/channel
 // delay histories carry into the new

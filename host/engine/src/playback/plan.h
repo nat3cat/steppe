@@ -505,7 +505,6 @@ struct NodePlan {
         std::uint64_t ports = 0;
     };
     std::optional<MidiIn> midiIn;
-    std::array<std::uint8_t, 16 * 128> liveHeld{};  // device notes sounding (per channel/key)
     bool live = false;
     Automation autoVolume, autoPan, autoMute;
     Automation autoWidth, autoPanLeft, autoPanRight, autoPanBoost;
@@ -545,6 +544,7 @@ struct NodeRunning {
     // Notes delivered and not yet ended, per MIDI channel and key; a loop
     // wrap ends them (note-offs at the start of the next block).
     std::array<std::uint8_t, 16 * 128> held{};
+    std::array<std::uint8_t, 16 * 128> liveHeld{};  // and those of the device among them
     bool releaseHeld = false;
     bool releaseLive = false;  // the device's notes end (its input is no longer heard)
     // A cut the strip plays through (`heard`): the song's notes end at the
