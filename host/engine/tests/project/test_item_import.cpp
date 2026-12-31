@@ -59,7 +59,7 @@ struct Rig {
         audio::AudioData audio;
         audio.sampleRate = 48000;
         audio.channels.assign(1, std::vector<float>(frames, level));
-        const fs::path file = root.path / name;
+        const fs::path file = (root.path / name).make_preferred();
         fs::create_directories(file.parent_path());
         REQUIRE(audio::writeWav(file, audio));
         return file.string();
