@@ -86,6 +86,10 @@ struct RestingControllers {
         const auto bits = moves(midi);
         marks = static_cast<std::uint16_t>(rests(midi) ? marks & ~bits : marks | bits);
     }
+    static void add(Marks& marks, const Marks& more) SUPPLE_RT {
+        for (std::size_t c = 0; c < marks.size(); ++c)
+            marks[c] = static_cast<std::uint16_t>(marks[c] | more[c]);
+    }
     // Takes each mark out of `marks`: each(channel, place).
     template <class F>
     static void take(Marks& marks, F&& each) SUPPLE_RT {

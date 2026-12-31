@@ -556,7 +556,7 @@ struct NodeRunning {
     bool releaseSong = false;
     PlayerControls controls;
     std::uint64_t midiEpoch = 1;
-    RestingControllers::Marks midiLeft{};  // what the sends that a new plan lacks had moved
+    RestingControllers::Marks midiLeft{};  // what sends or a player had moved who are gone
     bool postReached = false;              // its stream reaches what follows the chain
     FaderControl fader;
     FaderControl keyFader;  // mute/fader/pan without audible-send solo suppression

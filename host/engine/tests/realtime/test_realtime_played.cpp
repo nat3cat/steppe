@@ -298,19 +298,21 @@ TEST_CASE("played: a cut puts the song's controllers back on a synth played by a
                     }
 }
 
-TEST_CASE("played: a pedal that is down as its keyboard is taken away comes up at the next cut" *
+TEST_CASE("played: a pedal that is down as its keyboard is taken away comes up" *
           doctest::description("rt")) {
     // Nobody hears it come up. No key is down with it, on the track or on one that it sends to.
+    // With what is rendered ahead, a cut comes before the edit is heard.
+    enum class Then { PlaysOn, Stops, Jumps };
     using Controllers = std::map<std::array<int, 2>, int>;
     const model::Session base =
         heldNoteSession(true, model::Monitor::On, "com.suppleaudio.test.sine");
     for (const EngineOptions& options : kExecutors)
         for (const bool sent : {false, true})
-            for (const bool stops : {false, true}) {
-                INFO("anticipative " << options.anticipative << ", sent " << sent << ", stops "
-                                     << stops);
+            for (const Then then : {Then::PlaysOn, Then::Stops, Then::Jumps}) {
+                INFO("anticipative " << options.anticipative << ", sent " << sent << ", then "
+                                     << int(then));
                 const model::Session session = sent ? sentOn(base) : base;
-                Player p{24000, options, {{250, 0xb0, 64, 100}, {16000, 0xb0, 64, 0}}};
+                Player p{40000, options, {{250, 0xb0, 64, 100}, {32000, 0xb0, 64, 0}}};
                 p.load(session);
                 p.engine.play();
                 CHECK(leftBy(p, 6400).controllers == Controllers{{{0xb0, 64}, 100}});
@@ -320,13 +322,12 @@ TEST_CASE("played: a pedal that is down as its keyboard is taken away comes up a
                         t.modify<model::Route>(e.id,
                                                [](model::Route& r) { r.midi->fromChannel = 2; });
                 p.load(t.commit().value());
-                CHECK(leftBy(p, 8000).controllers.empty());
-                if (stops)
-                    p.engine.pause();
-                else
-                    p.engine.seek(0);
-                CHECK(leftBy(p, 12000).controllers == Controllers{{{0xb0, 64}, 0}});
-                CHECK(leftBy(p, 20000).controllers.empty());
+                Controllers left = leftBy(p, 6720).controllers;
+                if (then == Then::Stops) p.engine.pause();
+                if (then == Then::Jumps) p.engine.seek(0);
+                left.merge(leftBy(p, 30000).controllers);
+                CHECK(left == Controllers{{{0xb0, 64}, 0}});
+                CHECK(leftBy(p, 36000).controllers.empty());
             }
 }
 
@@ -737,27 +738,35 @@ TEST_CASE("played: a strip's controllers, the song's told from the player's") {
     sung(0xb2, 64, 5);
     controls.forget();
     CHECK(back().empty());
-    // A pedal that was down when the device was last heard may be up since.
-    controls.hear(true);
+    // A pedal that was down when the device was last heard may be up since: it is let go of.
+    PlayerControls::Marks let{};
+    controls.hear(true, let);
     played(0xb2, 64, 90);
-    controls.hear(true);
+    controls.hear(true, let);
+    CHECK(let == PlayerControls::Marks{});
     CHECK(back().empty());
-    controls.hear(false);
+    controls.hear(false, let);
+    PlayerControls::Marks down{};
+    const std::uint8_t wheel[3] = {0xb0, 1, 60}, pedal[3] = {0xb2, 64, 90};
+    supple::engine::detail::RestingControllers::note(down, wheel);
+    supple::engine::detail::RestingControllers::note(down, pedal);
+    CHECK(let == down);
     CHECK(back() == std::vector<Message>{{0xb0, 1, 0}, {0xb2, 64, 0}});
-    controls.hear(true);
+    controls.hear(true, let);
+    CHECK(let == down);
     CHECK(back().empty());
     // What puts one back on its way through a send: to where the player has it, where the song has
     // moved it. Another track may move it at the same frame, and it is still the song's then.
-    std::uint8_t down[3] = {0xb2, 64, 0};
-    CHECK_FALSE(controls.back(down));
+    std::uint8_t up[3] = {0xb2, 64, 0};
+    CHECK_FALSE(controls.back(up));
     played(0xb2, 64, 90);
     sung(0xb2, 64, 127);
-    CHECK(controls.back(down));
-    CHECK(int(down[2]) == 90);
+    CHECK(controls.back(up));
+    CHECK(int(up[2]) == 90);
     CHECK(back() == std::vector<Message>{{0xb2, 64, 90}});
     // A sending track's player who isn't heard any more takes along what came from there.
     PlayerControls::Marks there{};
-    supple::engine::detail::RestingControllers::note(there, down);
+    supple::engine::detail::RestingControllers::note(there, up);
     played(0xb2, 1, 30);
     controls.leave(there);
     CHECK(there == PlayerControls::Marks{});

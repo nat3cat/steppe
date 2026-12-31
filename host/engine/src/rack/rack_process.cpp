@@ -328,7 +328,7 @@ void ratedTimelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos, std:
 void deviceMidi(const Plan& p, NotesFeed& feed, std::uint32_t frames, bool playing) SUPPLE_RT {
     const bool hearSource =
         feed.sourceDevice && (!feed.sourceAuto || !playing || p.deviceRecording);
-    feed.controls.hear(feed.device || hearSource);
+    feed.controls.hear(feed.device || hearSource, feed.left);
     static constexpr int kOwnKeys[] = {-1};
     if (!hearSource) feed.notes->retainSource(1, kOwnKeys);
     if ((!feed.device && !hearSource) || p.deviceMidi.empty()) return;

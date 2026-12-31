@@ -1198,7 +1198,7 @@ void playQueue(const Plan& p, Node& target, Edge& edge, const Node& source, bool
     }
 }
 
-// What sends that are gone had moved, before anything else of the block.
+// What sends that are gone had moved, or a player who is, before anything else of the block.
 void letGoOfLeft(const Plan& p, Node& target) SUPPLE_RT {
     if (target.rack) {
         for (std::size_t k = 0; k < target.rack->notes.size(); ++k) {
@@ -1341,7 +1341,7 @@ void carryPool(Node& node) SUPPLE_RT {
         place(s, to);
     }
     // Nor is a pedal heard that comes up on a device that is gone.
-    if (!node.deviceGoesOn) node.controls.hear(false);
+    if (!node.deviceGoesOn) node.controls.hear(false, node.midiLeft);
     // The note target's keys go as theirs, and its routed voices follow their slots.
     if (node.noteTarget < 0) return;
     for (auto& voice : node.chain[static_cast<std::size_t>(node.noteTarget)].voices) {
@@ -1470,7 +1470,8 @@ void carryMoved(Plan& to, Node& node, const Plan& from) SUPPLE_RT {
     };
     if (old.rack)
         for (const NotesFeed& was : old.rack->notes)
-            if (NotesFeed* const feed = feedOf(was.id)) feed->left = was.left;
+            if (NotesFeed* const feed = feedOf(was.id))
+                RestingControllers::add(feed->left, was.left);
     for (const std::size_t oi : old.in) {
         const Edge& was = from.edges[oi];
         if (!was.midi || was.goesOn) continue;
@@ -1480,9 +1481,7 @@ void carryMoved(Plan& to, Node& node, const Plan& from) SUPPLE_RT {
         if (bool(node.rack) != bool(old.rack) || (node.rack && !feed)) continue;
         auto played = was.midiPlayed;
         (feed ? feed->controls : node.controls).leave(played);
-        auto& left = feed ? feed->left : node.midiLeft;
-        for (std::size_t c = 0; c < left.size(); ++c)
-            left[c] = static_cast<std::uint16_t>(left[c] | was.midiMoved[c]);
+        RestingControllers::add(feed ? feed->left : node.midiLeft, was.midiMoved);
     }
     const auto epochOf = [](const Node& source) SUPPLE_RT {
         return source.rack ? source.rack->midiEpoch : source.midiEpoch;

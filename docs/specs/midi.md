@@ -47,8 +47,8 @@ of that note.
 
 **When a track stops hearing its device** (disarmed, no longer monitored, another device or channel, or automatic
 monitoring as the song starts), only that device's notes end, on every instrument that hears them: its own, one behind
-its sends and one in a rack that follows it. A pedal held there comes up at the next cut. What items and sends play goes
-on.
+its sends and one in a rack that follows it. Its pedals and wheels go to rest at once too, unless the song or a send holds
+them as well. What items and sends play goes on.
 
 ## Starting in the middle
 

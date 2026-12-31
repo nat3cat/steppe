@@ -44,9 +44,13 @@ class PlayerControls {
     }
 
     // Whether the player's device is heard. Nobody hears of a pedal that comes up
-    // while it isn't, so what the player had down then goes to rest at the next cut.
-    void hear(bool device) SUPPLE_RT {
+    // while it isn't, so what the player had down then is marked in `left`, to be let go of.
+    void hear(bool device, Marks& left) SUPPLE_RT {
         if (std::exchange(device_, device) == device || device) return;
+        for (std::size_t c = 0; c < player_.size(); ++c)
+            for (std::size_t k = 0; k < Controllers::kCount; ++k)
+                if (player_[c][k] != Controllers::kRest[k])
+                    left[c] |= static_cast<std::uint16_t>(1u << k);
         Marks all;
         all.fill(Controllers::kAll);
         leave(all);

@@ -745,7 +745,7 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
             if (was.id != feed.id) continue;
             feed.controls = was.controls;
             // A new device: the module has let go of what the last one held.
-            if (feed.liveGeneration != was.liveGeneration) feed.controls.hear(false);
+            if (feed.liveGeneration != was.liveGeneration) feed.controls.hear(false, feed.left);
             if (!feed.reads) break;
             feed.chasing.carry(was.chasing);
             feed.launch = feed.reads->launch;

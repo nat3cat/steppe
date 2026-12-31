@@ -767,7 +767,7 @@ void NodeBlock::trackMidi() SUPPLE_RT {
                       static_cast<std::int64_t>(mappedAt(p, node.live, pos, node.timelineShift)));
     }
     beginTrackMidi(node, transport.playing, hearInput);
-    node.controls.hear(hearInput && node.midiIn.has_value());
+    node.controls.hear(hearInput && node.midiIn.has_value(), node.midiLeft);
     leaveSends(p, node, cut);
     if (cut) putControlsBack();
     timelineMidi();

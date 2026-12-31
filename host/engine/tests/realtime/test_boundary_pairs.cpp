@@ -68,9 +68,8 @@ struct Pair {
 
 // What the specs leave to be heard of a pair.
 struct Rules {
-    bool keyStays = false;  // the player's key and wheel sound all through it
-    bool keyMay = false;    // and may still do so after it
-    bool wheelMay = false;
+    bool keyStays = false;     // the player's key and wheel sound all through it
+    bool keyMay = false;       // and may still do so after it
     bool noteMay = false;      // the song's note may be missing until the song moves
     bool unheard = true;       // the song goes on as if nothing had been
     int changes = 0;           // how often the song's note may begin or end
@@ -83,8 +82,6 @@ struct Rules {
         keyStays = p.armed && !disarmed && !silenced;
         // Disarmed and armed again before the callback has seen it, it was never let go of.
         keyMay = p.armed && !silenced && (!disarmed || p.second == Kind::Arm);
-        // Of a device that a track no longer hears only the notes end.
-        wheelMay = p.armed && !silenced;
         // An edit strikes no notes.
         noteMay = p.second == Kind::Cut || (p.first == Kind::Cut && !moves(p.second));
         for (const Kind kind : {p.first, p.second}) {
@@ -290,8 +287,8 @@ void Matrix::check(const Pair& p) {
     };
     const auto isControls = [&](std::size_t i) {
         const float song = rendered(render.controls, i);
-        return (rules.wheelMay && controls[i] == song + kWheel) ||
-               (!rules.keyStays && controls[i] == song);
+        const bool wheel = rules.keyMay || (p.armed && std::int64_t(i) < over);
+        return (wheel && controls[i] == song + kWheel) || (!rules.keyStays && controls[i] == song);
     };
     std::int64_t from = rules.unheard ? mark : over;
     // (Tape tells where the song is, but not in a hole, nor when it stands.)
@@ -330,7 +327,7 @@ void Matrix::check(const Pair& p) {
     const float voice = now.speaks ? kVoice : 0;
     fault("hangs after the stop", firstOf(rig.at() - kSame, rig.at(), [&](std::size_t i) {
               const bool key = playing && rules.keyMay && notes[i] != 0;
-              const bool wheel = playing && rules.wheelMay && now.armed && controls[i] != 0;
+              const bool wheel = playing && rules.keyMay && controls[i] != 0;
               return tape[i] != voice || notes[i] != (key ? kPlayed : 0) ||
                      controls[i] != (wheel ? kWheel : 0);
           }));

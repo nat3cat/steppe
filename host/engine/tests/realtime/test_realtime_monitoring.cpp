@@ -637,6 +637,49 @@ TEST_CASE("a held key ends wherever it sounds when its track hears another input
                 }
 }
 
+TEST_CASE("a pedal held on a device comes up wherever it is heard when its track is disarmed" *
+          doctest::description("rt")) {
+    // The key is let go of before that, and the pedal after it, when nobody hears it any more. A
+    // Notes module holds its gates by the pedal. The instrument of the others sounds its
+    // controllers.
+    const auto comesUp = [](const EngineOptions& options, Heard by) {
+        const bool racked = by == Heard::SentToRack || by == Heard::InRack;
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true},
+                      keyboard({{400, 0xb0, 64, 127},
+                                {500, 0x90, 60, 100},
+                                {3000, 0x80, 60, 0},
+                                {16000, 0xb0, 64, 0}},
+                               20480));
+        const model::Session s = keysHeard(by, false);
+        model::EditTxn held(s, 3), edit(s, 3);
+        if (!racked)
+            for (const auto& fx : s.fx)
+                for (model::EditTxn* t : {&held, &edit})
+                    t->modify<model::FxInstance>(fx.id, [](model::FxInstance& x) {
+                        x.plugin.id = "com.suppleaudio.test.midi-state";
+                    });
+        edit.modify<model::Track>(s.tracks.find(kMaster)->children.front(),
+                                  [](model::Track& x) { x.record.armed = false; });
+        REQUIRE(engine.load(requireValue(held.commit())));
+        REQUIRE(engine.awaitPlan());
+        backend.run(40);
+        REQUIRE(engine.load(requireValue(edit.commit())));
+        REQUIRE(engine.awaitPlan());
+        backend.run(40);
+        engine.stop();
+        const auto& audio = backend.capture().channels[racked ? 0 : 1];
+        CHECK(peakOf(audio, 5000, 10000) > (racked ? 0.1 : 0));
+        CHECK(peakOf(audio, 13000, 15800) < (racked ? 1e-5 : 1e-9));
+    };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const Heard by :
+             {Heard::Itself, Heard::Sent, Heard::SentOn, Heard::SentToRack, Heard::InRack}) {
+            INFO("anticipative " << options.anticipative << ", heard by " << int(by));
+            comesUp(options, by);
+        }
+}
+
 TEST_CASE("a held key ends wherever it sounds when the song starts under automatic monitoring" *
           doctest::description("rt")) {
     const auto starts = [](const EngineOptions& options, Heard by, bool switched) {
