@@ -337,6 +337,71 @@ TEST_CASE("the step of an output that is taken away ends where the song is cut h
         }
 }
 
+TEST_CASE("monitored input fades where one of its outputs is taken away, also as the song jumps" *
+          doctest::description("rt")) {
+    // The callback writes the outputs before and after: the step is its own, whatever the renderer
+    // offered with the plan. Input is still monitored there, so that the plan doesn't wait for the
+    // jump's own fade.
+    model::EditTxn t(withVocal(true), 9);
+    Id vocal;
+    for (const auto& e : t.preview().tracks)
+        if (e.value->name == "Vocal") vocal = e.id;
+    model::Track master;
+    master.name = "Cue";
+    master.type = model::StripType::Master;
+    master.hwOutput = std::vector<int>{1, 2};
+    const Id cue = t.create(master);
+    auto project = t.project();
+    project.masters.push_back(cue);
+    t.setProject(project);
+    model::Route send;
+    send.from.track = vocal;
+    send.to.track = cue;
+    t.create(send);
+    const model::Session before = t.commit().value();
+    model::EditTxn u(before, 10);
+    u.modify<model::Track>(cue, [](auto& m) { m.hwOutput = std::vector<int>{3, 4}; });
+    const model::Session after = u.commit().value();
+    for (const bool jumps : {false, true})
+        for (const EngineOptions& options : kBothExecutors) {
+            CAPTURE(jumps);
+            CAPTURE(options.anticipative);
+            auto [pool, media, backend, engine] = ManualRig(
+                options, {.sampleRate = 48000, .blockSize = 64, .inputs = 2, .outputs = 4},
+                constantInput(96000));
+            REQUIRE(engine.load(before));
+            REQUIRE(engine.awaitPlan());
+            engine.seek(1.75);  // between notes: only the input is heard
+            engine.play();
+            runCycles(engine, backend, options, 40, 64);
+            const auto& heard = backend.capture().channels;
+            const auto from = std::size_t(backend.cycles() * 64);
+            const float both = heard[0][from - 1];
+            REQUIRE(heard[2][from - 1] == 0.f);
+            REQUIRE(engine.load(after));
+            REQUIRE(engine.awaitPlan());
+            if (jumps) {
+                if (options.anticipative)
+                    REQUIRE(EngineTestAccess::latestPlan(engine).hand.launches);
+                engine.seek(1.75);
+                REQUIRE(engine.awaitTransport());
+            }
+            // Until what was rendered with the plan before is heard, and the fade's end.
+            for (int k = 0; k < 300 && heard[2][std::size_t(backend.cycles() * 64) - 1] == 0; ++k)
+                runCycles(engine, backend, options, 1, 64);
+            runCycles(engine, backend, options, 4, 64);
+            const auto end = std::size_t(backend.cycles() * 64);
+            const float moved = heard[2][end - 1];
+            REQUIRE(moved > 0.05f);
+            CHECK(heard[0][end - 1] == doctest::Approx(both - moved));
+            float step = 0;
+            for (std::size_t i = from; i < end; ++i)
+                step = std::max(step, std::fabs(heard[0][i] - heard[0][i - 1]));
+            CHECK(step < moved * 0.05f);
+            engine.stop();
+        }
+}
+
 TEST_CASE("anticipative monitoring with a loop: identical to the in-callback reference" *
           doctest::description("rt")) {
     model::Session s = withVocal(true);

@@ -255,6 +255,12 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
             *next, next->rateEnabled || !previous->rateEnabled
                        ? songSample(*next, next->rateEnabled ? next->rateHandDevice : x.pos_)
                        : songSample(*previous, x.pos_));
+    // The steps at the device's outputs are of the renderer's offer too, and of no node: without
+    // it, the live region has only its own to carry. (Where nothing is live, the renderer writes
+    // the outputs and may be doing so by now: the steps are not the callback's to touch.)
+    if (next && next->split && args.executor == Executor::Live && next->hand.launches &&
+        !args.handedOver)
+        next->outputSteps = {};
     // (a) Carry what this executor ran of the old plan.
     if (previous && next && (!args.splitOnly() || next->split)) {
         // Only this executor knows the loop it will apply at the first
@@ -275,9 +281,6 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
     }
     if (next && args.handsOff()) next->hand.state = next->hand.launches = offers;
     if (next && args.executor == Executor::Live) shared_.launch.takeBackJoined(*next, args.epoch);
-    // (The step where what it played ends is of the offer too, and not of a node.)
-    if (next && args.executor == Executor::Live && next->hand.launches && !args.handedOver)
-        next->outputSteps = {};
     // (b) Its rack modules, then its share of the instances.
     detail::adoptRackModules(previous ? &ownModules(*previous, cls) : nullptr,
                              next ? &ownModules(*next, cls) : nullptr, &x.processing_);
