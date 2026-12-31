@@ -236,19 +236,19 @@ concept OnlyBases = !requires { T{Bases{}..., Anything{}}; };
 void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     static_assert(OnlyBases<Stage, StagePlan, StageSent, StageRunning>);
     [[maybe_unused]] const auto& [was, elsewhere, runs, rackMidiBase, busPart, busMerge, dryThrough,
-                                  joins, hears, busBase, busHeld, instance, fx, lanes, returns,
-                                  laneModRoutes, laneSlot, mods, modRoutes, modEvents, bypass,
-                                  instrument, autoBypassOnSilence, processed, faultCleared,
-                                  inputLatency, rateLive, wet, stageLevels, takenOut, latency,
-                                  reported, dry, out, keyed, keyChannels, key, keyMore, keyGone,
-                                  keyPtr, inPin, outPin, inPins, outPins, unpinnedHint, inMore,
-                                  inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin, wetOuts,
-                                  auxOut, auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
-                                  noteSources, noteSourceIndex, turns, sourceIds, ownNoteIds,
-                                  releases, voiceDropped, modDeferred, outStorage, outEvents,
-                                  pdcIgnore, parallel, group, groupEnd, before, branch,
-                                  groupChannels, steps, arrives, enters, lacks, groupIn, groupOut,
-                                  os, osPad, osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] =
+                                  joins, hears, busBase, busHeld, instance, fx, takenOut, lanes,
+                                  returns, laneModRoutes, laneSlot, mods, modRoutes, modEvents,
+                                  bypass, instrument, autoBypassOnSilence, processed, faultCleared,
+                                  inputLatency, rateLive, wet, stageLevels, latency, reported, dry,
+                                  out, keyed, keyChannels, key, keyMore, keyGone, keyPtr, inPin,
+                                  outPin, inPins, outPins, unpinnedHint, inMore, inPtr, keyPins,
+                                  pinned, chanDelay, pinBuf, auxOutPin, wetOuts, auxOut, auxOutPtr,
+                                  auxWritten, blockEvents, voices, pendingVoices, noteSources,
+                                  noteSourceIndex, turns, sourceIds, ownNoteIds, releases,
+                                  voiceDropped, modDeferred, outStorage, outEvents, pdcIgnore,
+                                  parallel, group, groupEnd, before, branch, groupChannels, steps,
+                                  arrives, enters, lacks, groupIn, groupOut, os, osPad, osIn, osKey,
+                                  osOut, osInPtr, osKeyPtr, osOutPtr] =
         static_cast<const StagePlan&>(st);
     [[maybe_unused]] const auto& [modHeard, modEpoch, modRunStart, modArrives, blocks, openGesture,
                                   openGestures] = static_cast<const StageSent&>(st);
@@ -600,26 +600,27 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   midiLiveBase, midiRoutedBase, midiTakeSources, midiDropped,
                                   midiEventRate, midiBurst, midiWindow, midiReleaseTimeline,
                                   midiSends, hardwareMidiSource, past, pastRoom, postJoins, id, was,
-                                  changesHands, gone, goneIn, recordedAs, rack, rackOuts, rackIns,
-                                  rackStages, freeze, frozenAudio, auxCount, aux, in, sends, out,
-                                  modIn, mixMods, modVolume, modPan, modWidth, chain, inputChain,
-                                  recordInputs, recordRack, inputLatency, inputBuf, inputMore,
-                                  inputMoreDelay, latIn, latChain, timelineShift, sum, preFx,
-                                  preFader, post, postKey, preFxMore, rackInput, events, nextEvent,
-                                  chase, chasing, ownControls, clips, beside, takeChains, players,
-                                  retiring, launch, launchUndos, launchLead, launchReturned,
-                                  skipLive, launchFadeFrames, arrangementGain, arrangementGains,
-                                  launchBuf, launchReaders, launchSpares, launchWarm, clipVoices,
-                                  clipWindow, postItems, itemShift, items, mix, silent, dropItems,
-                                  heard, chainEnd, inputEnd, printSteps, cutsItems, readsAnew,
-                                  sounding, noteTarget, volumeDb, pan, staticGain, panSettings,
-                                  panCache, type, mute, master, decodeInput, phaseInvert, mono,
-                                  soloSilenced, postKeyed, postLinked, stageSlot, decoder, encoder,
-                                  keyEncoder, monitorInputs, tapeAuto, midiIn, live, autoVolume,
-                                  autoPan, autoMute, autoWidth, autoPanLeft, autoPanRight,
-                                  autoPanBoost, holdWidth, holdPanLeft, holdPanRight, holdPanBoost,
-                                  holdVolume, holdPan, vcas, postLink, meterSlot, meterGeneration,
-                                  meterPeak, meterSumSq] = static_cast<const NodePlan&>(n);
+                                  changesHands, live, gone, goneIn, recordedAs, rack, rackOuts,
+                                  rackIns, rackStages, freeze, frozenAudio, auxCount, aux, in,
+                                  sends, out, modIn, mixMods, modVolume, modPan, modWidth, chain,
+                                  inputChain, recordInputs, recordRack, inputLatency, inputBuf,
+                                  inputMore, inputMoreDelay, latIn, latChain, timelineShift, sum,
+                                  preFx, preFader, post, postKey, preFxMore, rackInput, events,
+                                  nextEvent, chase, chasing, ownControls, clips, beside, takeChains,
+                                  players, retiring, launch, launchUndos, launchLead,
+                                  launchReturned, skipLive, launchFadeFrames, arrangementGain,
+                                  arrangementGains, launchBuf, launchReaders, launchSpares,
+                                  launchWarm, clipVoices, clipWindow, postItems, itemShift, items,
+                                  mix, silent, dropItems, heard, chainEnd, inputEnd, printSteps,
+                                  cutsItems, readsAnew, sounding, noteTarget, volumeDb, pan,
+                                  staticGain, panSettings, panCache, type, mute, master,
+                                  decodeInput, phaseInvert, mono, soloSilenced, postKeyed,
+                                  postLinked, stageSlot, decoder, encoder, keyEncoder,
+                                  monitorInputs, tapeAuto, midiIn, autoVolume, autoPan, autoMute,
+                                  autoWidth, autoPanLeft, autoPanRight, autoPanBoost, holdWidth,
+                                  holdPanLeft, holdPanRight, holdPanBoost, holdVolume, holdPan,
+                                  vcas, postLink, meterSlot, meterGeneration, meterPeak,
+                                  meterSumSq] = static_cast<const NodePlan&>(n);
     [[maybe_unused]] const auto& [wasHeard, releaseHeld, releaseLive, releaseSong, controls,
                                   midiEpoch, midiLeft, postReached, fader, keyFader, utility,
                                   goneEncoded, itemTails, itemSteps, played] =
@@ -798,24 +799,25 @@ void dumpModEdge(Dump& d, std::string_view a, const ModEdge& e) {
 }
 
 void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
-    static_assert(OnlyBases<Edge, EdgePlan, EdgeRunning>);
-    [[maybe_unused]] const auto& [was, brings, goesOn, from, to, fromId, route, stage, tap,
-                                  volumeDb, pan, staticGain, source, panCache, mono, invert, mapped,
-                                  map, autoVolume, autoPan, autoMute, vcas, stripWidth,
-                                  stripPanLeft, stripPanRight, stripPanBoost, stripVolume, stripPan,
-                                  stripMute, encode, followPan, muted, holdVolume, holdPan,
+    static_assert(OnlyBases<Edge, EdgePlan, EdgeRunning, SendRunning>);
+    [[maybe_unused]] const auto& [was, brings, goesOn, from, to, fromId, route, stage, tap, midi,
+                                  encode, muted, auxOnly, mono, invert, volumeDb, pan, staticGain,
+                                  source, panCache, mapped, map, autoVolume, autoPan, autoMute,
+                                  vcas, stripWidth, stripPanLeft, stripPanRight, stripPanBoost,
+                                  stripVolume, stripPan, stripMute, followPan, holdVolume, holdPan,
                                   holdStripVolume, holdStripPan, holdStripWidth, holdStripPanLeft,
                                   holdStripPanRight, holdStripPanBoost, encoder, fader, encoded,
-                                  delay, cutsHere, late, restartsHere, auxLinks, auxOnly, auxTmp,
-                                  linkGain, linkFader, rackIn, rackOut, rackLatency, rackSend,
-                                  homeMute, homeSilenced, rackHome, modVolume, midi, rackNotes,
-                                  midiNotes, midiFrom, midiTo, midiSourceBase, midiQueue, midiHead,
-                                  midiCount, midiVoices, midiAddresses, midiReconcile, midiRelease,
-                                  midiSilent, frontier, ring, frontierBuf] =
-        static_cast<const EdgePlan&>(e);
-    [[maybe_unused]] const auto& [tails, restartTails, keyMark, midiClock, midiNextVoice, midiEpoch,
-                                  midiStarted, midiMuted, midiCame, midiMoved, midiPlayed,
-                                  midiValues] = static_cast<const EdgeRunning&>(e);
+                                  delay, cutsHere, late, restartsHere, auxLinks, auxTmp, linkGain,
+                                  linkFader, rackIn, rackOut, rackLatency, rackSend, homeMute,
+                                  homeSilenced, rackHome, modVolume, rackNotes, midiNotes, midiFrom,
+                                  midiTo, midiSourceBase, midiQueue, midiHead, midiCount,
+                                  midiVoices, midiAddresses, midiReconcile, midiRelease, midiSilent,
+                                  frontier, ring, frontierBuf] = static_cast<const EdgePlan&>(e);
+    [[maybe_unused]] const auto& [tails, restartTails, keyMark] =
+        static_cast<const EdgeRunning&>(e);
+    [[maybe_unused]] const auto& [midiClock, midiNextVoice, midiEpoch, midiStarted, midiMuted,
+                                  midiCame, midiMoved, midiPlayed, midiValues] =
+        static_cast<const SendRunning&>(e);
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
     d.put(a, "fromId", e.fromId);

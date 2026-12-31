@@ -106,8 +106,7 @@ struct StagePlan {
     enum class Runs : std::uint8_t {
         Anew,   // the plug-in was not in the chain; `was` had the same effect with another, or null
         Again,  // it was, and has been restarted since, or has missed what passed by it
-        On,     // it still holds what is on its way through it, but is heard otherwise
-        Alike,  // and is heard as before
+        On,     // it still holds what is on its way through it
     } runs = Runs::Anew;
     int rackMidiBase = -1;  // kRoutedNoteBase on a track's note target
     // The MIDI bus (ADR-0068): a note-output stage's ordinal among them
@@ -124,6 +123,8 @@ struct StagePlan {
     std::vector<BusVoice> busHeld;
     host::Instance* instance = nullptr;  // null: placeholder (pass-through)
     Id fx;
+    // Its plug-in is taken out while this plan plays, to restart: what it hears passes by it.
+    bool takenOut = false;
     std::vector<ParamLane> lanes;
     // The own values of parameters that an earlier plan automated and this one doesn't, by CLAP id:
     // sent in its first block, then none.
@@ -143,8 +144,6 @@ struct StagePlan {
     bool rateLive = false;
     double wet = 1.0;
     StageLevels levels;
-    // Its plug-in is taken out while this plan plays, to restart: what it hears passes by it.
-    bool takenOut = false;
     std::int64_t latency = 0;
     std::int64_t reported = 0;  // the plug-in's own part of it, at its rate
     Delay dry;                  // bypassed or partly-dry signal, delayed to match the stage

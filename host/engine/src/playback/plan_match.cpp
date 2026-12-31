@@ -14,19 +14,11 @@
 namespace supple::engine::detail {
 namespace {
 
-// Whether a plug-in that goes on is heard as before.
-bool playsAlike(const Stage& a, const Stage& b) SUPPLE_RT {
-    return a.takenOut == b.takenOut && a.latency == b.latency && a.os == b.os &&
-           a.osPad == b.osPad && std::equal(a.inPin, a.inPin + 2, b.inPin) &&
-           std::equal(a.outPin, a.outPin + 2, b.outPin) && a.inMore == b.inMore &&
-           a.auxOutPin == b.auxOutPin && a.keyPins == b.keyPins;
-}
-
 Stage::Runs runs(const Stage& st, const Stage& was) SUPPLE_RT {
     using Runs = Stage::Runs;
     if (st.instance != was.instance) return Runs::Anew;
-    if ((was.takenOut && !st.takenOut) || was.activation != activationNow(st)) return Runs::Again;
-    return playsAlike(st, was) ? Runs::Alike : Runs::On;
+    return (was.takenOut && !st.takenOut) || was.activation != activationNow(st) ? Runs::Again
+                                                                                 : Runs::On;
 }
 
 // A plug-in is its instance. An effect without one, or with another, stands where the same effect
@@ -157,16 +149,16 @@ Edge::Brings brings(const Plan& from, const Plan& to, const Edge& edge, const Ed
 }
 
 void matchLinks(Edge& edge) SUPPLE_RT {
-    for (Edge::AuxLink& link : edge.auxLinks) {
-        link.was = nullptr;
-        if (edge.brings < Edge::Brings::Otherwise) continue;
+    for (Edge::AuxLink& link : edge.auxLinks) link.was = nullptr;
+    if (edge.brings < Edge::Brings::Otherwise) return;
+    for (Edge::AuxLink& was : edge.was->auxLinks) was.goesOn = false;
+    for (Edge::AuxLink& link : edge.auxLinks)
         for (Edge::AuxLink& was : edge.was->auxLinks)
             if (was.from == link.from && was.to == link.to && !was.goesOn) {
                 link.was = &was;
                 was.goesOn = true;
                 break;
             }
-    }
 }
 
 // Whether a MIDI send goes from where `was` came from to where that went, on the same channels:
@@ -206,11 +198,8 @@ void eachBySource(const Plan& from, Plan& to, Each&& each) SUPPLE_RT {
 // same to several places.
 void matchEdges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
     using Brings = Edge::Brings;
-    for (Edge& was : from.edges) {
-        if (!inClass(fromClass, from.nodes[was.to].live)) continue;
-        was.goesOn = false;
-        for (Edge::AuxLink& link : was.auxLinks) link.goesOn = false;
-    }
+    for (Edge& was : from.edges)
+        if (inClass(fromClass, from.nodes[was.to].live)) was.goesOn = false;
     bool newSends = false;
     eachBySource(from, to, [&](Edge& edge, std::span<const std::uint32_t> before) SUPPLE_RT {
         const bool ours = inClass(toClass, to.nodes[edge.to].live);
@@ -252,6 +241,15 @@ void matchEdges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SU
 }
 
 }  // namespace
+
+bool heardAlike(const Stage& st) SUPPLE_RT {
+    if (st.runs != Stage::Runs::On) return false;
+    const Stage& was = *st.was;
+    return st.takenOut == was.takenOut && st.latency == was.latency && st.os == was.os &&
+           st.osPad == was.osPad && std::equal(st.inPin, st.inPin + 2, was.inPin) &&
+           std::equal(st.outPin, st.outPin + 2, was.outPin) && st.inMore == was.inMore &&
+           st.auxOutPin == was.auxOutPin && st.keyPins == was.keyPins;
+}
 
 void matchPlans(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
     matchNodes(from, to, toClass, fromClass);

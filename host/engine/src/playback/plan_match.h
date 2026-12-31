@@ -15,9 +15,13 @@ namespace supple::engine::detail {
 
 // Matches the nodes of `to` in `toClass`, which the executor runs from now on, with those of `from`
 // in `fromClass`, which it has run. It walks both plans' indices side by side (indexForCarry): no
-// allocation, and no search however large they are.
+// allocation, and no search however large they are. What it reads of every node, edge and stage
+// stands together at the head of each, since most of its time goes into fetching them.
 // (A plan that the callback skipped on the way there needs no word: what it takes next is the plan
 // of the jump that made it skip, and nothing of the renderer's is offered with that one.)
 void matchPlans(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
+
+// Whether a stage's plug-in goes on and is heard as before: on the same channels, and as late.
+bool heardAlike(const Stage& st) SUPPLE_RT;
 
 }  // namespace supple::engine::detail

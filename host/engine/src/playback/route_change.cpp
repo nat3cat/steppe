@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "playback/plan_carry.h"
+#include "playback/plan_match.h"
 #include "rack/rack_node.h"
 
 namespace supple::engine::detail {
@@ -128,8 +129,11 @@ void carryInEdges(Plan& to, Node& n, Plan& from, NodeClass fromClass) SUPPLE_RT 
             continue;
         }
         Edge& was = *edge.was;
+        if (edge.midi) {
+            static_cast<SendRunning&>(edge) = was;  // the rest in carryRackMidi
+            continue;
+        }
         static_cast<EdgeRunning&>(edge) = was;
-        if (edge.midi) continue;  // the rest in carryRackMidi
         for (std::size_t c = 0; c < 2; ++c) {
             // (What the renderer brings fades by a clock of its own, CutFade.)
             if ((to.split && edge.frontier) != (from.split && was.frontier))
@@ -186,7 +190,7 @@ void carryRackOuts(Plan& to, Node& n, const Plan& from) SUPPLE_RT {
         for (const PluginBinding& before : was.plugins) {
             if (!st.was || before.stage != st.was - old.rackStages.data()) continue;
             carrySteps(b.steps, before.steps);
-            if (ran && st.runs != Stage::Runs::Alike)
+            if (ran && !heardAlike(st))
                 for (RestartTail& tail : b.steps) tail.restart(to.rate, true, latencyNow(st));
         }
     }
@@ -316,8 +320,7 @@ void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
         fed = unitEnd(from.stages, at);
         bool alike = fed - at == end - k;
         for (std::size_t i = 0; alike && i < end - k; ++i)
-            alike = to.stages[k + i].was == &from.stages[at + i] &&
-                    to.stages[k + i].runs == Stage::Runs::Alike &&
+            alike = to.stages[k + i].was == &from.stages[at + i] && heardAlike(to.stages[k + i]) &&
                     !losesKey(to.stages[k + i], from.stages[at + i], plan, keys, at + i);
         if (alike) continue;
         otherwise = true;
@@ -428,7 +431,7 @@ void carryTakeChain(TakeChain& tc, bool moved, double rate) SUPPLE_RT {
         fed = unitEnd(was, at);
         otherwise = !goesOn;
         for (std::size_t k = first; k < end && !otherwise; ++k)
-            otherwise = chain[k].was != &was[at + (k - first)] || chain[k].runs != Runs::Alike;
+            otherwise = chain[k].was != &was[at + (k - first)] || !heardAlike(chain[k]);
     }
     if (otherwise || fed != was.size())
         for (RestartTail& tail : tc.ends) tail.restart(rate, true);

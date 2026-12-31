@@ -75,6 +75,10 @@ struct EdgePlan {
     // feeds (-1: the node's input sum).
     int stage = -1;
     model::Tap tap = model::Tap::PostFader;
+    bool midi = false;  // a MIDI send
+    bool encode = false, muted = false;
+    bool auxOnly = false;  // it maps nothing between main pairs (AuxLink)
+    bool mono = false, invert = false;
     double volumeDb = 0.0, pan = 0.0;
     double staticGain = 1;
     // The source strip's pan: a following send uses its mode, positions and
@@ -98,7 +102,6 @@ struct EdgePlan {
             law.boost = stripPanBoost.at(song, frame) >= .5;
         return {model::PanMode::Pan, position, 100, -100, 100, law};
     }
-    bool mono = false, invert = false;
     // The route's channel map as a matrix: destination
     // channel × source channel. Off: identity.
     bool mapped = false;
@@ -122,7 +125,7 @@ struct EdgePlan {
     void eachCurve(F&& f) SUPPLE_RT {
         for (const auto curve : kCurves) f(this->*curve);
     }
-    bool encode = false, followPan = true, muted = false;
+    bool followPan = true;
     // A write pass holds the route's or its source strip's level or pan at
     // the static value instead of the compiled curve.
     bool holdVolume = false, holdPan = false, holdStripVolume = false, holdStripPan = false;
@@ -161,8 +164,7 @@ struct EdgePlan {
     // Channel pairs that touch a strip's auxiliary channels (0-based channels:
     // 0/1 the main pair): linear, at the route's level, mute and polarity, but
     // not panned. A source's auxiliary channel is read after its chain; a main
-    // channel at the route's tap (post fader: Node::postLink). `auxOnly`: the
-    // route maps nothing between main pairs.
+    // channel at the route's tap (post fader: Node::postLink).
     struct AuxLink {
         int from = 0, to = 0;
         AuxLink* was = nullptr;  // as Edge::was and goesOn
@@ -172,7 +174,6 @@ struct EdgePlan {
         RestartTail restart;
     };
     std::vector<AuxLink> auxLinks;
-    bool auxOnly = false;
     std::vector<float> auxTmp;
     // The links' level over the block: a send's from its source, which `linkFader`
     // takes there as `fader` takes the main pair's, a key's as addEdge reads it.
@@ -199,9 +200,8 @@ struct EdgePlan {
     // PDC. A voice per source voice slot (a Note Out: per channel); a track
     // destination takes its voices as inputs from `midiSourceBase`
     // (Node::midiInput).
-    bool midi = false;
     int rackNotes = -1, midiNotes = -1, midiFrom = 0, midiTo = 0, midiSourceBase = 0;
-    // `sample` counts by `midiClock` (EdgeRunning), not by the song, which a loop or a seek
+    // `sample` counts by `midiClock` (SendRunning), not by the song, which a loop or a seek
     // takes back while an event is still on its way.
     struct MidiPending {
         static constexpr int kSongs = -2;  // no voice, as -1: a controller of the song's
@@ -236,8 +236,11 @@ struct EdgeRunning {
     std::array<RestartTail, 2> restartTails{};
     // LevelMark of a key route, whose level has no ramp of its own; 0: it has not played.
     std::uint64_t keyMark = 0;
-    // A MIDI send's: the frames it has played, by which what waits is due; the number of the next
-    // note that it delivers; its source's epoch.
+};
+// And a MIDI send, which has none of that.
+struct SendRunning {
+    // The frames it has played, by which what waits is due; the number of the next note that it
+    // delivers; its source's epoch.
     std::int64_t midiClock = 0;
     std::uint32_t midiNextVoice = 0;
     std::uint64_t midiEpoch = 0;
@@ -248,7 +251,7 @@ struct EdgeRunning {
     RestingControllers::Marks midiMoved{}, midiPlayed{};
     RestingValues midiValues;  // where what came leaves them, muted or not
 };
-struct Edge : EdgePlan, EdgeRunning {};  // no fields here, as Stage
+struct Edge : EdgePlan, EdgeRunning, SendRunning {};  // no fields here, as Stage
 
 struct Node;
 // What the plan has made of it, with the buffers and what has room of its own.
@@ -309,6 +312,7 @@ struct NodePlan {
     // new, or `changesHands`: it was the other executor's.
     Node* was = nullptr;
     bool changesHands = false;
+    bool live = false;  // it monitors, or is fed by a node that does
     // What edges that a new plan lacks last brought here, fading out: `gone` with the inputs of
     // each channel of the strip, before the decode for the pair of those that are encoded
     // (NodeRunning::goneEncoded), and `goneIn` for each In module of a rack.
@@ -493,8 +497,7 @@ struct NodePlan {
     ConsoleDecode decoder;
     ConsoleEncode encoder, keyEncoder;
     // Input monitoring: the device inputs this track hears (0-based; one = mono
-    // to both sides), and whether it is live (monitors, or is fed by a node
-    // that does).
+    // to both sides).
     std::vector<int> monitorInputs;
     bool tapeAuto = false;  // monitor auto: the input is heard only while stopped or recording
     // MIDI monitoring: the device and channel mapping this track plays live;
@@ -505,7 +508,6 @@ struct NodePlan {
         std::uint64_t ports = 0;
     };
     std::optional<MidiIn> midiIn;
-    bool live = false;
     Automation autoVolume, autoPan, autoMute;
     Automation autoWidth, autoPanLeft, autoPanRight, autoPanBoost;
     static constexpr Automation NodePlan::* kCurves[] = {

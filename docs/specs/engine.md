@@ -199,8 +199,8 @@ send by its ends as well. It also says how each goes on: as it was, or with a st
 still holds what is on its way through it or has started again.
 
 **Taken over by the executor:** what a strip, a send, an effect and a take's chain came to while they ran goes over
-as one piece each (`NodeRunning`, `EdgeRunning`, `StageRunning`, `TakeRunning`), so state that is added there goes
-along by itself. That and what has to be adapted are
+as one piece each (`NodeRunning`, `EdgeRunning` or `SendRunning`, `StageRunning`, `TakeRunning`), so state that is
+added there goes along by itself. That and what has to be adapted are
 
 - ramps of faders, wet levels, bypasses and console stages, and what a knob or an envelope sent last;
 - held notes and voices, by source;
