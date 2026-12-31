@@ -218,8 +218,8 @@ TEST_CASE("anticipative monitoring: heard while stopped; arming mid-play hands t
 TEST_CASE("an instrument handed to the live region is reset once where the region starts afresh" *
           doctest::description("rt")) {
     // The renderer leaves it as it plays. A stop before the callback takes the plan makes the
-    // region begin elsewhere: what the instrument holds is forgotten as the plan comes in and as
-    // the region is placed, and a plug-in's reset is not repeated between the two.
+    // region begin elsewhere: what the instrument holds is forgotten as the plan comes in, and it
+    // has nothing more to forget as the region is placed.
     for (const bool stopped : {false, true}) {
         CAPTURE(stopped);
         const model::Session session = synthSession();
@@ -240,7 +240,7 @@ TEST_CASE("an instrument handed to the live region is reset once where the regio
             engine.pause();
             REQUIRE(engine.awaitTransport());
             backend.run(1);
-            CHECK(synth->resets() == before + 2);
+            CHECK(synth->resets() == before + 1);
         } else {
             runAhead(engine, backend, 60, 256);
             CHECK(synth->resets() == before);
