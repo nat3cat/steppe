@@ -29,7 +29,7 @@ StretchedTogether::StretchedTogether(const Session& session) : session_(session)
     std::map<std::pair<std::string_view, std::string_view>, Id> known;
     for (const auto& e : session.media) {
         const MediaSource& md = *e.value;
-        if (md.recording.empty() || md.recording == kRecordingUnknown) continue;
+        if (md.recording.empty()) continue;
         Recording& recording = recordings_[md.recording];
         // A file that came in twice is heard once.
         const auto path = known.try_emplace({md.recording, md.path}, e.id);
@@ -42,7 +42,7 @@ StretchedTogether::StretchedTogether(const Session& session) : session_(session)
     }
     for (const auto& e : session.takes) {
         const auto* media = mediaOf(session, *e.value);
-        if (!media || media->recording == kRecordingUnknown) continue;
+        if (!media) continue;
         if (!media->recording.empty()) {
             recordings_[media->recording].takes.push_back(e.id);
         } else if (activeWarp(*e.value)) {
@@ -142,18 +142,8 @@ void StretchedTogether::warped(Id asked, StretchedRun& run) const {
     }
 
     run.takes.clear();
-    run.recording = !reading.empty();
+    run.recording = true;
     for (const Id id : members) run.takes.push_back({id});
-    if (!run.recording) {
-        run.from = -own.stretchMarkers.front().itemPos;
-        run.files.clear();
-        for (auto& heard : run.takes) {
-            const Take& take = *session_.takes.find(heard.take);
-            heard.file = run.files.size();
-            run.files.push_back({take.source.value_or(Id{}), take.startOffset - own.startOffset});
-        }
-        return;
-    }
     const Item* item = nullptr;
     if (const auto owner = owners_->of(asked)) item = session_.items.find(*owner);
     readFiles(asked, item ? loopSeconds(session_, *item, own) : 0, run);
@@ -166,9 +156,7 @@ void StretchedTogether::warpedInScene(Id asked, StretchedRun& run) const {
             if (other != asked && alikeInClips(asked, other)) run.takes.push_back({other});
     std::sort(run.takes.begin(), run.takes.end(),
               [](const auto& a, const auto& b) { return a.take < b.take; });
-    run.recording = std::any_of(run.takes.begin(), run.takes.end(), [&](const auto& heard) {
-        return recordingOf(*session_.takes.find(heard.take));
-    });
+    run.recording = true;
     readFiles(asked, loopSeconds(session_, clip, *session_.takes.find(asked)), run);
 }
 
@@ -314,7 +302,7 @@ void keepWarpedWith(EditTxn& txn, const std::set<Id>& takes, const Session* befo
     for (const Id id : takes) {
         const Take* take = s.takes.find(id);
         const MediaSource* own = take ? mediaOf(s, *take) : nullptr;
-        if (!own || own->recording == kRecordingUnknown || !activeWarp(*take)) continue;
+        if (!own || !activeWarp(*take)) continue;
         std::vector<StretchedFile> kept;
         for (const auto& file : together.of(id).files)
             // The rest of its own recording is found by itself, if it is read where this is.

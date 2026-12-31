@@ -11,7 +11,7 @@
 // stream, holds of a part that no longer reaches it (a note-output plug-in
 // bypassed, removed or switched to replace ahead of it) ends at the start of
 // the block. A track whose chain_midi is instrument has no bus: only the note
-// target hears its MIDI, as before 2.10, and post-FX equals pre-FX. Nothing
+// target hears its MIDI, and post-FX equals pre-FX. Nothing
 // here allocates: every buffer is sized in prepareRackMidi.
 #include <algorithm>
 #include <bit>

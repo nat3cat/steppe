@@ -294,29 +294,6 @@ std::set<std::string, std::less<>> ChromeLayout::defaultIds() { return defaults(
 
 namespace {
 
-// Defaults that came after layouts began saving what they knew: a file
-// without "known" is taken to know every default but these. The toolbar has
-// no ui.rack by default, so such a file gains it in View only.
-const std::set<std::string, std::less<>>& addedSinceKnown() {
-    static const std::set<std::string, std::less<>> ids = {"ui.rack",
-                                                           "ui.theme",
-                                                           "ui.music.scores",
-                                                           "ui.music.instruments",
-                                                           "ui.music.open_instrument",
-                                                           "project.pan_law:0",
-                                                           "project.pan_law:-2.5",
-                                                           "project.pan_law:-3",
-                                                           "project.pan_law:-4.5",
-                                                           "project.pan_law:-6",
-                                                           "project.pan_law.boost",
-                                                           "ui.project.timecode",
-                                                           "ui.file.save_cancel",
-                                                           "ui.file.collect_media",
-                                                           "ui.file.find_media",
-                                                           "ui.sync.settings"};
-    return ids;
-}
-
 // `id` into `items` where the defaults have it: after the nearest default
 // before it that the list holds, else first.
 void placeLikeDefault(std::vector<std::string>& items, const std::vector<std::string>& defaults,
@@ -343,16 +320,6 @@ std::filesystem::path ChromeLayout::defaultFile(std::string_view slug) {
 
 namespace {
 
-// Commands an older file names under ids since replaced.
-void renameCommands(std::vector<std::string>& ids) {
-    bool seen = false;
-    for (std::string& id : ids)
-        if (id == "ui.theme.palette" || id == "ui.theme.accent" || id == "ui.theme.mode")
-            id = "ui.theme";
-    std::erase_if(
-        ids, [&](const std::string& id) { return id == "ui.theme" && std::exchange(seen, true); });
-}
-
 // Defaults added since the file was saved take their default places.
 void addNewDefaults(ChromeLayout& l, const std::set<std::string, std::less<>>& known) {
     const ChromeLayout fresh = ChromeLayout::defaults();
@@ -365,43 +332,6 @@ void addNewDefaults(ChromeLayout& l, const std::set<std::string, std::less<>>& k
         if (std::find(fresh.toolbar.begin(), fresh.toolbar.end(), id) != fresh.toolbar.end())
             placeLikeDefault(l.toolbar, fresh.toolbar, id);
     }
-    // A file from before the Help menu; one the user edited stays as it is.
-    if (std::none_of(l.menus.begin(), l.menus.end(),
-                     [](const auto& m) { return m.title == "Help"; }))
-        l.menus.push_back(fresh.menus.back());
-}
-
-// The Item menu's entries are built when it opens, and a track's own edits are
-// in its right-click menu: an older file's ids would repeat them.
-void dropBuiltEntries(ChromeLayout& l) {
-    static const std::set<std::string, std::less<>> builtIn = {
-        "ui.midi.new",         "ui.item.cut",          "ui.item.copy",         "ui.item.paste",
-        "ui.item.duplicate",   "ui.item.merge",        "ui.item.consolidate",  "ui.item.heal",
-        "item.split:playhead", "ui.item.split-zero",   "item.remove:selected", "edit.delete",
-        "ui.item.export",      "ui.item.mix-to-track", "ui.midi.edit",         "ui.midi.toggle"};
-    static const std::set<std::string, std::less<>> trackEdits = {
-        "ui.track.color", "ui.track.channels", "ui.fx.add", "track.duplicate:selected",
-        "track.remove:selected"};
-    for (auto& m : l.menus) {
-        if (m.title != "Item" && m.title != "Track") continue;
-        const auto& dropped = m.title == "Item" ? builtIn : trackEdits;
-        std::vector<std::string> kept;
-        for (std::string& id : m.items)
-            if (!dropped.contains(id) && !(id == "-" && (kept.empty() || kept.back() == "-")))
-                kept.push_back(std::move(id));
-        if (!kept.empty() && kept.back() == "-") kept.pop_back();
-        m.items = std::move(kept);
-    }
-}
-
-// A saved toolbar that is an earlier default moves to the current one; any
-// other is the user's own.
-void renewToolbar(ChromeLayout& l) {
-    static const std::vector<std::vector<std::string>> earlier = {
-        {"history.undo", "history.redo", "track.add:channel", "ui.rack", "ui.actions"},
-        {"history.undo", "history.redo", "track.add:channel", "ui.actions"}};
-    if (std::find(earlier.begin(), earlier.end(), l.toolbar) != earlier.end())
-        l.toolbar = ChromeLayout::defaults().toolbar;
 }
 
 void readLayout(const json::Value& doc, ChromeLayout& l, std::vector<Error>& problems) {
@@ -448,13 +378,8 @@ void readLayout(const json::Value& doc, ChromeLayout& l, std::vector<Error>& pro
             if (id.isString()) known.insert(id.asString());
     } else {
         known = ChromeLayout::defaultIds();
-        for (const auto& id : addedSinceKnown()) known.erase(id);
     }
-    for (auto& m : l.menus) renameCommands(m.items);
-    renameCommands(l.toolbar);
     addNewDefaults(l, known);
-    dropBuiltEntries(l);
-    renewToolbar(l);
     l.known.merge(known);
 }
 

@@ -116,7 +116,7 @@ struct StackFixture {
             r.loop.end = r.startSample + static_cast<std::int64_t>(loopSeconds * kRate);
             const auto per = static_cast<std::int64_t>(loopSeconds * kRate);
             for (std::int64_t at = 0; at < r.frames; at += per)
-                r.segments.push_back({at, r.startSample});
+                r.segments.push_back({at, r.startSample, at == 0 ? RecordedLoop{} : r.loop});
             r.segments.erase(r.segments.begin());  // pass() put one in already
             side.loopStart = r.loop.start;
             side.loopEnd = r.loop.end;
@@ -314,7 +314,7 @@ TEST_CASE("the decision is stored: a replay does not read the setting") {
             CHECK(f.app->head().items.size() == 2);
         }
         {
-            StackFixture f;  // an older history: no `stack`
+            StackFixture f;  // `stack` is off unless it is said
             f.app->setStackRecordedTakes(setting);
             commit(f, "");
             CHECK(f.app->head().items.size() == 2);
@@ -1180,28 +1180,17 @@ TEST_CASE("two loops over one another make items side by side: nothing sounds tw
     }
 }
 
-TEST_CASE("an unchanged loop, and a step from before runs named theirs, are laid as they were") {
+TEST_CASE("passes of an unchanged loop are laid as takes of one item") {
     StackFixture f;
     // From 3.5 s into the loop [4, 5): the way in stays in the file.
     const std::vector<PlayedRun> runs{{3.5, 1.5}, {4, 1, 4, 5}, {4, 0.5, 4, 5}};
     const std::vector<LaidItem> want{{4, 5, {0.5, 1.5, 2.5}, 1}};
     RecordedTake r = f.pass("plain.wav", 3.5, secondsOf(runs));
     playRuns(r, runs, {at(4), at(5)});
-    SUBCASE("unchanged") {}
-    SUBCASE("an older step") {
-        for (auto& run : r.segments) run.loop.reset();
-    }
     requireValue(f.app->commitTakes({r}));
     auto items = f.pieces();
     items.erase(items.begin());
     CHECK(laidItems(f.app->head(), items) == want);
-    // An older step whose loop had moved keeps placing what it placed: ids of later steps count
-    // on it.
-    playRuns(r, kMovedOn, {at(4), at(5)});
-    for (auto& run : r.segments) run.loop.reset();
-    f.run("history.undo");
-    requireValue(f.app->commitTakes({r}));
-    CHECK(f.pieces().size() == 2);
 }
 
 TEST_CASE("passes of two loops over one item are its takes together, each heard where it was") {
@@ -1601,8 +1590,8 @@ TEST_CASE("midi_overdub keeps the controllers that a note beside them was played
         RecordedTake r = played(4, {{64, 2.5, 3}});
         cc(r, 1.5, 1, 90);
         CHECK(requireValue(f.app->commitTakes({r})).size() == 2);
-        CHECK(moved(1).empty());
-        CHECK(moved(3) == std::vector<Moved>{{1.5, 1, 90}});
+        CHECK(moved(1) == std::vector<Moved>{{2, 1, 90}, {4, 1, 0}});
+        CHECK(moved(3) == std::vector<Moved>{{1.5, 1, 90}, {2, 1, 0}});
     }
     SUBCASE("between two items") {
         RecordedTake r = played(8, {{64, 2.5, 3}, {65, 6.5, 7}});
@@ -1610,9 +1599,10 @@ TEST_CASE("midi_overdub keeps the controllers that a note beside them was played
         cc(r, 5, 64, 0);
         cc(r, 5.5, 7, 80);
         CHECK(requireValue(f.app->commitTakes({r})).size() == 3);
-        CHECK(moved(1) == std::vector<Moved>{{3.5, 64, 127}});
-        CHECK(moved(3) == std::vector<Moved>{{5, 64, 0}, {5.5, 7, 80}});
-        CHECK(moved(2).empty());
+        // Each item takes over the pedal that is down, and lets go of it as it ends.
+        CHECK(moved(1) == std::vector<Moved>{{3.5, 64, 127}, {4, 64, 0}});
+        CHECK(moved(3) == std::vector<Moved>{{4, 64, 127}, {5, 64, 0}, {5.5, 7, 80}});
+        CHECK(moved(2) == std::vector<Moved>{{6, 7, 80}});
     }
     SUBCASE("and the pedal that comes up after the last note") {
         RecordedTake r = played(5.5, {{64, 2.5, 3}});
@@ -1621,8 +1611,9 @@ TEST_CASE("midi_overdub keeps the controllers that a note beside them was played
         cc(r, 5, 64, 127);  // nothing is played with it
         cc(r, 5.25, 64, 0);
         CHECK(requireValue(f.app->commitTakes({r})).size() == 2);
-        REQUIRE(moved(3).size() == 3);
-        CHECK(moved(3).front() == Moved{4.5, 64, 0});
+        REQUIRE(moved(3).size() == 4);
+        CHECK(moved(3)[0] == Moved{4, 64, 127});
+        CHECK(moved(3)[1] == Moved{4.5, 64, 0});
     }
     SUBCASE("but not a pedal that was up as the last item ended") {
         RecordedTake r = played(5.5, {{64, 2.5, 3}});
@@ -1769,25 +1760,6 @@ TEST_CASE("midi_overdub leaves a locked item alone and lays the notes beside it"
     REQUIRE(done.size() == 1);
     REQUIRE(done[0].warnings.size() == 1);
     CHECK(done[0].warnings[0].code == "record.stack_skipped");
-}
-
-TEST_CASE("midi_overdub of an older history merges into the first item alone, as it did") {
-    MidiFixture f;
-    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
-    auto args = *json::parse(R"({"takes":[{"track":"tr_1","file":"","hash":"","start_sample":0,
-        "frames":192000,"loop_start":0,"loop_end":0,"overflow_frames":0,"midi":true,
-        "sample_rate":48000,"segments":[{"file_frame":0,"timeline":0}],"events":[
-        {"timeline":24000,"run":0,"bytes":[144,62,100],"voice":-1},
-        {"timeline":48000,"run":0,"bytes":[128,62,0],"voice":-1},
-        {"timeline":120000,"run":0,"bytes":[144,64,100],"voice":-1},
-        {"timeline":144000,"run":0,"bytes":[128,64,0],"voice":-1}]}],
-        "punch":{"enabled":false,"start":0,"end":0},"stack":true})");
-    const bool now = GENERATE(false, true);
-    if (now) args["overdub_all"] = true;
-    requireValue(f.bus->execute({"record.commit", args, origin}));
-    std::vector<Key> want{{60, 0, 2}, {62, 0.5, 1}};
-    if (now) want.push_back({64, 2.5, 3});
-    CHECK(sounding(f) == want);
 }
 
 TEST_CASE("midi_overdub keeps its own rule: a take with the played notes added") {

@@ -245,17 +245,8 @@ TEST_CASE("an automated master soft clipper prints exactly what every executor p
     host::setBridgeExecutable(BRIDGE_PATH);
     const auto dry = synthSession(0);
     model::EditTxn edit(dry, 2);
-    auto clipper = engine_fixture::fxOf("com.suppleaudio.cornice");
+    const auto clipper = engine_fixture::fxOf("com.suppleaudio.cornice");
     constexpr std::uint32_t expectedLatency = 1;
-    SUBCASE("at the default settings") {}
-    SUBCASE("recall a zero-latency patch") {
-        clipper.patch = requireValue(
-            json::parse(R"({"schema":"supple.cornice-patch/1.0","params":{"lookahead":"off"}})"));
-    }
-    SUBCASE("recall a lookahead patch") {
-        clipper.patch = requireValue(json::parse(
-            R"({"schema":"supple.cornice-patch/1.0","params":{"lookahead":"samples200"}})"));
-    }
     const auto id = engine_fixture::addFx(edit, kMaster, clipper);
     // The ramp crosses the bend between block boundaries. The leading
     // samples must survive both the insert and the host's delay trim.

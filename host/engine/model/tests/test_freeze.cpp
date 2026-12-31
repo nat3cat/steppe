@@ -25,18 +25,12 @@ Session frozenSession(std::int64_t frames = 96000, std::int64_t tail = 48000) {
     return requireValue(freeze.commit());
 }
 }  // namespace
-TEST_CASE("freeze model: canonical round trip and older files") {
+TEST_CASE("freeze model: canonical round trip") {
     auto s = frozenSession();
     auto text = serializeProject(s);
-    CHECK(text.find("supple.project/2.35") != std::string::npos);
+    CHECK(text.find("supple.project/3.0") != std::string::npos);
     auto loaded = requireValue(parseProject(text));
     CHECK(serializeProject(loaded) == text);
-    auto old = projectToJson(Session::create());
-    old["schema"] = "supple.project/2.1";
-    std::vector<schema::Warning> warnings;
-    auto migrated = requireValue(projectFromJson(old, &warnings));
-    CHECK(warnings.empty());
-    CHECK_FALSE(migrated.tracks.find(kMaster)->freeze);
     auto invalid = projectToJson(s);
     invalid["tracks"]["tr_1"]["freeze"]["content_frames"] = -1;
     CHECK_FALSE(projectFromJson(invalid));

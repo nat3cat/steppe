@@ -34,8 +34,6 @@ ui::MenuItem recordedTogether(ItemGestures& g, const model::Session& s,
     }
     const bool one = model::recordedTogether(s, files) &&
                      (files.size() > 1 || model::recordedWith(s, *files.begin()).size() > 1);
-    const bool open =
-        files.size() == 1 && s.media.find(*files.begin())->recording == model::kRecordingUnknown;
     EditStep step{one ? "audio.recording.detach" : "audio.recording.join",
                   json::Value::object({{"items", std::move(names)}})};
     ui::MenuItem row;
@@ -47,7 +45,7 @@ ui::MenuItem recordedTogether(ItemGestures& g, const model::Session& s,
             g.onError(r.error());
     };
     row.checked = one;
-    row.enabled = one || open || files.size() > 1;
+    row.enabled = one || files.size() > 1;
     return row;
 }
 }  // namespace

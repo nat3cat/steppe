@@ -467,7 +467,7 @@ class SplicedTakes::StretchedMeetings {
             std::map<std::string_view, std::set<std::string_view>> contents;
             for (const auto& e : s_.media) {
                 const model::MediaSource& md = *e.value;
-                if (md.recording.empty() || md.recording == model::kRecordingUnknown) continue;
+                if (md.recording.empty()) continue;
                 (*recordings_)[md.recording].push_back(e.id);
                 contents[md.recording].insert(md.hash.empty() ? md.path : md.hash);
             }
@@ -1277,8 +1277,7 @@ std::string SplicedTakes::heardOfStretched(model::Id id) const {
                     }
                     for (const auto& e : s_.media)
                         if (const model::MediaSource& md = *e.value;
-                            !md.recording.empty() && md.recording != model::kRecordingUnknown &&
-                            recordings.contains(md.recording))
+                            !md.recording.empty() && recordings.contains(md.recording))
                             beside.insert(md.recording + ": " +
                                           (md.hash.empty() ? md.path : md.hash));
                     for (const std::string& each : beside) out += "\n" + each;

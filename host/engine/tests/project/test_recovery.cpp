@@ -169,7 +169,7 @@ TEST_CASE_FIXTURE(AppRig, "recovery skips an overflowing recording start beside 
     sidecar.replace_extension(".rec.json");
     REQUIRE(writeFileAtomic(
         sidecar,
-        R"({"schema":"supple.recording/1.0","track":"tr_1","sample_rate":48000,"start_sample":9223372036854775807})"));
+        R"({"schema":"supple.recording/2.0","punch":{"enabled":false,"start":0,"end":0},"track":"tr_1","sample_rate":48000,"start_sample":9223372036854775807})"));
     auto r = requireValue(d.execute({"project.recover", j("{}"), kTest}));
     REQUIRE(r["warnings"].size() == 1);
     CHECK(r["warnings"].at(0).find("code")->asString() == "record.sidecar");

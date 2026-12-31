@@ -74,14 +74,7 @@ TEST_CASE("a print is saved with what it was made of") {
     CHECK(toJson(*song({part()}).media.find(kPrint))["prints"].at(0) ==
           requireValue(
               json::parse(R"({"start": 0, "end": 0.5, "from": 0, "to": 0.5, "source": "md_1"})")));
-
-    // A file from before says nothing of it.
-    auto older = projectToJson(song({}));
-    older["schema"] = "supple.project/2.34";
-    CHECK(json::writeCompact(older).find("prints") == std::string::npos);
-    std::vector<schema::Warning> warnings;
-    CHECK(requireValue(projectFromJson(older, &warnings)).media.find(kPrint)->prints.empty());
-    CHECK(warnings.empty());
+    CHECK(serializeProject(song({})).find("prints") == std::string::npos);
 }
 
 TEST_CASE("a print of what isn't there is refused") {

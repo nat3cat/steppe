@@ -401,7 +401,7 @@ all. Items need pitch preservation on.
 Tracks that were recorded together also stay in phase when you give their items the same speed or pitch in the
 inspector, and when you delete, mute or print one of them later. Steppe knows this of what it recorded itself. When you
 import files, it links those that are as long as each other and hold the same sound, and the status line says how many.
-For other files, or a project from an older version, select an item of each and choose **Item > Recorded together**. The
+For other files, select an item of each and choose **Item > Recorded together**. The
 row has a check mark while they are linked. Choose it again to part them.
 
 In a looped item the marks and markers are the same in every pass, and you can drag any of them. **Quantize audio…**

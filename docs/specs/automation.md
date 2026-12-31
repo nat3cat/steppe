@@ -318,7 +318,7 @@ and the key routes into the FX as well, unless `automation: false` asks for the 
 | --- | --- |
 | `source_removed`, `target_removed` | the edit removed that end |
 | `source_unfit`, `target_unfit` | the end is still there but no longer fits |
-| `source` | the Mod Out does not exist where the copy went, as after a paste from an older version |
+| `source` | the Mod Out does not exist where the copy went |
 | `cycle` | the copy would feed the rack it listens to |
 | `limit` | a recording passed the limit |
 

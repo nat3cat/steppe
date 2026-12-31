@@ -26,16 +26,11 @@ Schema<std::vector<Id>> ids() {
 }
 
 // project.render: the typed render settings (render_settings.h), stored as
-// their canonical JSON. Members before schema 2.3 migrate first.
+// their canonical JSON.
 Schema<json::Value> renderSettings() {
     auto decode = [](const json::Value& v, json::Value& out, schema::DecodeCtx& c,
                      const std::string& p) {
         if (!schema::anyObject().decodeInto(v, out, c, p)) return false;
-        if (auto migrated = render::migrateLegacy(out, p); !migrated) {
-            c.error(migrated.error().code, migrated.error().message, migrated.error().path,
-                    migrated.error().hint);
-            return false;
-        }
         render::Settings settings;
         if (!render::settingsSchema().decodeInto(out, settings, c, p)) return false;
         out = render::toJson(settings);
@@ -175,28 +170,10 @@ const Schema<PointShape>& schemaOf<PointShape>() {
 
 template <>
 const Schema<EnvMode>& schemaOf<EnvMode>() {
-    static const Schema<EnvMode> choices = [] {
-        const auto modes = schema::enumeration<EnvMode>({{EnvMode::Read, "read"},
-                                                         {EnvMode::Touch, "touch"},
-                                                         {EnvMode::Latch, "latch"},
-                                                         {EnvMode::Write, "write"}});
-        // Projects and saved branch steps up to 2.29 may name two modes that
-        // did exactly what read and latch do.
-        auto decode = [modes](const json::Value& v, EnvMode& out, schema::DecodeCtx& ctx,
-                              const std::string& path) {
-            if (v == "trim") {
-                out = EnvMode::Read;
-                return true;
-            }
-            if (v == "latch_preview") {
-                out = EnvMode::Latch;
-                return true;
-            }
-            return modes.decodeInto(v, out, ctx, path);
-        };
-        return Schema<EnvMode>{"mode", decode, [modes](EnvMode m) { return modes.encode(m); },
-                               modes.jsonSchema()};
-    }();
+    static const auto choices = schema::enumeration<EnvMode>({{EnvMode::Read, "read"},
+                                                              {EnvMode::Touch, "touch"},
+                                                              {EnvMode::Latch, "latch"},
+                                                              {EnvMode::Write, "write"}});
     return choices;
 }
 
@@ -376,50 +353,6 @@ const Schema<Playrate>& schemaOf<Playrate>() {
     return s;
 }
 
-// The pre-2.24 `console9` bool (ADR-0019). Read: when neither console_encode
-// nor console_decode is present, true is console9 both ways and false none
-// both ways; otherwise it is ignored. Written: false only when both stages are
-// none, so an older reader keeps linear summing (true, its default, is
-// omitted).
-constexpr std::string_view kLegacyConsole9 = "console9";
-static Schema<Project> legacyConsole9(Schema<Project> base) {
-    json::Value ex = base.jsonSchema();
-    json::Value legacy = boolean().jsonSchema();
-    legacy["description"] =
-        "Legacy (before 2.24): true is console9 both ways, false none both ways; ignored when "
-        "console_encode or console_decode is present";
-    legacy["default"] = true;
-    ex["properties"][std::string(kLegacyConsole9)] = std::move(legacy);
-    auto shared = std::make_shared<const Schema<Project>>(std::move(base));
-    const auto title = shared->title();
-    return Schema<Project>(
-        title,
-        [shared](const json::Value& v, Project& out, schema::DecodeCtx& c, const std::string& p) {
-            const json::Value* on = v.isObject() ? v.find(kLegacyConsole9) : nullptr;
-            if (!on) return shared->decodeInto(v, out, c, p);
-            if (!on->isBool()) {
-                c.error("schema.type", "expected a boolean", json::pointerJoin(p, kLegacyConsole9),
-                        "use console_encode and console_decode, e.g. \"console_encode\": "
-                        "\"console9\"");
-                return false;
-            }
-            json::Value rest = v;
-            rest.asObject().erase(std::string(kLegacyConsole9));
-            if (!shared->decodeInto(rest, out, c, p)) return false;
-            if (!v.find("console_encode") && !v.find("console_decode"))
-                out.setConsole9(on->asBool());
-            return true;
-        },
-        [shared](const Project& x) {
-            json::Value out = shared->encode(x);
-            if (x.consoleEncode == ConsoleAlgorithm::None &&
-                x.consoleDecode == ConsoleAlgorithm::None)
-                out[std::string(kLegacyConsole9)] = false;
-            return out;
-        },
-        std::move(ex));
-}
-
 template <>
 const Schema<Project>& schemaOf<Project>() {
     static const Schema<Project> s = [] {
@@ -466,7 +399,7 @@ const Schema<Project>& schemaOf<Project>() {
         dflt(b, d.render);
         b.field("launch_quantize", &Project::launchQuantize, launchQuantizeSchema());
         dflt(b, d.launchQuantize);
-        return legacyConsole9(b.build());
+        return b.build();
     }();
     return s;
 }
@@ -693,7 +626,7 @@ const Schema<Item>& schemaOf<Item>() {
 }
 
 namespace {
-// A `follow` member (a clip's, schema 2.20, or a take's, 2.21).
+// A `follow` member (a clip's or a take's).
 Schema<ClipFollow> followSchema(const char* resetCode, const char* what);
 Schema<StretchMarker> stretchMarkerSchema() {
     return schema::object<StretchMarker>("stretch_marker")
@@ -768,7 +701,7 @@ const Schema<Take>& schemaOf<Take>() {
         dflt(b, d.takeMarkers);
         b.field("chain", &Take::chain, ids());
         dflt(b, d.chain);
-        // Context and follow (2.21, ADR-0098). The values are read as written and made fit
+        // Context and follow (ADR-0098). The values are read as written and made fit
         // after the open (fitTakeContext), so a point or a period against the rules opens
         // with a warning and never fails the file.
         b.field("context", &Take::context, schema::arrayOf(schemaOf<ContextPoint>()));
@@ -915,7 +848,7 @@ template <>
 const Schema<FxInstance>& schemaOf<FxInstance>() {
     static const Schema<FxInstance> s = [] {
         const FxInstance d;
-        auto fields = schema::object<PluginRef>("plugin_ref")
+        auto plugin = schema::object<PluginRef>("plugin_ref")
                           .field("format", &PluginRef::format, str())
                           .field("id", &PluginRef::id, str())
                           .field("name", &PluginRef::name, str())
@@ -928,16 +861,6 @@ const Schema<FxInstance>& schemaOf<FxInstance>() {
                           .defaultValue(std::string())
                           .omitIfDefault()
                           .build();
-        // Rack modules up to schema 2.29 saved every plug-in as a CLAP one.
-        const Schema<PluginRef> plugin(
-            "plugin_ref",
-            [fields](const json::Value& v, PluginRef& out, schema::DecodeCtx& ctx,
-                     const std::string& path) {
-                if (!fields.decodeInto(v, out, ctx, path)) return false;
-                if (out.id.starts_with("vst3:")) out.format = "vst3";
-                return true;
-            },
-            [fields](const PluginRef& ref) { return fields.encode(ref); }, fields.jsonSchema());
         ObjectBuilder<FxInstance> b = schema::object<FxInstance>("fx");
         b.field("plugin", &FxInstance::plugin, plugin);
         b.field("pins", &FxInstance::pins, pinMapSchema());
@@ -1109,7 +1032,7 @@ const Schema<Scene>& schemaOf<Scene>() {
 
 namespace {
 
-// A `follow` (a clip's, schema 2.20; a take's, 2.21). A name this build does not know reads
+// A `follow` (a clip's; a take's). A name this build does not know reads
 // as none with a follow_reset warning, so a file from a later build opens (the open never
 // fails for a context).
 Schema<ClipFollow> followSchema(const char* resetCode, const char* what) {

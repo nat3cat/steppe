@@ -1012,11 +1012,10 @@ TEST_CASE_FIXTURE(
     CHECK(*list["tracks"].at(1).find("hw_output") == j("[3,4]"));
     CHECK(list["tracks"].at(2).find("hw_output") == nullptr);
     rejected("project.set", R"({"render":{"masters":["tr_2"]}})", "render.masters");
-    // The hint names the command that says what they are.
-    const auto words = failure(bus, "project.set", R"({"render":{"tail_ms":"long"}})");
+    // The hint names the member.
+    const auto words = failure(bus, "project.set", R"({"render":{"tail_s":"long"}})");
     CHECK(words.code == "command.invalid_args");
-    CHECK(words.hint.starts_with("/args/render/tail_ms"));
-    CHECK(words.hint.ends_with("see the render settings of project.set"));
+    CHECK(words.hint.starts_with("/args/render/tail_s"));
     auto both = run(bus, "render.mix", R"({"masters":["tr_0","tr_1"],"end_beat":1,
         "pattern":"both"})");
     REQUIRE(both["files"].size() == 2);
@@ -1043,17 +1042,6 @@ TEST_CASE_FIXTURE(
     run(bus, "track.set", R"({"track":"tr_4","type":"master"})");
     run(bus, "track.remove", R"({"track":"tr_4"})");
     CHECK(app->head().project->masters == masters);
-}
-
-TEST_CASE_FIXTURE(Commands, "project.open returns migration warnings in its load report") {
-    auto doc = model::projectToJson(app->head());
-    doc["schema"] = "supple.project/2.1";
-    doc["groups"] = json::Value::object({{"gr_1", json::Value::object({{"name", "Old"}})}});
-    REQUIRE(writeFileAtomic(dir.path / "legacy.json", json::writeCanonical(doc)));
-    auto loaded = run(bus, "project.open", R"({"path":"legacy.json"})");
-    REQUIRE(loaded.find("warnings"));
-    REQUIRE(loaded["warnings"].size() == 1);
-    CHECK(loaded["warnings"].at(0).find("path")->asString() == "/groups");
 }
 
 namespace {
@@ -1193,37 +1181,6 @@ TEST_CASE("a plugin's user presets save, load in one edit and delete; other plug
     CHECK(f.run("fx.preset.list", R"({"fx":"fx_1"})")["presets"].size() == 0);
     CHECK(fails(*f.bus, "fx.preset.delete", R"({"fx":"fx_2","name":"Quiet"})") ==
           "fx.unknown_preset");
-}
-
-TEST_CASE("presets in the folder earlier versions used still list, load and go") {
-    ChainFixture f;
-    f.run("track.add", R"({"name":"Source"})");
-    f.run("fx.add", R"({"track":"tr_1","plugin":"Test Gain","patch":{"params":{"gain":-9}}})");
-    const fs::path saved =
-        f.run("fx.preset.save", R"({"fx":"fx_1","name":"Quiet"})")["path"].asString();
-    CHECK(saved.parent_path().filename() == paths::idFolder("com.suppleaudio.test.gain"));
-    const fs::path older =
-        f.dir / "presets" / paths::legacyIdFolder("com.suppleaudio.test.gain") / "Quiet.json";
-    const auto moveBack = [&] {
-        fs::create_directories(older.parent_path());
-        fs::rename(saved, older);
-    };
-    moveBack();
-    auto listed = f.run("fx.preset.list", R"({"fx":"fx_1"})");
-    REQUIRE(listed["presets"].size() == 1);
-    CHECK(listed["presets"].at(0).find("path")->asString() == older.string());
-    f.run("fx.preset.load", R"({"fx":"fx_1","name":"Quiet"})");
-    CHECK(fails(*f.bus, "fx.preset.save", R"({"fx":"fx_1","name":"Quiet"})") == "fx.preset_exists");
-    // Replaced, it moves to the plugin's own folder.
-    f.run("fx.preset.save", R"({"fx":"fx_1","name":"Quiet","replace":true})");
-    CHECK(fs::exists(saved));
-    CHECK(!fs::exists(older));
-    CHECK(f.run("fx.preset.list", R"({"fx":"fx_1"})")["presets"].size() == 1);
-    // Deleted, no copy of it is left to come back.
-    fs::copy_file(saved, older);
-    f.run("fx.preset.delete", R"({"fx":"fx_1","name":"Quiet"})");
-    CHECK(!fs::exists(saved));
-    CHECK(!fs::exists(older));
 }
 
 TEST_CASE("fx.copy puts a copy of a plugin and its settings last in another track's chain") {
@@ -1421,13 +1378,6 @@ TEST_CASE("project templates save the whole project and start new unsaved projec
         requireError(f.bus->execute({"project.template.load", j(R"({"name":"Nope"})"), kOrigin}));
     CHECK(missing.code == "template.unknown");
 
-    // An older single-file template still lists, loads and deletes.
-    REQUIRE(fs::copy_file(folder / "project.json", f.dir / "templates" / "Old.json"));
-    CHECK(f.run("project.template.list")["templates"].size() == 2);
-    CHECK(f.run("project.template.load", R"({"name":"Old"})")["name"].asString() == "Band");
-    f.run("project.template.delete", R"({"name":"Old"})");
-    CHECK_FALSE(fs::exists(f.dir / "templates" / "Old.json"));
-
     f.run("project.template.delete", R"({"name":"Band setup"})");
     CHECK_FALSE(fs::exists(folder));
     CHECK(f.run("project.template.list")["templates"].size() == 0);
@@ -1454,7 +1404,6 @@ TEST_CASE("a project template whose replacement was cut short comes back") {
         fs::create_directories(staging / "new-7-1");
         REQUIRE(fs::copy_file(waiting / "project.json", staging / "new-7-1" / "project.json"));
     };
-    std::string name = "Band";
     SUBCASE("it is listed again") { cut(staging / "old-7-1" / "Band"); }
     SUBCASE("it is there to load") {
         cut(staging / "old-7-1" / "Band");
@@ -1474,11 +1423,7 @@ TEST_CASE("a project template whose replacement was cut short comes back") {
         fs::rename(f.dir / "replaced", staging / "old-7-1" / "Band");
         CHECK(f.run("project.template.load", R"({"name":"Band"})")["name"].asString() == "New");
     }
-    SUBCASE("one left without its name gets another") {
-        cut(staging / "old-7-1");
-        name = "Restored template";
-    }
-    CHECK(names() == std::vector<std::string>{name});
+    CHECK(names() == std::vector<std::string>{"Band"});
     CHECK_FALSE(fs::exists(staging));
 }
 
@@ -1810,7 +1755,7 @@ TEST_CASE_FIXTURE(SineFile,
     CHECK(item->length == doctest::Approx(2.0));
 
     // The hash survives a save/open round trip: the schema accepts the hashed
-    // form (and the empty form old projects carry — see the fuzz corpus).
+    // form.
     const std::string save =
         "{\"path\":" + json::writeCompact(json::Value((dir.path / "project.json").string())) + "}";
     run(bus, "project.save", save);
@@ -1822,15 +1767,13 @@ TEST_CASE_FIXTURE(SineFile,
 }
 
 TEST_CASE_FIXTURE(SineFile,
-                  "item.add reuses a pre-hash source for the same file and backfills its hash") {
+                  "item.add reuses a source without a hash for the same file and gives it one") {
     run(bus, "item.add", add);
-    // A project saved before MediaSource::hash existed: the source keeps the
-    // file's path and header, and has no hash.
+    // A source that says its file's path and header, and no hash.
     auto doc = model::projectToJson(app->head());
-    doc["schema"] = "supple.project/2.0";
     doc["sources"]["media"]["md_1"]["hash"] = "";
-    REQUIRE(writeFileAtomic(dir.path / "legacy.json", json::writeCanonical(doc)));
-    REQUIRE(app->open(dir.path / "legacy.json"));
+    REQUIRE(writeFileAtomic(dir.path / "plain.json", json::writeCanonical(doc)));
+    REQUIRE(app->open(dir.path / "plain.json"));
     REQUIRE(app->head().media.size() == 1);
     const auto media = [&] { return app->head().media.find(model::Id{model::Kind::Media, 1}); };
     REQUIRE(media() != nullptr);
@@ -2579,7 +2522,7 @@ TEST_CASE_FIXTURE(Commands, "routes map channel 128 and survive saving and reope
 }
 
 TEST_CASE_FIXTURE(Commands,
-                  "track templates preserve channel count and accept legacy stereo templates") {
+                  "track templates preserve the channel count, stereo if they name none") {
     run(bus, "track.add", R"({"channels":4})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
     run(bus, "fx.set", R"({"fx":"fx_1","pins":{"in":[3,4]}})");
@@ -3485,7 +3428,7 @@ TEST_CASE_FIXTURE(
 TEST_CASE_FIXTURE(
     Commands, "plug-in parameter references: an ambiguous name is refused and warned of at open") {
     // Two parameters named "Gain". A command refuses the name and lists
-    // the ids; the id works. An older file that stored the name opens, binds
+    // the ids; the id works. A file that stored the name opens, binds
     // the first, and says so; two envelopes on one parameter are warned of.
     run(bus, "track.add", R"({"name":"Fx"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.twin-gain"})");
@@ -3508,16 +3451,16 @@ TEST_CASE_FIXTURE(
     json::Value byId =
         run(bus, "env.add", R"({"fx":"fx_1","param":"0","points":[{"beat":0,"value":0}]})");
     CHECK(byId["param"].asString() == "0");
-    // An older file: the envelope names "Gain", and a second one names "0".
+    // Such a file: the envelope names "Gain", and a second one names "0".
     auto doc = model::projectToJson(app->head());
     doc["envelopes"]["en_1"]["target"]["param"] = json::Value("Gain");
     json::Value second = doc["envelopes"]["en_1"];
     second["target"]["param"] = json::Value("0");
     doc["envelopes"]["en_2"] = second;
     doc["project"]["next_ids"]["en"] = json::Value(3.0);
-    REQUIRE(writeFileAtomic(dir.path / "older.json", json::writeCanonical(doc)));
+    REQUIRE(writeFileAtomic(dir.path / "named.json", json::writeCanonical(doc)));
     std::vector<schema::Warning> warnings;
-    REQUIRE(app->open(dir.path / "older.json", &warnings));
+    REQUIRE(app->open(dir.path / "named.json", &warnings));
     CHECK(hasWarning(warnings, "param.ambiguous"));
     CHECK(hasWarning(warnings, "env.duplicate"));
     // The hint is said once.
@@ -3530,13 +3473,12 @@ TEST_CASE_FIXTURE(
             CHECK(w.message.find("Name one by its id") == std::string::npos);
         }
     // It still plays: the plan binds the first match.
-    run(bus, "render.mix", R"({"pattern":"older","end_beat":1})");
+    run(bus, "render.mix", R"({"pattern":"named","end_beat":1})");
 }
 
 TEST_CASE_FIXTURE(
-    Commands,
-    "plug-in parameter references: an older spelling on a semantic plug-in is warned of") {
-    // An older file's envelope by id, and a route by name,
+    Commands, "plug-in parameter references: another spelling on a semantic plug-in is warned of") {
+    // A file's envelope by id, and a route by name,
     // on a semantic plug-in play, but no lookup by parameter finds them. The
     // warning at open says what does not work and how to fix it.
     run(bus, "track.add", R"({"name":"Fx"})");
@@ -3548,9 +3490,9 @@ TEST_CASE_FIXTURE(
     auto doc = model::projectToJson(app->head());
     doc["envelopes"]["en_1"]["target"]["param"] = json::Value("0");
     doc["modulations"][route]["target"]["param"] = json::Value("Gain");
-    REQUIRE(writeFileAtomic(dir.path / "older.json", json::writeCanonical(doc)));
+    REQUIRE(writeFileAtomic(dir.path / "named.json", json::writeCanonical(doc)));
     std::vector<schema::Warning> warnings;
-    REQUIRE(app->open(dir.path / "older.json", &warnings));
+    REQUIRE(app->open(dir.path / "named.json", &warnings));
     int spelled = 0;
     for (const auto& w : warnings) {
         if (w.code != "param.spelling") continue;

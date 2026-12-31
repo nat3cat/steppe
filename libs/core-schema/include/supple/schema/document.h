@@ -8,7 +8,7 @@
 
 namespace supple::schema {
 
-// What a document says it is, in its "schema" member: "supple.project/2.14".
+// What a document says it is, in its "schema" member: "supple.project/3.0".
 struct DocumentId {
     std::string ns, type;
     int major = 0;

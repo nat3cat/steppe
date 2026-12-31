@@ -16,7 +16,7 @@ namespace {
 
 class Played {
   public:
-    explicit Played(const model::Session& s) : session_(s) {
+    explicit Played(const model::Session& s) {
         const model::FrozenObjects frozen(s);
         const auto add = [&](Id owner, Id track, bool locked) {
             const auto active = ownerActiveTake(s, owner);
@@ -30,10 +30,7 @@ class Played {
         for (const auto& e : s.clips) add(e.id, e.value->track, false);
     }
     bool canBeLinked(Id a, Id b) const {
-        const auto open = [&](Id file) {
-            return by_.contains(file) && !settled_.contains(file) &&
-                   session_.media.find(file)->recording != model::kRecordingUnknown;
-        };
+        const auto open = [&](Id file) { return by_.contains(file) && !settled_.contains(file); };
         if (!open(a) || !open(b)) return false;
         std::set<Id> tracks;
         for (const Id file : {a, b})
@@ -51,7 +48,6 @@ class Played {
     struct Owner {
         Id id, track;
     };
-    const model::Session& session_;
     std::map<Id, std::vector<Owner>> by_;
     std::set<Id> settled_;
 };

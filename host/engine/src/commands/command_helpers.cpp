@@ -368,8 +368,6 @@ void carryTakeLanes(EngineApp& app, const model::Session& from, const model::Ite
         return take && !take->chain.empty();
     });
     if (!effects) return;
-    const EditHistory& history = app.history();
-    if (history.replaying() && !model::lanesAsNow(history.replayed()->minor)) return;
     const model::Session s = app.txn().preview();
     const auto keeps = model::itemTimebase(from, item) == model::Timebase::Beats
                            ? model::Timebase::Beats

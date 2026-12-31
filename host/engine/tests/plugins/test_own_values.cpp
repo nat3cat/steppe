@@ -478,45 +478,6 @@ TEST_CASE("a preset says when it has a plug-in's values of the moment instead of
     host::setBridgeExecutable(BRIDGE_PATH);
 }
 
-TEST_CASE("an older branch's plug-in state is merged with the plug-in's own value" *
-          doctest::description("rt")) {
-    Rig rig(kPlugins[1]);
-    const double own = rig.rendered();
-    rig.run("branch.create", R"({"name":"idea","switch":true})");
-    const auto path = json::Value::object({{"path", rig.saveMoved().string()}});
-    // An older build made a step of what a save read while the envelope moved the plug-in.
-    model::FxInstance moved = *rig.app->head().fx.find(kFx);
-    auto state = requireValue(rig.app->instances().currentState(kFx, moved));
-    REQUIRE(state);
-    const auto step = requireValue(rig.app->beginTransaction(kTest, "Plug-in state"));
-    rig.app->history().record("fx.state.capture", detail::stateCaptureArgs(kFx, moved));
-    rig.app->txn().putBlob(*moved.state, std::move(state));
-    rig.app->txn().put<model::FxInstance>(kFx, moved);
-    REQUIRE(rig.app->commitTransaction(step));
-    rig.run("branch.switch", R"({"name":"main"})");
-    rig.run("track.set", R"({"track":"tr_1","name":"Main went on"})");
-    REQUIRE(rig.call("project.save", path));
-    const auto file = path.find("path")->asString();
-    // An older build's: it did not say what the envelope had moved.
-    std::stringstream text;
-    text << std::ifstream(file).rdbuf();
-    auto song = requireValue(json::parse(text.str()));
-    song["schema"] = "supple.project/2.32";
-    saved_song::forEachObject(song, [](json::Value& v) { v.asObject().erase("displaced"); });
-    saved_song::signMain(song);
-    std::ofstream(file) << json::writeCompact(song);
-    RackApp later;
-    REQUIRE(later.call("project.open", path));
-    later.run("branch.merge", R"({"from":"idea"})");
-    const auto level = [&] {
-        return double(later.render(later.app->head(), 0.1).audio.channels[0].back());
-    };
-    CHECK(level() > 1.2 * own);
-    CHECK(later.app->head().fx.find(kFx)->displaced == std::set<std::uint32_t>{0});
-    later.run("env.remove", R"({"env":"en_1"})");
-    CHECK(level() == own);
-}
-
 TEST_CASE("undo and redo across the end of an envelope only walk through history" *
           doctest::description("rt")) {
     for (const auto& plugins : {std::span<const Plugin>(kPlugins), std::span<const Plugin>(kUnset)})

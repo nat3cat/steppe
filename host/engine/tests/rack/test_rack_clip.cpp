@@ -130,12 +130,6 @@ TEST_CASE("module.add stores the plug-in itself, whichever name found it") {
     const auto& fx = f.app->head().fx;
     CHECK(fx.find({model::Kind::Fx, 1})->plugin.id == "com.suppleaudio.test.gain");
     CHECK(fx.find({model::Kind::Fx, 1})->plugin == fx.find({model::Kind::Fx, 2})->plugin);
-
-    // Projects saved before kept a rack's VST3 as a CLAP plug-in.
-    const auto saved = requireValue(model::schemaOf<model::FxInstance>().decode(
-        json::parse(R"({"plugin":{"format":"clap","id":"vst3:0123456789ABCDEF0123456789ABCDEF"}})")
-            .value()));
-    CHECK(saved.plugin.format == "vst3");
 }
 
 TEST_CASE("rack clipboard: semantic settings, module fields and learn bindings survive") {

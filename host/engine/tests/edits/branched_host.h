@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A song with a branch "idea", saved as this build or an older one writes it, whose steps a merge
-// runs again.
+// A song with a branch "idea", whose steps a merge runs again.
 #pragma once
 
 #include <condition_variable>
@@ -54,20 +53,19 @@ struct Branched : WarpHost {
         const auto status = requireValue(bus->jobs().status(job.find("job")->asString()));
         REQUIRE_MESSAGE(status.find("status")->asString() == "done", json::writeCompact(status));
     }
-    // Saves the song and opens it as an older build's. Main has a step of its own, so that
-    // a merge runs those of the branch again.
-    void age(const std::function<void(json::Value&)>& edit = {}) {
+    // Main gets a step of its own, so that a merge runs those of the branch again, and the song is
+    // saved and opened, as `edit` leaves it.
+    void goOn(const std::function<void(json::Value&)>& edit = {}) {
         run("branch.switch", R"({"name":"main"})");
         run("track.set", R"({"track":"tr_1","name":"Main went on"})");
         run("project.save", R"({"path":"song.json"})");
         std::stringstream text;
         text << std::ifstream(root / "song.json").rdbuf();
         auto song = requireValue(json::parse(text.str()));
-        song["schema"] = "supple.project/2.31";
         if (edit) edit(song);
         saved_song::signMain(song);
-        std::ofstream(root / "older.json") << json::writeCompact(song);
-        const auto opened = json::writeCompact(run("project.open", R"({"path":"older.json"})"));
+        std::ofstream(root / "song.json") << json::writeCompact(song);
+        const auto opened = json::writeCompact(run("project.open", R"({"path":"song.json"})"));
         CAPTURE(opened);
         REQUIRE(app->versions().branches().size() == 2);
     }
@@ -117,7 +115,4 @@ struct Branched : WarpHost {
     }
     void branch() { run("branch.create", R"({"name":"idea","switch":true})"); }
 };
-
-// For age(): the file is this build's.
-inline void thisBuild(json::Value& song) { song["schema"] = std::string(model::kProjectSchema); }
 }  // namespace warp_test

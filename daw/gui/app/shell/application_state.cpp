@@ -45,12 +45,6 @@ void Application::loadPanels(const json::Value& saved) {
         if (const json::Value kind = memberOf(*panel, "browser"); kind.isString())
             browser.show(kind.asString());
         side.load(*panel);
-    } else if (const json::Value* h = saved.find("history"); h && h->isBool()) {
-        // Saved by v0.6 or older: the history was a dock of its own.
-        if (h->asBool())
-            side.show("history");
-        else
-            side.hide();
     }
 }
 

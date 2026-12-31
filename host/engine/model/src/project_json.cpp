@@ -6,7 +6,6 @@
 #include <new>
 #include <set>
 
-#include "migration.h"
 #include "project_codec.h"
 #include "project_repair.h"
 #include "project_warnings.h"
@@ -85,9 +84,7 @@ json::Value detail::projectDocument(const Session& s, const Session* shared) {
         json::Value next = json::Value::object();
         for (std::size_t k = 0; k < kKindCount; ++k) {
             const auto kind = static_cast<Kind>(k);
-            // The rack kinds (2.7), modulation routes (2.16), context points (2.17,
-            // ADR-0095) and scenes and clips (2.18, ADR-0097) are written once used:
-            // older projects stay byte-identical but for the schema.
+            // These are written once used.
             const bool once = kind == Kind::Rack || kind == Kind::Module || kind == Kind::Cable ||
                               kind == Kind::Modulation || kind == Kind::Context ||
                               kind == Kind::Scene || kind == Kind::Clip;
@@ -301,9 +298,7 @@ class SectionReader {
                     }
             }
         }
-        // The rack kinds' counters are written once used (2.7), as are modulation
-        // routes' (2.16), context points' (2.17) and scenes' and clips' (2.18);
-        // before, they start where a new session's do.
+        // These counters are written once used. Before, they start where a new session's do.
         for (Kind k : {Kind::Rack, Kind::Module, Kind::Cable, Kind::Modulation, Kind::Context,
                        Kind::Scene, Kind::Clip})
             if (session_.next[k] == 0) session_.next[k] = 1;
@@ -401,20 +396,23 @@ class SectionReader {
 };
 }  // namespace
 
-Result<int> detail::documentMinor(const json::Value& doc, std::vector<schema::Warning>* warnings) {
+Status detail::checkFormat(const json::Value& doc, std::vector<schema::Warning>* warnings) {
     const json::Value* schemaId = doc.find("schema");
     if (!schemaId || !schemaId->isString())
         return Error("project.schema", "missing \"schema\"", "/schema",
                      "\"schema\": \"" + std::string(kProjectSchema) + "\"");
     auto version = schema::parseDocumentId(schemaId->asString());
-    if (!version || version->ns != "supple" || version->type != "project" || version->major != 2)
+    const auto own = schema::parseDocumentId(kProjectSchema);
+    if (!version || version->ns != own->ns || version->type != own->type ||
+        version->major != own->major)
         return Error("project.version", "unsupported project format " + schemaId->asString(),
                      "/schema",
-                     "this build reads supple.project/2.0 to " + std::string(kProjectSchema));
-    if (version->minor > kProjectMinor && warnings)
+                     "this build reads " + std::string(kProjectSchema) +
+                         "; open the file with the version that saved it");
+    if (version->minor > own->minor && warnings)
         warnings->push_back(
             {"project.newer_minor", "loading a newer project minor version", "/schema"});
-    return version->minor;
+    return okStatus();
 }
 
 Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warnings,
@@ -422,16 +420,12 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
     if (!doc.isObject()) return Error("project.type", "a project is a JSON object");
     auto lists = takeEnvelopeItems(doc);
     if (!lists) return std::move(lists).error();
-    const auto minor = documentMinor(doc, warnings);
-    if (!minor) return minor.error();
-    SUPPLE_TRY(migrateDocument(doc, *minor, warnings));
+    SUPPLE_TRY(checkFormat(doc, warnings));
     auto s = SectionReader(doc, base, inherited, warnings).read();
     if (!s) return s;
     if (raw) *raw = *s;
     SUPPLE_TRY(repairSession(*s, warnings));
     if (warnings) warnStaleItems(*s, *lists, ProjectWarnings(warnings));
-    s = migrateSession(std::move(*s), *minor, warnings);
-    if (!s) return s;
     // Derive the time map and validate everything through a no-op transaction.
     EditTxn txn(*s, 0);
     return txn.commit();

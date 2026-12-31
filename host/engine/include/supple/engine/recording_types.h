@@ -100,8 +100,8 @@ struct RecordedSegment {
     std::int64_t fileFrame = 0;
     std::int64_t timeline = 0;
     // The loop whose wrap began the run, inactive when none did (the first run,
-    // one after a seek). Absent in steps of the history that don't say.
-    std::optional<RecordedLoop> loop = {};
+    // one after a seek).
+    RecordedLoop loop = {};
 };
 
 // Where in the song a frame of a recording was heard. A recording has some where the

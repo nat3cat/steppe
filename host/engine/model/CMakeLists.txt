@@ -17,7 +17,6 @@ supple_add_library(model
     src/item_time.cpp
     src/launcher.cpp
     src/midi_schemas.cpp
-    src/migration.cpp
     src/music_recipe.cpp
     src/music_schemas.cpp
     src/note_turns.cpp
@@ -29,10 +28,7 @@ supple_add_library(model
     src/render_settings.cpp
     src/replayed_chains.cpp
     src/replayed_names.cpp
-    src/replayed_places.cpp
     src/replayed_removals.cpp
-    src/replayed_values.cpp
-    src/replayed_warps.cpp
     src/schemas.cpp
     src/session.cpp
     src/session_check.cpp
@@ -44,7 +40,6 @@ supple_add_library(model
     src/strips.cpp
     src/take_copy.cpp
     src/take_owner.cpp
-    src/take_sound.cpp
     src/tempo_follow.cpp
     src/version_objects.cpp
     src/versions.cpp
@@ -64,7 +59,6 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_freeze.cpp
     tests/test_groups.cpp
     tests/test_launcher.cpp
-    tests/test_migration.cpp
     tests/test_model.cpp
     tests/test_modulation.cpp
     tests/test_music_recipe.cpp

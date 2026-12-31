@@ -18,8 +18,7 @@ struct Cornice : Effect {
             "at the project rate with one sample of latency.",
         .features = {"com.suppleaudio:soft-clipper", "mastering", "distortion", "stereo"},
         .latency = 1,
-        .tail = crestTail,
-        .retiredKeys = {"lookahead"}};
+        .tail = crestTail};
 
     Param drive =
         decibels("Drive", -12, 30, 0)

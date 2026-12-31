@@ -8,7 +8,7 @@
 
 namespace supple::model {
 // Makes a decoded session fit to open, with a warning for each thing it drops or changes. A file
-// that went through an older build kept the sections that build did not know but not their id
+// that went through a program that lacks some sections kept these but not their id
 // counters, and may have lost what their objects point at: neither fails the open.
 Status repairSession(Session& s, std::vector<schema::Warning>* warnings);
 }  // namespace supple::model

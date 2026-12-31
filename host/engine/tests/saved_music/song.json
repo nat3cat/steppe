@@ -1,5 +1,5 @@
 {
-  "schema": "supple.project/2.29",
+  "schema": "supple.project/3.0",
   "project": {
     "next_ids": {
       "tr": 11,

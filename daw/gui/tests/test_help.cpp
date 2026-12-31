@@ -139,25 +139,6 @@ TEST_CASE("Help refuses to replace the source skill or a containing directory") 
     CHECK_FALSE(help::exportSkill(f.path / slug / "nested", f.path, false, true));
     CHECK(fs::exists(f.path / slug / "nested/SKILL.md"));
 }
-TEST_CASE("Help is appended to saved pre-Help menus without resetting customizations") {
-    Folder f;
-    const auto path = f.path / "menus.json";
-    gui::ChromeLayout old;
-    old.menus = {{"Custom", {"ui.actions"}}};
-    old.toolbar = {"ui.actions"};
-    REQUIRE(old.save(path));
-    auto loaded = gui::ChromeLayout::load(path);
-    REQUIRE(loaded);
-    REQUIRE(loaded->menus.size() == 2);
-    CHECK(loaded->menus[0].title == "Custom");
-    CHECK(loaded->menus.back().title == "Help");
-    CHECK(loaded->menus.back().items == gui::ChromeLayout::defaults().menus.back().items);
-    CHECK(loaded->toolbar == old.toolbar);
-    REQUIRE(loaded->save(path));
-    loaded = gui::ChromeLayout::load(path);
-    REQUIRE(loaded);
-    CHECK(loaded->menus.size() == 2);
-}
 TEST_CASE("Help captures stdout stderr and exit status without evaluating arguments") {
 #if !defined(_WIN32)
     const auto result = requireValue(help::runCaptured(

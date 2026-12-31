@@ -204,11 +204,7 @@ bool hasEntryNamed(const fs::path& dir, const std::string& name) {
     });
 }
 
-bool isPendingFolder(const fs::path& folder) {
-    const auto name = folder.filename();
-    return name == kPendingFolder || name == ".freeze-pending" || name == ".mix-pending" ||
-           name == ".consolidate-pending" || name.string().starts_with(".save-stage-");
-}
+bool isPendingFolder(const fs::path& folder) { return folder.filename() == kPendingFolder; }
 
 Result<std::vector<fs::path>> filesToCopy(const fs::path& from, const fs::path& to) {
     std::vector<fs::path> files;

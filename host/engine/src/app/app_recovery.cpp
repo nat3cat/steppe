@@ -470,7 +470,7 @@ Result<std::vector<RecordedInfo>> EngineApp::recover(const std::vector<std::stri
                     e.voice = it->second;
                 }
         }
-        t.punch = side->punch.value_or(RecordedPunch{});
+        t.punch = side->punch;
         const auto now = track ? track : history_.idsOf(side->in).match(side->track);
         if (!now || !s.tracks.find(*now))
             return Error(

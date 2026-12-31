@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The clip launcher's model rules (docs/specs/launcher.md#scenes-and-clips): the invariants scenes
-// and clips keep beyond their schemas, and the load rule for files that went through an older
+// and clips keep beyond their schemas, and the load rule for files that went through another
 // build.
 #pragma once
 
@@ -38,7 +38,7 @@ std::string_view launchQuantizeName(LaunchQuantize q);
 // (via TakeOwners).
 void checkLauncher(const Session& s, std::vector<Error>& errors);
 
-// A file that went through an older build: drops each clip that
+// For a file that another program changed: drops each clip that
 // refers to something gone (its track, its scene, a take, its active take),
 // with its takes that nothing else holds (their take FX, the envelopes on
 // them and those envelopes' automation items). Any other fault is left for

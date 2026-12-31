@@ -372,17 +372,6 @@ TEST_CASE("zooming back in returns the anchor to where the timeline's start pull
     CHECK(arrange->timeAt(600) == doctest::Approx(underPointer).epsilon(0.001));
 }
 
-TEST_CASE("a mouse file with the retired wheel zoom anchor still loads, without it") {
-    // The anchor goes with the follow mode now; the mouse map has no such context.
-    CHECK_FALSE(views::MouseMap::context("wheel.zoom"));
-    CHECK_FALSE(views::MouseMap{}.set("wheel.zoom", 0, "mouse_pointer"));
-    auto doc = requireValue(json::parse(R"({"schema": "supple.mouse/1.0", "contexts": {
-        "wheel.zoom": {"": "mouse_pointer"}, "item.drag": {"alt": "copy"}}})"));
-    auto loaded = *gui::test::reloaded<views::MouseMap>(doc);
-    CHECK(loaded.behaviour("item.drag", ui::kAlt) == "copy");
-    CHECK_FALSE(loaded.toJson()["contexts"].find("wheel.zoom"));
-}
-
 TEST_CASE("the TCP column and the lanes stay aligned through scroll and height changes") {
     Gl& g = gl();
     if (!g.ok) return;

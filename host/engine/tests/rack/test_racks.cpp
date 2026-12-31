@@ -2103,7 +2103,7 @@ TEST_CASE("MIDI sends: Notes accepts direct sends and its source track's incomin
         route.to.module = notes;
     }
     SUBCASE("through source track") { route.to.track = target; }
-    SUBCASE("through source track, not heard") {  // a pre-2.10 project's Notes
+    SUBCASE("through source track, not heard") {
         send.modify<model::RackModule>(notes, [](auto& m) { m.sourceSends = false; });
         route.to.track = target;
         heard = false;
@@ -3294,45 +3294,6 @@ TEST_CASE("MIDI bus: a generator that hears nothing replaces or joins the channe
                                        false, model::ChainMidi::Instrument),
                               1.0, block) == own));
     }
-}
-
-TEST_CASE("MIDI bus: a 2.9 project keeps its chains' MIDI behaviour (chain_midi: instrument)" *
-          doctest::description("rt")) {
-    // A synth then a second plug-in with a note input (here another synth,
-    // which adds its voices to what comes in): before 2.10 the second heard
-    // nothing. On the bus it would play the notes too.
-    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
-    const Id layered = addChannel(t), single = addChannel(t);
-    addFx(t, layered, kSine);
-    addFx(t, layered, kSine);
-    addFx(t, single, kSine);
-    addNotes(t, layered, busNotes());
-    addNotes(t, single, busNotes());
-    const auto current = commit(t);
-    REQUIRE(maxDiff(renderLeft(current, 1.0, 512, layered), renderLeft(current, 1.0, 512, single)) >
-            0.01);  // the bus
-    auto doc = model::projectToJson(current);
-    doc["schema"] = "supple.project/2.9";
-    std::vector<supple::schema::Warning> warnings;
-    auto old = requireValue(model::projectFromJson(doc, &warnings));
-    CHECK(old.tracks.find(layered)->chainMidi == model::ChainMidi::Instrument);
-    CHECK(old.tracks.find(single)->chainMidi == model::ChainMidi::Bus);  // cannot differ
-    // The second synth hears nothing: the chain plays the first one alone.
-    const auto first = renderLeft(current, 1.0, 512, single);
-    CHECK(bool(renderLeft(old, 1.0, 512, layered) == first));
-    CHECK(bool(renderLeft(old, 1.0, 512, single) == first));
-    // Saved and reopened, it stays so; the default is not written.
-    const auto saved = model::serializeProject(old);
-    auto parsed = requireValue(json::parse(saved));
-    CHECK(parsed["tracks"][layered.str()]["chain_midi"] == json::Value("instrument"));
-    CHECK(parsed["tracks"][single.str()].find("chain_midi") == nullptr);
-    auto reopened = requireValue(model::projectFromJson(parsed));
-    CHECK(reopened.tracks.find(layered)->chainMidi == model::ChainMidi::Instrument);
-    CHECK(reopened.tracks.find(single)->chainMidi == model::ChainMidi::Bus);
-    CHECK(bool(renderLeft(reopened, 1.0, 512, layered) == first));
-    // A 2.10 file is read as written: two plug-ins without the field are on the bus.
-    auto fresh = requireValue(model::projectFromJson(model::projectToJson(current)));
-    CHECK(fresh.tracks.find(layered)->chainMidi == model::ChainMidi::Bus);
 }
 
 TEST_CASE("MIDI bus: post-FX sends carry the bus after the chain, compensated" *

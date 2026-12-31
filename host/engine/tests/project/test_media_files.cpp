@@ -244,8 +244,7 @@ TEST_CASE("media folder copy excludes its destination subtree and resolved alias
 TEST_CASE("a copied media folder leaves out what no job finished") {
     const engine_fixture::ProcessTempDir root("supple-media-pending-");
     const fs::path source = root.path / "media", target = root.path / "copy";
-    for (const char* folder :
-         {".", ".pending/7-1", ".freeze-pending", ".mix-pending/7-2", ".consolidate-pending/7-3"}) {
+    for (const char* folder : {".", ".pending/7-1"}) {
         fs::create_directories(source / folder);
         std::ofstream(source / folder / "tone.wav") << "tone";
     }

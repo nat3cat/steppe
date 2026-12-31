@@ -28,9 +28,10 @@ same change, and say so in your report.
    the counterparts together (`_WIN32`, `__APPLE__`, `.mm`, per-platform files) and
    look for the same bug on the others. A local Linux run proves nothing about
    them; run native CI before merging, or say that you didn't.
-5. **Files keep opening.** Projects, presets, patches and preferences are JSON with
-   a `schema`. A format change needs a migration
-   (`host/engine/model/src/migration.cpp`) and a round-trip test.
+5. **No migrations yet.** Projects, presets, patches and preferences are JSON with
+   a `schema`. Nobody keeps old ones, so code never reads an older form: a change
+   that would misread older files raises the major version, which refuses them with
+   a clear error. Every field needs a round-trip test.
 6. **One name.** Product name, slug, vendor and version come from
    `<supple/product.h>`, generated from `cmake/Product.cmake`. Never write them out
    in code, paths or interface text. The C++ namespace is `supple::`.

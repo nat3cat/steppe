@@ -371,8 +371,8 @@ struct VersionStore::Edits {
     };
     const std::map<std::uint64_t, Version>& versions;
     std::map<std::uint64_t, Made> made;
-    // The steps since the two lines parted, and whether a merge ran any of them. Which edits they
-    // were is not known of those that an older build joined.
+    // The steps since the two lines parted, and whether a merge ran any of them. Of some
+    // that were joined it isn't known which edits they were.
     struct Own {
         const Version* step;
         bool known;
@@ -549,10 +549,10 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
         out.mixed |= has != Edits::Has::None;
         if (has == Edits::Has::Unclear) {
             const std::string source(from), here(into);
-            out.conflicts.push_back(invalid(
-                "cannot tell which steps of " + source + " are on " + here +
-                    " already: an older build joined some; continue on a new branch from " + here,
-                0, base->id));
+            out.conflicts.push_back(invalid("cannot tell which steps of " + source + " are on " +
+                                                here + " already; continue on a new branch from " +
+                                                here,
+                                            0, base->id));
             return out;
         }
         base = previous(*base);

@@ -34,12 +34,12 @@ struct RecordingInfo {
     // Written when the recording ends (loop passes); empty before.
     std::vector<RecordedSegment> segments;
     std::int64_t loopStart = 0, loopEnd = 0;
-    std::optional<std::int64_t> frames = {};   // trusted placement prefix, sidecar 1.1
-    std::optional<RecordedPunch> punch = {};   // sidecar 1.2; old files default disabled
-    std::vector<RecordedAnchor> anchors = {};  // sidecar 1.3
-    std::optional<std::int64_t> begins = {};   // RecordedTake::begins, sidecar 1.3
-    bool atPlayrate = false;                   // RecordedTake::atPlayrate, sidecar 1.3
-    ProjectVersion in = {};                    // which has `track`; older builds don't say
+    std::optional<std::int64_t> frames = {};  // trusted placement prefix, once it ended
+    RecordedPunch punch = {};
+    std::vector<RecordedAnchor> anchors = {};
+    std::optional<std::int64_t> begins = {};  // RecordedTake::begins
+    bool atPlayrate = false;                  // RecordedTake::atPlayrate
+    ProjectVersion in = {};                   // which has `track`
 };
 // A take's, with its length and punch.
 RecordingInfo recordingInfo(const RecordedTake& take);
@@ -61,9 +61,8 @@ struct MidiCapture {
     double rate = 0;
     std::int64_t start = 0;    // timeline sample of captured frame 0, less the device round trip
     std::int64_t latency = 0;  // the device round trip
-    // Whether the song stood until it began (RecordedTake::begins). Absent in older journals.
-    std::optional<bool> stood;
-    RecordTarget::Midi midi;              // ports: only whether there are any
+    bool stood = false;        // the song stood until it began (RecordedTake::begins)
+    RecordTarget::Midi midi;   // ports: only whether there are any
     std::vector<RecordedSegment> runs;    // after the first: {captured frame, timeline, loop}
     std::vector<RecordedAnchor> anchors;  // {captured frame, timeline}
     bool atPlayrate = false;              // RecordedTake::atPlayrate
@@ -76,7 +75,7 @@ struct MidiCapture {
     std::int64_t audioFrames = 0;  // audio journal: complete physical prefix
     std::uint32_t channels = 0;
     RecordedPunch punch;
-    ProjectVersion in;  // which has `track`; older builds don't say
+    ProjectVersion in;  // which has `track`
 };
 // The clock a MIDI target's events are captured on: the device round trip,
 // or a Note Out destination's input shift.

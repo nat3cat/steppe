@@ -5,8 +5,7 @@
 - Projects, patches, presets and reports are strict JSON in UTF-8. MIDI has a notation of its own
   (`docs/specs/notation.md`).
 - The first member is `"schema": "supple.<type>/<major>.<minor>"`. Unknown members are errors with a
-  suggestion, except in a newer minor version, where they are warnings. An older major is migrated step by
-  step; a newer one is refused. A project keeps sections it does not know.
+  suggestion, except in a newer minor version, where they are warnings. Another major is refused. A project keeps sections it does not know.
 - **The same content is the same bytes.** Members have a fixed order, numbers are the shortest text that
   reads back exactly, and lines break by one rule.
 - Collections that are edited one at a time are objects keyed by id or name, not arrays.
@@ -19,6 +18,10 @@ Files diff in git and in a branch review. Agents write JSON more reliably than a
 and a small patch more reliably than a whole document. Strict members catch `"cuttoff"`.
 
 ## Alternatives
+
+Reading older majors through migrations: every one of them, and every step of a branch that an older build
+recorded, has to be kept working and tested for as long as the program lives. Until others keep projects in
+it that isn't worth it.
 
 JSON5 and comments (every tool has another dialect), TOML and YAML (guessed types, indentation), a format
 of our own (no schema tools), JSON Patch (addresses arrays by index, which goes wrong after one edit).

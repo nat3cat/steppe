@@ -81,7 +81,7 @@ void keepNamedStates(Version& step, const std::vector<Invocation>& calls, const 
 // `step` may name one itself that only `folded` has.
 void takeNamedStates(Version& step, const Version& folded);
 
-// The edits that `step` stands for, oldest first. None: an older build joined them, and which they
+// The edits that `step` stands for, oldest first. None: they were joined, and which they
 // were is not known.
 std::vector<Invocation::Edit> editsOf(const std::map<std::uint64_t, Version>& versions,
                                       const Version& step);

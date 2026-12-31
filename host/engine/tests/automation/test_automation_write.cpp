@@ -27,7 +27,7 @@ struct Playing : AppRig {
     std::vector<model::EnvPoint> points(model::Id env) {
         return app->head().envelopes.find(env)->points;
     }
-    // A mode set behind the command's back, as an older file may hold it.
+    // A mode set behind the command's back, as a file may hold it.
     void setMode(model::Id env, model::EnvMode mode) {
         const auto txn = requireValue(app->beginTransaction(kTest, "Mode"));
         app->txn().modify<model::Envelope>(env, [&](auto& e) { e.mode = mode; });

@@ -63,10 +63,11 @@ struct Rig {
     fs::path takeWithJournal(const std::string& name) {
         const fs::path journal = app->recordDir() / (name + ".midi.jsonl");
         REQUIRE(writeFileAtomic(
-            journal, R"({"schema":"supple.midi-recording/1.0","track":"tr_1","sample_rate":48000,)"
-                     R"("start_sample":48000,"latency":0,"device":true,"routed":false,"shift":0,)"
-                     R"("loop":[0,0]})"
-                     "\n[0,144,60,100]\n[24000,128,60,0]\n{\"captured\":48000}\n"));
+            journal,
+            R"({"schema":"supple.midi-recording/2.0","punch":{"enabled":false,"start":0,"end":0},"stood":false,"track":"tr_1","sample_rate":48000,)"
+            R"("start_sample":48000,"latency":0,"device":true,"routed":false,"shift":0,)"
+            R"("loop":[0,0]})"
+            "\n[0,144,60,100]\n[24000,128,60,0]\n{\"captured\":48000}\n"));
         REQUIRE(app->recover({}, {}));
         return journal;
     }

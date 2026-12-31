@@ -165,11 +165,6 @@ Schema<Metadata> metadataSchema() {
                schema::boolean().doc("WAV cue points or AIFF markers for markers and regions"))
         .build();
 }
-
-Status typeError(const std::string& path, std::string expected) {
-    return Error("schema.type", "expected " + expected, path,
-                 "see the render settings of project.set");
-}
 }  // namespace
 
 std::span<const std::string_view> fieldNames() { return kFields; }
@@ -347,74 +342,5 @@ Schema<Settings> settingsSchema() {
 }
 
 json::Value toJson(const Settings& settings) { return settingsSchema().encode(settings); }
-
-Status migrateLegacy(json::Value& render, const std::string& path) {
-    if (!render.isObject()) return okStatus();
-    auto at = [&](std::string_view key) { return json::pointerJoin(path, key); };
-    auto& members = render.asObject();
-    const json::Value* format = render.find("format");
-    const json::Value* depth = render.find("bit_depth");
-    const json::Value* secondary = render.find("secondary");
-    if (format && !format->isString() && !format->isObject())
-        return typeError(at("format"), "a format name or {container, bit_depth, dither}");
-    if (depth && !depth->isNumber()) return typeError(at("bit_depth"), "an integer");
-    if (secondary && !secondary->isNull() && !secondary->isString() && !secondary->isObject())
-        return typeError(at("secondary"), "{format, bit_depth} or \"none\"");
-    if ((format || depth || secondary) && !render.find("outputs")) {
-        json::Value outputs = json::Value::array();
-        auto first = json::Value::object({{"format", "wav"}});
-        if (format && format->isString()) first["format"] = *format;
-        if (format && format->isObject()) {
-            if (const auto* c = format->find("container")) {
-                if (!c->isString()) return typeError(at("format") + "/container", "a string");
-                first["format"] = *c;
-            }
-            if (const auto* d = format->find("bit_depth")) first["bit_depth"] = *d;
-            if (const auto* d = format->find("dither")) {
-                if (!d->isBool()) return typeError(at("format") + "/dither", "a boolean");
-                first["dither"] = d->asBool() ? "tpdf" : "none";
-            }
-        }
-        if (depth && !first.find("bit_depth")) first["bit_depth"] = *depth;
-        outputs.push_back(std::move(first));
-        if (secondary && secondary->isObject()) {
-            json::Value second = json::Value::object();
-            if (const auto* f = secondary->find("format")) second["format"] = *f;
-            if (const auto* d = secondary->find("bit_depth")) second["bit_depth"] = *d;
-            outputs.push_back(std::move(second));
-        } else if (secondary && secondary->isString() && secondary->asString() != "none")
-            return Error("schema.enum", "secondary must be {format, bit_depth} or \"none\"",
-                         at("secondary"), "use outputs, e.g. [{\"format\":\"flac\"}]");
-        members.erase("format");
-        members.erase("bit_depth");
-        members.erase("secondary");
-        render["outputs"] = std::move(outputs);
-    } else {
-        members.erase("format");
-        members.erase("bit_depth");
-        members.erase("secondary");
-    }
-    if (const json::Value* tail = render.find("tail_ms")) {
-        if (!tail->isNumber()) return typeError(at("tail_ms"), "a number of milliseconds");
-        if (!render.find("tail_s")) render["tail_s"] = tail->asDouble() / 1000.0;
-        members.erase("tail_ms");
-    }
-    if (json::Value* normalize = members.find("normalize")) {
-        if (normalize->isString()) {
-            auto object = json::Value::object({{"mode", *normalize}});
-            *normalize = std::move(object);
-        } else if (normalize->isObject()) {
-            if (const json::Value* limit = normalize->find("limit_true_peak_db")) {
-                if (!render.find("limit_true_peak_db")) {
-                    const json::Value copy = *limit;
-                    normalize->asObject().erase("limit_true_peak_db");
-                    render["limit_true_peak_db"] = copy;
-                } else
-                    normalize->asObject().erase("limit_true_peak_db");
-            }
-        }
-    }
-    return okStatus();
-}
 
 }  // namespace supple::model::render

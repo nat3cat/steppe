@@ -8,9 +8,9 @@
 #include "sound_json.h"
 #include "supple/base/sha256.h"
 #include "supple/model/active_take.h"
+#include "supple/model/follow.h"
 #include "supple/model/schemas.h"
 #include "supple/model/versions.h"
-#include "take_sound.h"
 
 namespace supple::model {
 namespace {
@@ -355,12 +355,22 @@ bool printsBeforeFx(const Session& s, const Track& frozen) {
     return print && print->channels == 2 * std::max(2, frozen.channels);
 }
 
+// Whether a take is sound where it plays, before the effects of its track: audio, or MIDI with a
+// plug-in of its own, which may be an instrument.
+static bool soundsBeforeFx(const Session& s, const Take& take) {
+    if (!takeIsMidi(take)) return take.source.has_value();
+    return std::ranges::any_of(take.chain, [&](Id id) {
+        const FxInstance* fx = s.fx.find(id);
+        return fx && !fx->offline;
+    });
+}
+
 std::optional<std::string> frozenWithoutTap(const Session& s, Id track) {
     const Track* t = s.tracks.find(track);
     if (!t || !t->freeze || printsBeforeFx(s, *t) || !heardBeforeFx(s, track)) return {};
     const bool sounds = std::any_of(s.items.begin(), s.items.end(), [&](const auto& e) {
         const Take* take = e.value->track == track ? activeTake(s, e.value.get()) : nullptr;
-        return take && takeSound(s, *take).how != Sounds::No;
+        return take && soundsBeforeFx(s, *take);
     });
     if (!sounds) return {};
     return trackLabel(s, track) + " (" + track.str() +

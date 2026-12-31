@@ -282,9 +282,6 @@ of more files, the rest go through another. Takes belong together in three ways:
   (`Bundle::Input::near`).
 - A file that can't be read is left out, and the others play. The plan warns of one that no take plays, since the others
   sound different without it.
-- A project from before 2.32 doesn't know which files these are, and sounds as it did. There each take with markers was
-  stretched from where its item begins, or with its bundle. The files of those that would sound different by now have
-  the recording `unknown`, which keeps it so until `audio.recording.join` or `audio.recording.detach` says what they are.
 
 `host/engine/tests/recording/test_recorded_together.cpp` plays two microphones, one of which heard the inverse, and hears
 silence. `test_linked_files.cpp` beside it imports them, and cuts a file that is alone.

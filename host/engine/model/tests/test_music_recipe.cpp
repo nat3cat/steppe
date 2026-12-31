@@ -274,20 +274,18 @@ const std::vector<BadRecipe>& badRecipes() {
 
 }  // namespace
 
-TEST_CASE("music recipe: an object without one writes no member, and a 2.24 file opens unchanged") {
+TEST_CASE("music recipe: an object without one writes no member") {
     const Rig r = rig();
     const std::string bytes = serializeProject(r.s);
-    CHECK(bytes.find("\"supple.project/2.35\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/3.0\"") != std::string::npos);
     CHECK(bytes.find("\"music\"") == std::string::npos);
-    auto doc = json::parse(bytes).value();
-    doc["schema"] = "supple.project/2.24";
     std::vector<schema::Warning> warnings;
-    const Session old = requireValue(projectFromJson(doc, &warnings));
+    const Session opened = requireValue(parseProject(bytes, &warnings));
     CHECK(warnings.empty());
-    for (const auto& e : old.takes) CHECK_FALSE(e.value->music);
-    REQUIRE(old.autoItems.find(r.autoItem));
-    CHECK_FALSE(old.autoItems.find(r.autoItem)->music);
-    CHECK(serializeProject(old) == bytes);
+    for (const auto& e : opened.takes) CHECK_FALSE(e.value->music);
+    REQUIRE(opened.autoItems.find(r.autoItem));
+    CHECK_FALSE(opened.autoItems.find(r.autoItem)->music);
+    CHECK(serializeProject(opened) == bytes);
 }
 
 TEST_CASE("music recipe: MIDI, audio and clip takes save, reopen and serialize the same") {
@@ -431,24 +429,6 @@ TEST_CASE("music recipe: a file refuses a recipe against the rules, at its membe
     CHECK(open(toJson(recipe())));
 }
 
-TEST_CASE("music recipe: a saved execution profile is accepted and dropped") {
-    const Rig r = rig();
-    Session s = r.s;
-    for (Id owner : {r.midiTake, r.audioTake, r.autoItem})
-        s = requireValue(withMusic(s, owner, recipe()));
-    auto doc = projectToJson(s);
-    auto& taken = doc["takes"][r.audioTake.str()]["music"];
-    auto& drawn = doc["automation_items"][r.autoItem.str()]["music"];
-    for (const char* name : {"background", "extended"}) {
-        taken["profile"] = drawn["profile"] = name;
-        std::vector<schema::Warning> warnings;
-        const Session again = requireValue(projectFromJson(doc, &warnings));
-        CHECK(warnings.empty());
-        CHECK(again.takes.find(r.audioTake)->music == recipe());
-        CHECK(serializeProject(again) == serializeProject(s));
-    }
-}
-
 TEST_CASE("music recipe: editing the notes keeps the recipe and its hash") {
     const Rig r = rig();
     const Session s = requireValue(withMusic(r.s, r.midiTake, recipe()));
@@ -465,18 +445,11 @@ TEST_CASE("music base: a MIDI source without one writes no member, and opens wit
     const std::string bytes = serializeProject(r.s);
     CHECK(bytes.find("\"music_base\"") == std::string::npos);
     CHECK_FALSE(toJson(MidiSource{}).find("music_base"));
-    for (const char* version :
-         {"supple.project/2.24", "supple.project/2.25", "supple.project/2.26",
-          "supple.project/2.27", "supple.project/2.28", "supple.project/2.29"}) {
-        CAPTURE(version);
-        auto doc = json::parse(bytes).value();
-        doc["schema"] = version;
-        std::vector<schema::Warning> warnings;
-        const Session old = requireValue(projectFromJson(doc, &warnings));
-        CHECK(warnings.empty());
-        for (const auto& e : old.midi) CHECK_FALSE(e.value->musicBase);
-        CHECK(serializeProject(old) == bytes);
-    }
+    std::vector<schema::Warning> warnings;
+    const Session opened = requireValue(parseProject(bytes, &warnings));
+    CHECK(warnings.empty());
+    for (const auto& e : opened.midi) CHECK_FALSE(e.value->musicBase);
+    CHECK(serializeProject(opened) == bytes);
 }
 
 TEST_CASE("music base: the code's notes save and reopen beside the edited ones") {

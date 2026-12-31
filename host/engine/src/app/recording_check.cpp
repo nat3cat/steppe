@@ -15,12 +15,10 @@ Status recordingBounds(const model::Session& s, const detail::RecordingInfo& sid
         return Error("record.sidecar", "recording positions exceed the finite timeline range",
                      std::move(path), "restore valid recording positions or skip this file");
     };
-    if (side.punch) {
-        const auto& punch = *side.punch;
-        if (punch.start < 0 || punch.end < 0 || punch.start > detail::kRecordingClockLimit ||
-            punch.end > detail::kRecordingClockLimit || (punch.enabled && punch.end <= punch.start))
-            return invalid("/punch");
-    }
+    const auto& punch = side.punch;
+    if (punch.start < 0 || punch.end < 0 || punch.start > detail::kRecordingClockLimit ||
+        punch.end > detail::kRecordingClockLimit || (punch.enabled && punch.end <= punch.start))
+        return invalid("/punch");
     if (!std::isfinite(side.sampleRate) || side.sampleRate < 8000 || side.sampleRate > 384000 ||
         (fileRate > 0 && side.sampleRate != fileRate) || frames > INT64_MAX)
         return invalid("/sample_rate");
@@ -47,11 +45,10 @@ Status recordingBounds(const model::Session& s, const detail::RecordingInfo& sid
         return invalid("/loop");
     for (std::size_t i = 0; i < side.segments.size(); ++i) {
         const auto& seg = side.segments[i];
-        if (seg.loop)
-            for (const std::int64_t at : {seg.loop->start, seg.loop->end})
-                if (!model::checkedSeconds(s, static_cast<double>(at) / side.sampleRate, "/loop",
-                                           side.sampleRate))
-                    return invalid("/segments/" + std::to_string(i) + "/loop");
+        for (const std::int64_t at : {seg.loop.start, seg.loop.end})
+            if (!model::checkedSeconds(s, static_cast<double>(at) / side.sampleRate, "/loop",
+                                       side.sampleRate))
+                return invalid("/segments/" + std::to_string(i) + "/loop");
         const auto from = static_cast<std::uint64_t>(seg.fileFrame);
         const auto to =
             i + 1 < side.segments.size()

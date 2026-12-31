@@ -41,7 +41,7 @@ struct PluginParam {
     std::string canonical;  // what the route stores (param_ref.h)
 };
 // `ambiguity`: Refuse for a reference the caller gives now; First for one a route
-// already stores (an older file's name binds as the plan binds it).
+// already stores (a file's name binds as the plan binds it).
 Result<PluginParam> modulatableParam(EngineApp& app, const model::FxInstance& fx,
                                      const std::string& key,
                                      detail::Ambiguity ambiguity = detail::Ambiguity::First);

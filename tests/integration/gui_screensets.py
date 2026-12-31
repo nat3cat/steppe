@@ -25,7 +25,7 @@ def main():
                        check=True, stdout=subprocess.DEVNULL, timeout=60)
         ui_file = project.with_suffix(".ui.json")
         # Save the mixer open and zoomed in as "mixing", then the default as slot 1.
-        ui_file.write_text(json.dumps({"arrange": {"pixels_per_second": 120.0}}))
+        ui_file.write_text(json.dumps({"schema": "supple.ui/1.0", "arrange": {"pixels_per_second": 120.0}}))
         run_app(app, project, "ui.mixer", 'ui.screenset.save {"name": "mixing"}')
         ui = json.loads(ui_file.read_text(encoding="utf-8"))
         mixing = ui["screensets"]["mixing"]

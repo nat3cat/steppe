@@ -605,9 +605,7 @@ void addModuleRandomize(cmd::Registry& registry) {
             return Error(m.fx ? "rack.param" : "rack.unknown_type", "its knobs are not known",
                          "/module",
                          m.fx ? "a plugin module's knobs are its plug-in's" : "module.list");
-        // An older build drew for the knobs that the type had then.
-        if (const auto* step = e.history().merged(); !a.seed || (step && step->minor))
-            SUPPLE_TRY(e.history().unrecorded("what was drawn"));
+        if (!a.seed) SUPPLE_TRY(e.history().unrecorded("what was drawn"));
         const double amount = a.amount.value_or(0.25);
         // The seed is recorded, so a replay on another branch gives the same
         // knobs; the standard's distributions differ between platforms.

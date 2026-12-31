@@ -35,9 +35,6 @@ struct Invocation {
     json::Value args;
     // It ran in one transaction with the one before it, as the steps of a batch do.
     bool joined = false;
-    // The minor version of the project format when an older build recorded it, for what
-    // the command does otherwise now. None: this build.
-    std::optional<int> minor = {};
     // On the first invocation of each edit in a step that ran edits of other branches again or
     // was joined from several: the version that the edit made when it was done, and how many
     // objects it created. By these a merge knows what both branches have.
@@ -56,19 +53,6 @@ struct Invocation {
     // that it made here of what its branch did not have, and as absent() those that it did not.
     std::map<Id, Id> extra = {};
 };
-// Whether the build that recorded a step of this Invocation::minor aligned the racks it made, and
-// refused a send the channels that its destination lacks.
-constexpr bool racksAsNow(std::optional<int> minor) { return !minor || *minor >= 30; }
-// Whether that build played the stretch markers of a loop, made a bundle of the copies of a whole
-// warp bundle, and joined and crossfaded the warped takes of a comp.
-constexpr bool warpsAsNow(std::optional<int> minor) { return !minor || *minor >= 32; }
-// Whether that build played the gain of MIDI on the track's instrument, and said which of a
-// plug-in's values its state has as an envelope moved them.
-constexpr bool valuesAsNow(std::optional<int> minor) { return !minor || *minor >= 33; }
-// Whether in that build an item that was moved or copied took the automation of its takes'
-// plug-ins along, and what was drawn on a take went with the sound under it.
-constexpr bool lanesAsNow(std::optional<int> minor) { return !minor || *minor >= 33; }
-
 // A step that pastes items as they were in the version its `version` argument names. A merge that
 // replays the step reads them there again.
 inline constexpr std::string_view kPasteStep = "item.paste.commit";
@@ -159,7 +143,6 @@ struct RecordedTxn {
     // The k-th, asked for when those before it have run and `created` objects: only then is
     // it known what the ones it names are called.
     std::function<Result<Invocation>(std::size_t k, const Created& created)> at;
-    std::optional<int> minor;  // theirs
     // On a merge: what the step began with and what it left on its own branch, and what an object
     // that it names here is called there.
     const Session* from = nullptr;

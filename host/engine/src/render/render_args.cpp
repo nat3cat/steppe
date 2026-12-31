@@ -113,11 +113,6 @@ schema::Schema<RenderArgs> renderArgsSchema() {
                     ok = false;
                 }
             }
-            if (auto migrated = rs::migrateLegacy(b, p); !migrated) {
-                c.error(migrated.error().code, migrated.error().message, migrated.error().path,
-                        migrated.error().hint);
-                return false;
-            }
             ok &= selectors.decodeInto(a, out.sel, c, p);
             ok &= settings.decodeInto(b, out.settings, c, p);
             return ok;

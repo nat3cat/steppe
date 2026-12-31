@@ -58,7 +58,7 @@ Session withHeld(Session session, std::span<const HeldSettings> held, bool head 
 // reopening); otherwise what VersionStore::saved(false) keeps. A store with
 // main alone and nothing to undo writes no `branches` section.
 // `autosavedThrough`: the highest numbered autosave (<file>-data/autosave-<n>)
-// this file holds the work of, written as `autosaved_through` (schema 2.15):
+// this file holds the work of, written as `autosaved_through`:
 // an autosave numbered above it is newer than the file. At most
 // kAutosaveNumberMax (a larger value is written as it).
 json::Value projectFileToJson(const VersionStore& store, bool history = false,
@@ -70,13 +70,12 @@ std::string serializeProjectFile(const VersionStore& store, bool history = false
 
 struct OpenedProject {
     VersionStore store;
-    // The file's `autosaved_through`; absent in a file written before 2.15,
-    // or by a program that does not autosave, and when it does not read.
+    // The file's `autosaved_through`; absent in a file from a program that does
+    // not autosave, and when it does not read.
     std::optional<std::uint64_t> autosavedThrough;
     // Set when the file had a branches section that could not be restored:
     // main opened alone, and saving over the file would drop the section.
     std::optional<Error> branchesDropped = {};
-    std::optional<int> minor = {};  // the format's, when an older build wrote the file
 };
 // Which logged steps a saved branch may hold: a merge replays them, so a
 // file from someone else must not be able to name a step that does more than

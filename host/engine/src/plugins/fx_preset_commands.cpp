@@ -123,13 +123,12 @@ struct UserPreset {
     std::string name;
     fs::path path;
     PresetDocument doc;
-    bool legacy = false;
 };
 
 // Adds the plug-in's presets in `store` to `rows`. A document that does not
 // parse is skipped with a warning, one for another plug-in without.
-Status readPresets(const PresetStore& store, const model::FxInstance& fx, bool legacy,
-                   cmd::Context& ctx, std::vector<UserPreset>& rows) {
+Status readPresets(const PresetStore& store, const model::FxInstance& fx, cmd::Context& ctx,
+                   std::vector<UserPreset>& rows) {
     auto files = store.files();
     if (!files) return std::move(files).error();
     for (const fs::path& file : *files) {
@@ -139,23 +138,20 @@ Status readPresets(const PresetStore& store, const model::FxInstance& fx, bool l
             doc = Error("fx.preset_invalid", "a preset needs exactly one patch or state", "/state",
                         "save the preset again");
         if (doc)
-            rows.push_back({doc->name, file, std::move(*doc), legacy});
+            rows.push_back({doc->name, file, std::move(*doc)});
         else
             ctx.warn("fx.preset_invalid", file.string() + ": " + doc.error().message);
     }
     return {};
 }
 
-// Sorted by name, those in the plug-in's own folder before those of the same
-// name in the folder earlier versions used (which other plug-ins' ids share).
+// Sorted by name.
 Result<std::vector<UserPreset>> userPresets(const EngineApp& app, const model::FxInstance& fx,
                                             cmd::Context& ctx) {
     std::vector<UserPreset> rows;
-    SUPPLE_TRY(readPresets(userStore(app, fx.plugin), fx, false, ctx, rows));
-    const PresetStore older(app.options().presetDir / paths::legacyIdFolder(fx.plugin.id), kKind);
-    SUPPLE_TRY(readPresets(older, fx, true, ctx, rows));
+    SUPPLE_TRY(readPresets(userStore(app, fx.plugin), fx, ctx, rows));
     std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
-        return std::tie(a.name, a.legacy, a.path) < std::tie(b.name, b.legacy, b.path);
+        return std::tie(a.name, a.path) < std::tie(b.name, b.path);
     });
     return rows;
 }
@@ -719,10 +715,6 @@ Result<PathResult> fxPresetSave(const PresetSaveArgs& a, cmd::Context& ctx) {
                      "choose another name or set replace: true");
     auto file = store.save(a.name, presetSchema().encode(doc), a.replace);
     if (!file) return std::move(file).error();
-    std::error_code ec;
-    // A copy of the same name in the older folder would come back.
-    for (const auto& p : *user)
-        if (p.legacy && taken(p)) fs::remove(p.path, ec);
     return PathResult{file->string()};
 }
 

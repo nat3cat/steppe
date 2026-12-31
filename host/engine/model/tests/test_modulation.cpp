@@ -105,7 +105,7 @@ TEST_CASE("modulation: a route saves, reopens and serializes the same") {
     CHECK(Id::parse("mo_1")->kind == Kind::Module);
 
     const std::string bytes = serializeProject(s);
-    CHECK(bytes.find("\"supple.project/2.35\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/3.0\"") != std::string::npos);
     auto doc = json::parse(bytes).value();
     REQUIRE(doc.find("modulations"));
     json::Value& m = doc["modulations"]["mr_1"];
@@ -151,17 +151,6 @@ TEST_CASE("modulation: a project without routes writes no section or counter") {
     auto reopened = requireValue(parseProject(bytes));
     CHECK(reopened.next[Kind::Modulation] == 1);
     CHECK(serializeProject(reopened) == bytes);
-}
-
-TEST_CASE("modulation: an older file loads with the counter at its start") {
-    Fixture f = fixture();
-    auto doc = json::parse(serializeProject(f.s)).value();
-    doc["schema"] = "supple.project/2.15";
-    auto reopened = requireValue(parseProject(json::writeCompact(doc)));
-    CHECK(reopened.modulations.empty());
-    CHECK(reopened.next[Kind::Modulation] == 1);
-    auto s = requireValue(with(reopened, route(f.modOut, f.fx, "cutoff", 0.5)));
-    CHECK(s.modulations.contains({Kind::Modulation, 1}));
 }
 
 TEST_CASE("modulation: targets the invariants accept") {
@@ -404,9 +393,9 @@ TEST_CASE("modulation: diffs list route changes by field") {
     CHECK(updated[0].fields == std::vector<std::string>{"depth"});
 }
 
-TEST_CASE("modulation: a file that went through an older build still opens") {
+TEST_CASE("modulation: a file that went through a program without it still opens") {
     Fixture f = fixture();
-    // mr_1 targets the plug-in an older build deleted; mr_2 stays valid;
+    // mr_1 targets the plug-in that program deleted; mr_2 stays valid;
     // mr_3 lost its Mod Out input's module; mr_4 closes a cycle the older
     // build made with a send from B into the rack's In.
     EditTxn t(f.s, f.s.version + 1);
@@ -421,7 +410,7 @@ TEST_CASE("modulation: a file that went through an older build still opens") {
     auto s = requireValue(t.commit());
     auto doc = json::parse(serializeProject(s)).value();
 
-    // What the older build wrote: no mr counter, mr_1's plug-in and the
+    // What it wrote: no mr counter, mr_1's plug-in and the
     // spare Mod Out gone, a send from B into a new In module.
     doc["project"]["next_ids"].asObject().erase("mr");
     doc["fx"].asObject().erase(f.fx.str());
@@ -552,7 +541,7 @@ TEST_CASE("modulation: a frozen target keeps its routes locked, but their source
 }
 
 TEST_CASE("modulation: a branch whose saved counters lost mr still allocates fresh ids") {
-    // A file that went through an older build keeps the routes but its branches' next_ids lose
+    // A file that went through such a program keeps the routes but its branches' next_ids lose
     // the mr counter. A branch head's counters come from those (VersionStore::head), not from the
     // document.
     Fixture f = fixture();
@@ -575,7 +564,7 @@ TEST_CASE("modulation: a branch whose saved counters lost mr still allocates fre
     doc["project"]["next_ids"].asObject().erase("mr");
     for (auto& ref : doc["branches"]["refs"].asObject())
         ref.value["next_ids"].asObject().erase("mr");
-    // An older build that keeps branches writes main's hash for what it wrote.
+    // One that keeps branches writes main's hash for what it wrote.
     auto main = doc;
     main.asObject().erase("branches");
     doc["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
@@ -594,7 +583,7 @@ TEST_CASE("modulation: a branch whose saved counters lost mr still allocates fre
 }
 
 TEST_CASE("modulation: a lost mr counter never reuses an id another branch holds") {
-    // An older build drops the high-water mark: main removed mr_2 after the
+    // It drops the high-water mark: main removed mr_2 after the
     // branch forked with it, so main's own routes alone would give mr_2 out
     // again, a different route under the branch's id, which a merge would
     // take for the same one.
@@ -685,7 +674,7 @@ TEST_CASE("modulation: a take FX is a target; its node is the track that holds t
 
     // It saves and reopens as any route, under the new minor.
     const std::string bytes = serializeProject(routed);
-    CHECK(bytes.find("\"supple.project/2.35\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/3.0\"") != std::string::npos);
     auto reopened = requireValue(parseProject(bytes));
     REQUIRE(reopened.modulations.find(id));
     CHECK(*reopened.modulations.find(id) == *routed.modulations.find(id));

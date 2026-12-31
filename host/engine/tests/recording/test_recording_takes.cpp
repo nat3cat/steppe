@@ -582,7 +582,8 @@ TEST_CASE_FIXTURE(AppRig, "a dense MIDI recording goes in, and with it the rest 
 
     REQUIRE(requireValue(app->commitTakes({keys, voice})).size() == 2);
     REQUIRE(app->head().items.size() == 2);
-    CHECK(app->head().midi.begin()->value->sequence.controls.size() == 1'200'000);
+    // The last pressure is let go of at the end.
+    CHECK(app->head().midi.begin()->value->sequence.controls.size() == 1'200'001);
     CHECK(app->head().media.size() == 1);
 }
 
@@ -617,7 +618,7 @@ TEST_CASE_FIXTURE(AppRig, "an overdub that a loop would repeat too often is an i
     sound.channels = {std::vector<float>(480)};
     REQUIRE(audio::writeWav(voice.file, sound));
 
-    // Aftertouch, a hundred a second: 60,000 events, 18 million repeated.
+    // Aftertouch, a hundred a second and let go of at the end: 18 million events repeated.
     const auto done = requireValue(app->commitTakes({keys(480), voice}));
     REQUIRE(done.size() == 2);
     REQUIRE(done[0].warnings.size() == 1);
@@ -629,7 +630,7 @@ TEST_CASE_FIXTURE(AppRig, "an overdub that a loop would repeat too often is an i
     const model::Item& own = *s.items.find(*model::Id::parse(done[0].item));
     CHECK(own.takes.size() == 1);
     CHECK_FALSE(own.loop);
-    CHECK(s.midi.find(*s.takes.find(*own.activeTake)->source)->sequence.controls.size() == 60'000);
+    CHECK(s.midi.find(*s.takes.find(*own.activeTake)->source)->sequence.controls.size() == 60'001);
     CHECK(s.media.size() == 1);
     CHECK(s.midi.size() == before.midi.size() + 1);  // nothing is left of the merge
 
@@ -663,7 +664,7 @@ TEST_CASE_FIXTURE(AppRig, "an overdub that a loop would repeat too often is an i
     REQUIRE(layered.size() == 1);
     CHECK(layered[0].warnings.at(0).code == "record.loop_kept");
     CHECK(layered[0].takes.size() == 1);
-    CHECK(sequence(layered[0]).controls.size() == 120'000);
+    CHECK(sequence(layered[0]).controls.size() == 120'001);
 
     // A note rings on past the end of the looping item.
     run("history.undo");

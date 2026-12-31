@@ -283,32 +283,6 @@ TEST_CASE("presets: a plug-in with its samples in its state keeps them") {
     CHECK(s->presetLoad(m, "Piano").error().code.starts_with("file."));
 }
 
-TEST_CASE("presets: older folders still load; another plugin's there never does") {
-    TempDir dir("presets-legacy");
-    auto s = openSession(dir);
-    const std::string g = s->load(kGain).value();
-    auto saved = requireValue(s->presetSave(g, "Old"));
-    CHECK(saved.parent_path().filename() == paths::idFolder(kGain));
-    const fs::path older = saved.parent_path().parent_path() / paths::legacyIdFolder(kGain);
-    fs::create_directories(older);
-    fs::rename(saved, older / "Old.json");
-    // A file there that is another plugin's: IDs such as com.example/a and
-    // com.example_a shared one.
-    auto text = readTextFile(older / "Old.json").value();
-    const std::string plugin = std::string("\"") + kGain + "\"";
-    text.replace(text.find(plugin), plugin.size(), "\"com.suppleaudio.test/gain\"");
-    REQUIRE(writeFileAtomic(older / "Theirs.json", text));
-    auto list = requireValue(s->presetList(kGain));
-    REQUIRE(list.size() == 1);
-    CHECK(list.front().name == "Old");
-    REQUIRE(s->presetLoad(g, "Old"));
-    CHECK(s->presetLoad(g, "Theirs").error().code == "sandbox.unknown_preset");
-    REQUIRE(s->presetSave(g, "Old"));  // moves it to the plugin's own folder
-    CHECK(fs::exists(saved));
-    CHECK(!fs::exists(older / "Old.json"));
-    CHECK(s->presetList(kGain).value().size() == 1);
-}
-
 TEST_CASE("render: notes through instrument + effect, WAV written, deterministic" *
           doctest::description("rt")) {
     TempDir dir("render");
@@ -586,7 +560,7 @@ TEST_CASE("malformed semantic schemas load as plain parameter plugins") {
     REQUIRE(session->paramSet(id, values));
 }
 
-TEST_CASE("preset schemas and versions reject future formats but allow legacy files") {
+TEST_CASE("preset schemas and versions reject future formats, and a preset may say neither") {
     TempDir dir("preset-version");
     auto session = openSession(dir);
     auto id = requireValue(session->load(kGain));
@@ -601,9 +575,9 @@ TEST_CASE("preset schemas and versions reject future formats but allow legacy fi
     document["version"] = 2;
     REQUIRE(writeFileAtomic(path, json::writeCompact(document)));
     CHECK(session->presetLoad(id, "Versioned").error().code == "sandbox.preset_version");
-    auto legacy =
+    auto plain =
         json::Value::object({{"plugin", document["plugin"]}, {"patch", document["patch"]}});
-    REQUIRE(writeFileAtomic(path, json::writeCompact(legacy)));
+    REQUIRE(writeFileAtomic(path, json::writeCompact(plain)));
     REQUIRE(session->presetLoad(id, "Versioned"));
 }
 

@@ -561,8 +561,7 @@ TEST_CASE("a loop moved or switched off while recording: each run says which loo
         REQUIRE(t.segments.size() >= 4);
         std::vector<std::pair<std::int64_t, RecordedLoop>> runs;
         for (const auto& run : t.segments) {
-            REQUIRE(run.loop);
-            runs.emplace_back(run.timeline, *run.loop);
+            runs.emplace_back(run.timeline, run.loop);
         }
         CHECK(runs == std::vector<std::pair<std::int64_t, RecordedLoop>>{
                           {0, none}, {0, first}, {24000, second}, {12000, none}});
@@ -621,8 +620,7 @@ TEST_CASE("a loop moved away from what plays while recording: not a frame is los
         CHECK(t.frames == played);
         std::vector<std::tuple<std::int64_t, std::int64_t, RecordedLoop>> runs;
         for (const auto& run : t.segments) {
-            REQUIRE(run.loop);
-            runs.emplace_back(run.fileFrame, run.timeline, *run.loop);
+            runs.emplace_back(run.fileFrame, run.timeline, run.loop);
         }
         CHECK(runs == std::vector<std::tuple<std::int64_t, std::int64_t, RecordedLoop>>{
                           {0, 0, {}},
@@ -667,8 +665,7 @@ TEST_CASE("a loop moved just as it goes round while recording: that pass is stil
         const RecordedLoop none, first{0, kPass}, second{kPass / 2, kPass * 3 / 2};
         std::vector<std::pair<std::int64_t, RecordedLoop>> runs;
         for (const auto& run : takes[0].segments) {
-            REQUIRE(run.loop);
-            runs.emplace_back(run.timeline, *run.loop);
+            runs.emplace_back(run.timeline, run.loop);
         }
         CHECK(runs == std::vector<std::pair<std::int64_t, RecordedLoop>>{
                           {0, none}, {0, first}, {kPass / 2, second}});
@@ -1064,9 +1061,11 @@ TEST_CASE("recording recovery requires a complete valid sidecar") {
                      ("supple-rec-sidecar-" + std::to_string(supple::test::processId()));
     std::filesystem::create_directories(dir);
     const auto wav = dir / "take.wav";
-    auto original = json::parse(R"({"schema":"supple.recording/1.0","track":"tr_000001",
-        "start_sample":-4,"sample_rate":48000,"segments":[[0,-4],[10,0]],"loop":[0,10]})")
-                        .value();
+    auto original =
+        json::parse(
+            R"({"schema":"supple.recording/2.0","punch":{"enabled":false,"start":0,"end":0},"track":"tr_000001",
+        "start_sample":-4,"sample_rate":48000,"segments":[[0,-4,0,0],[10,0,0,10]],"loop":[0,10]})")
+            .value();
     // Use the model's actual canonical id spelling.
     original["track"] = Id{model::Kind::Track, 1}.str();
     REQUIRE(writeFileAtomic(detail::sidecarPath(wav), json::writeCanonical(original)));
@@ -1078,7 +1077,7 @@ TEST_CASE("recording recovery requires a complete valid sidecar") {
                 v["schema"] = "other/1.0";
                 break;
             case 1:
-                v["schema"] = "supple.recording/2.0";
+                v["schema"] = "supple.recording/1.3";
                 break;
             case 2:
                 v["track"] = Id{model::Kind::Fx, 1}.str();
@@ -1099,16 +1098,16 @@ TEST_CASE("recording recovery requires a complete valid sidecar") {
                 v["loop"] = json::Value();
                 break;
             case 8:
-                v["segments"] = json::parse("[[0,-4],[-1,0]]").value();
+                v["segments"] = json::parse("[[0,-4,0,0],[-1,0,0,10]]").value();
                 break;
             case 9:
-                v["segments"] = json::parse("[[0,-4],[0,0]]").value();
+                v["segments"] = json::parse("[[0,-4,0,0],[0,0,0,10]]").value();
                 break;
             case 10:
                 v["loop"] = json::parse("[4,2]").value();
                 break;
             case 11:
-                v["segments"] = json::parse("[[0,0],[10,0]]").value();
+                v["segments"] = json::parse("[[0,0,0,0],[10,0,0,10]]").value();
                 break;
         }
         REQUIRE(writeFileAtomic(detail::sidecarPath(wav), json::writeCanonical(v)));

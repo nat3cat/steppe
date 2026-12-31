@@ -74,8 +74,6 @@ struct MidiPortRecords {
 std::filesystem::path defaultMidiPortsFile(std::string_view slug);
 // Startup only: retain valid records and report each skipped one. Command
 // edits use the strict parser above and still refuse malformed settings.
-// While there is no such file, the records earlier versions kept in the
-// preferences.json beside it are read, and saved here.
 MidiPortRecords loadMidiPorts(const std::filesystem::path& file);
 Status saveMidiPorts(const std::filesystem::path& file, const MidiPortRecords& records);
 json::Value midiPortPreferencesJson(const MidiPortPreferences&);

@@ -152,14 +152,11 @@ def editor(t):
                       patch={"params": {"drive": 7}})
     t.near("Double click resets Drive", edits["drive"], 0, 0)
 
-    for value in ("off", "samples200"):
-        edits = t.preview([dict(action="click", x=264, y=46),
-                           dict(action="key", key="l"),
-                           dict(action="key", key="d"),
-                           dict(action="key", key="Up")],
-                          patch={"params": {"lookahead": value, "drive": 5}})
-        t.ok(f"Retire {value} from the editor", "lookahead" not in edits, edits)
-        t.near("Other settings are retained", edits["drive"], 5.1, .001)
+    # A click gives the editor the keys.
+    edits = t.preview([dict(action="click", x=264, y=46), dict(action="key", key="d"),
+                       dict(action="key", key="Up")],
+                      patch={"params": {"drive": 5}})
+    t.near("D takes the keys to Drive", edits["drive"], 5.1, .001)
     edits = t.preview([dict(action="click", x=85, y=360),
                        dict(action="key", key="Tab", shift=True),
                        dict(action="key", key="Right")])

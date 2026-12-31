@@ -106,8 +106,8 @@ FileRuns fileRuns(std::int64_t start, std::int64_t shift, std::int64_t frames, d
     } else if (later.empty() ||
                (beyond != all.end() && beyond->fileFrame < later.front().fileFrame)) {
         if (beyond != all.end()) next = *beyond;
-    } else if (const auto& loop = later.front().loop; loop && loop->active()) {
-        next = wrapAt(beginOf(later.front(), all), *loop);
+    } else if (const auto& loop = later.front().loop; loop.active()) {
+        next = wrapAt(beginOf(later.front(), all), loop);
     }
     all.erase(beyond, all.end());
     if (next) all.push_back(*next);
@@ -177,8 +177,8 @@ SongMap songMap(std::span<const RecordedSegment> segments, std::span<const Recor
     if (own.empty() || (k && own.front().fileFrame > start.fileFrame)) points.push_back(start);
     points.insert(points.end(), own.begin(), own.end());
     if (k + 1 < segments.size())
-        if (const auto& loop = segments[k + 1].loop; loop && loop->active())
-            points.push_back(wrapAt(beginOf(segments[k + 1], anchors), *loop));
+        if (const auto& loop = segments[k + 1].loop; loop.active())
+            points.push_back(wrapAt(beginOf(segments[k + 1], anchors), loop));
     return {points, rate};
 }
 

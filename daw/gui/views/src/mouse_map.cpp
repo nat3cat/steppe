@@ -196,9 +196,6 @@ json::Loaded<MouseMap> MouseMap::load(const std::filesystem::path& file) {
                 return;
             }
             for (const auto& [id, entry] : contexts->asObject()) {
-                // Earlier versions set the wheel zoom's anchor here; it goes with the
-                // follow mode.
-                if (id == "wheel.zoom") continue;
                 const std::string at = "/contexts/" + id;
                 if (!entry.isObject()) {
                     problems.push_back(
@@ -206,9 +203,6 @@ json::Loaded<MouseMap> MouseMap::load(const std::filesystem::path& file) {
                     continue;
                 }
                 for (const auto& [combo, value] : entry.asObject()) {
-                    // Earlier versions had a proportional height zoom: the default stands in.
-                    if (id == "tcp.wheel" && value.isString() && value.asString() == "zoom_height")
-                        continue;
                     auto set = [&]() -> Status {
                         const auto mods = comboFrom(combo);
                         if (!mods)

@@ -26,9 +26,8 @@ namespace supple::engine::detail {
 
 // Where a command's unfinished files wait, inside the media folder.
 inline constexpr const char* kPendingFolder = ".pending";
-// Whether a folder in the media folder is that one, or one earlier versions
-// used. What is in it was never the project's: whatever walks the media folder
-// leaves it out, whether a job is still writing or a crash left it behind.
+// Whether a folder in the media folder is that one. What is in it was never the project's: whatever
+// walks the media folder leaves it out, whether a job is still writing or a crash left it behind.
 bool isPendingFolder(const std::filesystem::path& folder);
 
 // The most bytes a file is given of the name of what it was made from (a track, an item, a rack).
@@ -36,7 +35,7 @@ bool isPendingFolder(const std::filesystem::path& folder);
 inline constexpr std::size_t kNameInFile = 100;
 
 // A source's file: in the media folder of the project at `projectDir`, or
-// beside the project where older ones kept it.
+// beside the project.
 std::filesystem::path mediaFile(const model::Session& s, const model::MediaSource& source,
                                 const std::filesystem::path& projectDir);
 

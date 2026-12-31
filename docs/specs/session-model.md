@@ -11,7 +11,7 @@ hold, versions with undo and branches, and the project file. Why it works this w
 | every field: its name in the file, unit, range, default and meaning | `host/engine/model/src/schemas.cpp` and the other `*_schemas.cpp` |
 | what must hold | `host/engine/model/src/session_check.cpp`, `numeric.cpp` |
 | versions, undo, branches, merging, the history budget | `host/engine/model/src/versions*.cpp` |
-| the file: writing, reading, migrating, repairing | `host/engine/model/src/project_json.cpp`, `project_file.cpp`, `migration.cpp`, `project_repair.cpp` |
+| the file: writing, reading, repairing | `host/engine/model/src/project_json.cpp`, `project_file.cpp`, `project_repair.cpp` |
 | transactions of commands | `host/engine/src/app/edit_history.cpp`, `host/engine/src/commands/command_validation.cpp` |
 | the open project's file, autosaves, unsaved projects, recovery | `host/engine/src/app/project_file.cpp`, `autosaves.cpp`, `scratch_session.cpp`, `left_sessions.cpp`, `autosave_recovery.cpp` |
 
@@ -370,20 +370,8 @@ record as `passed`, so that merging on through another branch leaves it out too.
 
 What was one batch there is one transaction again, since it may do in several commands what [the rules](#what-must-hold)
 allow only together. A command that makes an object only in some cases, like `take.extract`, goes by what it made itself
-on the branch and not by what the whole step made (`RecordedTxn::makes`). A step that an older build recorded says so
-(`minor`, the project version of that build), and where a command does something else by now, the merge keeps what the
-branch has.
-Before 2.30 a plug-in that moved to another track kept its pins.
-Before 2.32 a loop didn't play its stretch markers, the copies of a warp bundle were no bundle, each part of a warped take
-that was cut was stretched by itself, and a comp cut warped takes hard. Before 2.33 a take that didn't keep its pitch
-didn't play its stretch markers either, a gain on MIDI that the track's instrument plays wasn't heard, a plug-in's state
-didn't say which of its values an envelope had moved, an automation item made of what played had other points, an
-item that was moved or copied left the automation of its takes' plug-ins where it was, what was drawn on a take
-stayed where it was when the sound under it moved, and a send before a channel's effects carried neither the channel's
-items nor its channels past the pair from there
-(`host/engine/tests/edits/test_merged_steps.cpp`). Module types have other sizes and ranges in other builds, so a module
-that a step of an older one placed stays where the branch has it, while the rest of the rack is as it was there, and a
-cable that was made without an amount keeps the one it got.
+on the branch and not by what the whole step made (`RecordedTxn::makes`,
+`host/engine/tests/edits/test_merged_steps.cpp`).
 
 **A plug-in goes between the same others in its chain as on the branch**, whatever its number is there: a chain may have
 more on the target. What the target had keeps its order (`host/engine/model/src/replayed_chains.h`). A move that finds
@@ -457,18 +445,13 @@ A step that can't be run again to the same end is taken over by its result (`hos
 target gets the objects that it made, the fields that it changed, and what it added to a chain or another list or took
 out, with the states of its plug-ins. New modules that would lie on one that the target has put there go to the right
 of all in its rack. The rules for conflicts and [what must hold](#what-must-hold) apply as to any step. A command asks
-for it where its result depends on something that its arguments don't say (`EditHistory::unrecorded`):
-
-- `rack.paste` pastes what was copied when it ran.
-- An older build recorded a preset, a chain or a template only by its name, and a random draw without its seed.
-
-A step is also taken over if a module type or a plug-in that it needs is not installed, which the branch has all the
-same, or if an older build let it do what is refused by now: before 2.30 a send kept channels that its new destination
-lacks (`host/engine/tests/edits/test_taken_steps.cpp`, `host/engine/tests/project/test_merge_names.cpp`).
+for it where its result depends on something that its arguments don't say (`EditHistory::unrecorded`), as that of
+`rack.paste` does on what was copied when it ran. A step is also taken over if a module type or a plug-in that it needs
+is not installed, which the branch has all the same (`host/engine/tests/edits/test_taken_steps.cpp`, `host/engine/tests/project/test_merge_names.cpp`).
 
 ## The project file
 
-The file is one JSON document, `supple.project/2.35`. Equal sessions give equal bytes. Fields at their default are left
+The file is one JSON document, `supple.project/3.0`. Equal sessions give equal bytes. Fields at their default are left
 out. Sound, plug-in states and text are inside; audio files are beside it. A save that would write more than
 `kMaxProjectBytes` (8 GiB) is refused, so that whatever was saved opens again.
 
@@ -501,40 +484,14 @@ cannot lose it by saving.
 
 - **A newer minor version** opens with a warning. Fields it doesn't know are dropped with a warning; whole sections it
   doesn't know are kept.
-- **An older 2.x** is brought up to date when it opens. A 1.x is refused.
-- **A file that passed through an older build** may have lost counters or the ends of routes. Counters are derived again
-  from the ids in use. A modulation route or a clip that lost what it names is dropped with a warning that says which.
+- **Another major version** is refused (`project.version`), and the error says which version this build reads.
+- **A file that another program changed** may have lost counters or the ends of routes. Counters are derived again from
+  the ids in use. A modulation route or a clip that lost what it names is dropped with a warning that says which.
   Everything else that is wrong refuses the file.
 
-What a file older than a version needs is in `migration.cpp` and nowhere else, but for the steps of its branches
-([merging](#merging)) and the word about MIDI items (`midi/item_edges.cpp`), which needs to know what they play. What
-the head of a branch lost by it, and `main` didn't, is said with the branch's name:
-
-| Before | What it had | What it becomes |
-| --- | --- | --- |
-| 2.2 | anything under `groups` | kept in `extensions`, inactive |
-| 2.4 | a master's route to hardware channels | the master's `hw_output` |
-| 2.9 | a rack whose Out lost its channel to a keyboard | the Out connected again |
-| 2.9 | one pan law, and a loss at every sum | the -3 dB law, with a warning about the level |
-| 2.9 | a take's pan by that law | the balance and gain that sound the same; a warning for one with an envelope |
-| 2.10 | a chain in which one plug-in heard the notes | `chain_midi: instrument`; Notes modules that ignore sends |
-| 2.12 | an audio and a MIDI input on one track | one of them, with a warning |
-| 2.19 | envelopes on a clip's effects in song time | in the clip's own time |
-| 2.32 | stretch markers that an item that loops did not play | no markers, with a warning |
-| 2.32 | a warped take that was [stretched](playrate.md#stretched-together) otherwise than its recording is now | `recording: unknown` on its file |
-| 2.33 | a warp bundle, whose takes didn't say with which files they are stretched | the files in `warped_with`, by where its takes play them |
-| 2.33 | stretch markers of a take whose pitch follows its speed, which did not play | no markers, with a warning |
-| 2.33 | a gain on MIDI that the track's instrument plays, which was not heard | no gain, with a warning. A take with an effect that may itself play the notes keeps it, with a warning |
-| 2.33 | a plug-in's state read while an envelope moved a parameter | the same, with the parameter in `displaced` |
-| 2.33 | MIDI items that begin or end within their source, played without [its controllers from outside them](midi.md#the-edges-of-an-item) | the same, with a warning that names those for which it matters |
-| 2.33 | a send before the effects of a channel, which carried neither its audio items nor its MIDI items with an instrument of their own | muted if it was silent for that, with a warning, and a drawn mute turned off; one that carried something else goes on, with a warning |
-| 2.33 | such a send, or one of a buss, of channels past the first pair, which it took behind the effects | before the fader if it takes no others; if it was silent but for them, it keeps only those, with a warning; otherwise it goes on, with a warning |
-| 2.34 | `align` of a rack, whose cables waited for each other beside a plug-in with latency | gone, with a warning if the rack has plug-ins: an [Align](rack.md#host-modules) module does it where it is wanted |
-
-Other old spellings are read where they are declared: `console9`, and the old render settings.
-
-**To change the format:** raise the minor version, migrate in `migration.cpp`, add a small file of the old version to
-`host/engine/model/tests/test_migration.cpp`, and check that saving what it opened gives the same bytes again.
+**To change the format** so that older files would be read wrongly, raise the major version. Nothing is migrated: a
+project opens in the version that saved it. A field that is only added raises the minor version, and has a default that
+means what the file meant without it.
 
 ### Media
 
@@ -574,7 +531,7 @@ again.
 - **Files that were recorded together** have the same `recording`, which decides
   [how they are stretched](playrate.md#stretched-together), also by those that no take plays any more. It means nothing
   else, and a file without one is a recording of its own.
-- **A print says what it was made of** (`prints`, from 2.35): which part of which file each item played, at what speed,
+- **A print says what it was made of** (`prints`): which part of which file each item played, at what speed,
   how loud, looped or not, with a fade or not, in which phase it was stretched and between which stretch markers. Only
   [the items beside it](playrate.md#stretch) use that. It belongs to the file, so every copy and every part of the print
   has it, and a file that replaces it hasn't.

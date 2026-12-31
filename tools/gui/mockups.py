@@ -244,7 +244,8 @@ def snapshot(app, plugin_dir, project, theme, view, ids, out, size, transport):
                                     "design": theme, "transport": transport}, sort_keys=True) + "\n")
     env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(config), APPDATA=str(config))
     actions, selected = VIEWS[view]
-    ui = {"panels": {"mixer": False, "history": False},
+    ui = {"schema": "supple.ui/1.0",
+          "panels": {"mixer": False, "history": False},
           "selection": {"tracks": [ids["bass-track"]], "items": [ids[selected]]},
           "arrange": {"start_seconds": 0, "pixels_per_second": 21 if view == "launcher" else 30,
                       "scroll_y": 0, "row_height": 76, "clips": {"shown": False}}}

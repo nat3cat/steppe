@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Project templates: whole projects with their media, to start new ones from.
-#include <set>
-
 #include "commands/command_helpers.h"
 #include "project/preset_store.h"
 #include "supple/base/files.h"
@@ -10,22 +8,14 @@
 namespace supple::engine {
 namespace {
 
-// A template is a folder, <dir>/<name>/project.json with media/; an older one
-// is a single file, <dir>/<name>.json, with absolute media paths.
-struct TemplateLocation {
-    fs::path folder, legacy;
-    bool folderExists() const {
-        std::error_code ec;
-        return fs::is_regular_file(folder / "project.json", ec);
-    }
-    bool legacyExists() const {
-        std::error_code ec;
-        return fs::is_regular_file(legacy, ec);
-    }
-};
+// A template is a folder, <dir>/<name>/project.json with media/.
+bool isTemplate(const fs::path& folder) {
+    std::error_code ec;
+    return fs::is_regular_file(folder / "project.json", ec);
+}
 
-// The single files; the names are checked alike for both.
-PresetStore legacyTemplates(const EngineApp& app) {
+// Checks the names as those of the other presets are.
+PresetStore templateNames(const EngineApp& app) {
     return {app.options().projectTemplateDir,
             {"project template", "template.name", "template.exists", "template.unknown",
              "project.template.list"}};
@@ -47,14 +37,6 @@ void restoreReplacedTemplates(const fs::path& templates) {
             if (!failed) fs::remove_all(staging / ("new-" + name.substr(4)), failed);
         };
         std::error_code kind;
-        if (fs::is_regular_file(old / "project.json", kind)) {
-            // An earlier version left it, without its name.
-            fs::path to = templates / "Restored template";
-            for (int n = 2; fs::exists(to, kind); ++n)
-                to = templates / ("Restored template " + std::to_string(n));
-            restore(old, to);
-            continue;
-        }
         for (const auto& replaced : listFolder(old, kind)) {
             const fs::path to = templates / replaced.path().filename();
             if (fs::is_regular_file(to / "project.json", kind))
@@ -67,51 +49,54 @@ void restoreReplacedTemplates(const fs::path& templates) {
     fs::remove(staging, ec);  // only when empty
 }
 
-Result<TemplateLocation> projectTemplateAt(const EngineApp& app, const std::string& name) {
-    auto legacy = legacyTemplates(app).path(name);
-    if (!legacy) return std::move(legacy).error();
+Result<fs::path> projectTemplateAt(const EngineApp& app, const std::string& name) {
+    if (auto valid = templateNames(app).path(name); !valid) return std::move(valid).error();
     if (name.front() == '.')
         return Error("template.name", "a template name cannot start with a dot", "/name",
                      "use a name that starts with a letter or digit");
     restoreReplacedTemplates(app.options().projectTemplateDir);
-    return TemplateLocation{app.options().projectTemplateDir / name, std::move(*legacy)};
+    return app.options().projectTemplateDir / name;
 }
 
 // Writes the template into a staging folder, then puts it in place (a
 // replaced template is removed only once the new one is there).
-Status publishProjectTemplate(EngineApp& app, const TemplateLocation& at, bool replace,
+Status publishProjectTemplate(EngineApp& app, const fs::path& folder, bool replace,
                               std::vector<schema::Warning>* warnings) {
-    if ((at.folderExists() || at.legacyExists()) && !replace)
+    if (isTemplate(folder) && !replace)
         return Error("template.exists",
-                     "a project template named " + at.folder.filename().string() + " exists",
-                     "/name", "choose another name or set replace: true");
+                     "a project template named " + folder.filename().string() + " exists", "/name",
+                     "choose another name or set replace: true");
     const std::string tag = uniqueFileTag();
-    const fs::path staging = at.folder.parent_path() / ".staging";
+    const fs::path staging = folder.parent_path() / ".staging";
     const fs::path fresh = staging / ("new-" + tag), old = staging / ("old-" + tag),
-                   replaced = old / at.folder.filename();
+                   replaced = old / folder.filename();
     std::error_code ec;
     fs::create_directories(staging, ec);
     if (auto written = app.writeTemplate(fresh, warnings); !written) {
         fs::remove_all(fresh, ec);
         return written;
     }
-    const bool moved = fs::exists(at.folder, ec);
+    const bool moved = fs::exists(folder, ec);
     if (moved) fs::create_directories(old, ec);
-    if (moved && !ec) fs::rename(at.folder, replaced, ec);
-    if (!ec) fs::rename(fresh, at.folder, ec);
+    if (moved && !ec) fs::rename(folder, replaced, ec);
+    if (!ec) fs::rename(fresh, folder, ec);
     if (ec) {
         const std::string why = ec.message();
         std::error_code ignored;
-        if (moved && !fs::exists(at.folder, ignored)) fs::rename(replaced, at.folder, ignored);
+        if (moved && !fs::exists(folder, ignored)) fs::rename(replaced, folder, ignored);
         fs::remove(old, ignored);  // only when empty
         fs::remove_all(fresh, ignored);
-        return Error("template.write", "cannot save " + at.folder.string() + ": " + why, "/name",
+        return Error("template.write", "cannot save " + folder.string() + ": " + why, "/name",
                      "check the templates folder's permissions and free space");
     }
     fs::remove_all(old, ec);
-    fs::remove(at.legacy, ec);
     fs::remove(staging, ec);  // only when empty
     return {};
+}
+
+Error noTemplate(const std::string& name) {
+    return Error("template.unknown", "no project template " + name, "/name",
+                 "use project.template.list to find a saved name");
 }
 
 struct ProjectTemplateSaveArgs {
@@ -177,13 +162,13 @@ void addProjectTemplateSave(cmd::Registry& registry) {
         {"Save the band setup", j(R"({"name":"Band"})"), j(R"({"path":"<any>"})"), "song"}};
     c.run = [](const ProjectTemplateSaveArgs& a, cmd::Context& ctx) -> Result<TemplateSaveResult> {
         auto& app = ctx.service<EngineApp>();
-        SUPPLE_TRY(legacyTemplates(app).checkNewName(a.name));
+        SUPPLE_TRY(templateNames(app).checkNewName(a.name));
         auto at = projectTemplateAt(app, a.name);
         if (!at) return std::move(at).error();
         std::vector<schema::Warning> warnings;
         SUPPLE_TRY(publishProjectTemplate(app, *at, a.replace, &warnings));
         for (const auto& w : warnings) ctx.warn(w.code, w.message, w.path);
-        TemplateSaveResult result{at->folder.string(), {}};
+        TemplateSaveResult result{at->string(), {}};
         if (!warnings.empty()) result.warnings = std::move(warnings);
         return result;
     };
@@ -194,11 +179,9 @@ Result<ProjectTemplateLoadResult> projectTemplateLoad(const NameArgs& a, cmd::Co
     auto& app = ctx.service<EngineApp>();
     auto at = projectTemplateAt(app, a.name);
     if (!at) return std::move(at).error();
-    if (!at->folderExists() && !at->legacyExists())
-        return Error("template.unknown", "no project template " + a.name, "/name",
-                     "use project.template.list to find a saved name");
+    if (!isTemplate(*at)) return noTemplate(a.name);
     std::vector<schema::Warning> warnings;
-    SUPPLE_TRY(app.openTemplate(at->folderExists() ? at->folder : at->legacy, &warnings));
+    SUPPLE_TRY(app.openTemplate(*at, &warnings));
     for (const auto& w : warnings) ctx.warn(w.code, w.message, w.path);
     return ProjectTemplateLoadResult{app.head().project->name};
 }
@@ -229,22 +212,12 @@ Result<ProjectTemplateListResult> projectTemplateList(const NoArgs&, cmd::Contex
     ProjectTemplateListResult result;
     std::error_code ec;
     const auto entries = listFolder(dir, ec);
-    std::set<std::string> folders;
     for (const auto& e : entries) {
         const std::string name = e.path().filename().string();
         std::error_code kind;
         if (name.front() == '.') continue;  // .staging
-        if (e.is_directory(kind) && fs::is_regular_file(e.path() / "project.json", kind)) {
-            folders.insert(name);
+        if (e.is_directory(kind) && isTemplate(e.path()))
             result.templates.push_back({name, e.path().string()});
-        }
-    }
-    for (const auto& e : entries) {  // older single files
-        std::error_code kind;
-        const std::string stem = e.path().stem().string();
-        if (e.is_regular_file(kind) && e.path().extension() == ".json" && stem.front() != '.' &&
-            !folders.contains(stem))
-            result.templates.push_back({stem, e.path().string()});
     }
     std::sort(result.templates.begin(), result.templates.end(),
               [](const auto& x, const auto& y) { return x.name < y.name; });
@@ -272,19 +245,13 @@ void addProjectTemplateList(cmd::Registry& registry) {
 Result<PathResult> projectTemplateDelete(const NameArgs& a, cmd::Context& ctx) {
     auto at = projectTemplateAt(ctx.service<EngineApp>(), a.name);
     if (!at) return std::move(at).error();
-    if (!at->folderExists()) {
-        auto file = legacyTemplates(app(ctx)).remove(a.name);
-        if (!file) return std::move(file).error();
-        return PathResult{file->string()};
-    }
+    if (!isTemplate(*at)) return noTemplate(a.name);
     std::error_code ec;
-    fs::remove_all(at->folder, ec);
+    fs::remove_all(*at, ec);
     if (ec)
-        return Error("template.unknown",
-                     "cannot delete " + at->folder.string() + ": " + ec.message(), "/name",
-                     "check the templates folder's permissions");
-    fs::remove(at->legacy, ec);
-    return PathResult{at->folder.string()};
+        return Error("template.unknown", "cannot delete " + at->string() + ": " + ec.message(),
+                     "/name", "check the templates folder's permissions");
+    return PathResult{at->string()};
 }
 
 void addProjectTemplateDelete(cmd::Registry& registry) {

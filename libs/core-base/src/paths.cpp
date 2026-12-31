@@ -134,16 +134,6 @@ std::filesystem::path runtime() {
     return error ? std::filesystem::path{} : temporary;
 }
 
-std::string legacyIdFolder(std::string_view id) {
-    std::string folder(id);
-    for (char& c : folder)
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-              c == '.' || c == '-' || c == '_'))
-            c = '_';
-    if (folder.empty() || folder.front() == '.') folder.insert(folder.begin(), '_');
-    return folder;
-}
-
 std::filesystem::path executable() {
 #if defined(_WIN32)
     std::wstring text(32768, L'\0');
@@ -231,7 +221,12 @@ std::string portableName(std::string_view text, std::size_t longest) {
 }
 
 std::string idFolder(std::string_view id) {
-    std::string folder = legacyIdFolder(id.substr(0, 100));
+    std::string folder(id.substr(0, 100));
+    for (char& c : folder)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '.' || c == '-' || c == '_'))
+            c = '_';
+    if (folder.empty() || folder.front() == '.') folder.insert(folder.begin(), '_');
     return folder + "-" + sha256Hex(id).substr(0, 8);
 }
 }  // namespace supple::paths

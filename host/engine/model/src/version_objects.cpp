@@ -377,7 +377,7 @@ std::vector<Invocation::Edit> editsOf(const std::map<std::uint64_t, Version>& ve
     if (out.empty() || !calls.front().edit) {
         out.clear();
         if (step.squashedSteps) return out;
-        // Older builds say only which step it ran again, itself perhaps one that did.
+        // One that ran another again stands for what that one does.
         const auto source = versions.find(step.replayOf);
         if (step.replayOf && step.replayOf < step.id && source != versions.end())
             return editsOf(versions, source->second);

@@ -551,7 +551,7 @@ TEST_CASE_FIXTURE(AppRig, "render mix honors normalization and PCM export settin
     setupFixture(*app, d, "song_with_fx");
     auto render = d.execute({"render.mix", j(R"({"name":"mastered","end_beat":4,
         "sample_rate":44100,"channels":1,"bit_depth":16,
-        "normalize":{"mode":"lufs_i","target":-20,"limit_true_peak_db":-1}})"),
+        "normalize":{"mode":"lufs_i","target":-20},"limit_true_peak_db":-1})"),
                              kTest});
     INFO((render ? std::string() : render.error().toString()));
     REQUIRE(render);

@@ -202,15 +202,11 @@ TEST_CASE("audio warp schema 2.2 round trip keeps object markers hits and typed 
     tx.create(item);
     auto session = requireValue(tx.commit());
     const auto saved = serializeProject(session);
-    CHECK(saved.find("supple.project/2.35") != std::string::npos);
+    CHECK(saved.find("supple.project/3.0") != std::string::npos);
     CHECK(saved.find("source_pos") != std::string::npos);
     auto reopened = requireValue(parseProject(saved));
     CHECK(serializeProject(reopened) == saved);
     CHECK(reopened.takes.find(take)->transients == t.transients);
-    auto old = projectToJson(session);
-    old["schema"] = "supple.project/2.1";
-    old["takes"][take.str()].asObject().erase("transients");
-    REQUIRE(projectFromJson(old));
     t.warpPeers = {take};
     const Id fresh{Kind::Take, take.n + 10};
     const auto remapped = remapIds(toJson(t), schemaOf<Take>().jsonSchema(), {{take, fresh}});

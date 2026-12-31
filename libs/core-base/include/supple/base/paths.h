@@ -44,8 +44,4 @@ std::string portableName(std::string_view text, std::size_t longest = kLongestNa
 // (at most 100 of them, after a '_' when it would start with '.' or be
 // empty), then '-' and the first 8 hex digits of the whole ID's SHA-256.
 std::string idFolder(std::string_view id);
-// The name earlier versions gave it: the first part alone, untruncated.
-// Distinct IDs can share it, so a reader checks whose files it finds there.
-// Read, never written.
-std::string legacyIdFolder(std::string_view id);
 }  // namespace supple::paths

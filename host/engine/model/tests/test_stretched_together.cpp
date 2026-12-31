@@ -280,12 +280,6 @@ TEST_CASE("a file recorded alone is a recording of its own") {
         CHECK(m.with(0) == m.only(0));
         CHECK(run(0).files.size() == 1);
     }
-    SUBCASE("unless an older project left it open") {
-        name("unknown");
-        CHECK_FALSE(run(1).recording);
-        CHECK(m.with(1) == m.only(1));
-        CHECK(run(1).from == doctest::Approx(1.5));
-    }
     SUBCASE("which a take at a speed goes through whole") {
         for (const Id take : m.takes)
             m.edit<Take>(take, [](Take& each) {
@@ -343,19 +337,6 @@ TEST_CASE("files are joined into a recording and parted again") {
     join({a, c});
     CHECK(name(a) != made);
     CHECK(name(a) == name(c));
-    // Unknown is no name in common.
-    for (const Id id : {a, b})
-        edit([&](EditTxn& t) {
-            t.modify<MediaSource>(id, [](MediaSource& md) { md.recording = kRecordingUnknown; });
-        });
-    CHECK_FALSE(recordedTogether(m.session, {a}));
-    CHECK_FALSE(recordedTogether(m.session, {a, b}));
-    CHECK(recordedWith(m.session, a) == std::set<Id>{a});
-    join({a});
-    CHECK(name(a).empty());
-    CHECK(name(b) == kRecordingUnknown);
-    join({a, b});
-    CHECK(recordedTogether(m.session, {a, b}));
 }
 
 TEST_CASE("a project says which files were recorded together") {

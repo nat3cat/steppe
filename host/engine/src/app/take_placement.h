@@ -22,10 +22,6 @@ struct Placement {
     // `comp`, a pass over a part of the item is heard where it was recorded.
     bool stack = false;
     CompTake comp;
-    // midi_overdub merges into every item under a pass, in a loop's repeats too, and what was
-    // played beside them is an item. False for a step of an older history, which merged into the
-    // item under the pass's start and left out the rest.
-    bool overdubAll = true;
     // The session is only played and nobody sees it: midi_overdub gives its notes to the take that
     // plays instead of a copy of it, whose plug-ins would have to be started.
     bool playedOnly = false;

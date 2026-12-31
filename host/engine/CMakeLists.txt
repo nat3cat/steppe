@@ -126,7 +126,6 @@ supple_add_library(engine
     src/midi/hardware_midi.cpp
     src/midi/learn_commands.cpp
     src/midi/item_controls.cpp
-    src/midi/item_edges.cpp
     src/midi/midi_bus.cpp
     src/midi/midi_commands.cpp
     src/midi/midi_context.cpp
@@ -458,7 +457,6 @@ set(_engine_test_sources
   tests/midi/test_midi_turns.cpp
   tests/midi/test_midi_word_routes.cpp
   tests/midi/test_midi_words.cpp
-  tests/midi/test_older_items.cpp
   tests/midi/test_take_instrument.cpp
   tests/midi/test_turn_playback.cpp
   tests/midi/test_turn_routes.cpp

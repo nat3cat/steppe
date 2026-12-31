@@ -207,16 +207,6 @@ std::filesystem::path defaultMidiPortsFile(std::string_view slug) {
 MidiPortRecords loadMidiPorts(const std::filesystem::path& file) {
     MidiPortRecords out;
     if (file.empty()) return out;
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec) && !ec) {
-        const auto text = readTextFile(file.parent_path() / "preferences.json");
-        const auto doc = text ? json::parse(*text) : Result<json::Value>(json::Value());
-        if (!doc || !doc->isObject() || (!doc->find(section(false)) && !doc->find(section(true))))
-            return out;
-        readRecords(*doc, out);
-        (void)saveMidiPorts(file, out);  // else they are read from there again next time
-        return out;
-    }
     auto loaded = json::loadConfig(file, kSchema, MidiPortRecords{},
                                    [](const json::Value& doc, MidiPortRecords& records,
                                       std::vector<Error>&) { readRecords(doc, records); });

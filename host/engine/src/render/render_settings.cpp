@@ -77,9 +77,6 @@ Result<rs::Settings> readPreset(const fs::path& path) {
     if (!doc) return std::move(doc).error();
     schema::DecodeOptions options;
     options.unknownMembers = schema::UnknownMembers::Ignore;  // newer minor versions
-    if (doc->isObject())
-        if (auto* settings = doc->asObject().find("settings"))
-            SUPPLE_TRY(rs::migrateLegacy(*settings, "/settings"));
     auto decoded = presetFileSchema().decode(*doc, options);
     if (!decoded) {
         auto error = std::move(decoded).error();

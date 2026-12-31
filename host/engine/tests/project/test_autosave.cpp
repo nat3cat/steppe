@@ -604,45 +604,6 @@ TEST_CASE("a saved branch step that is not an edit is refused at open and at rep
     CHECK(*readTextFile(victim) == "precious");
 }
 
-TEST_CASE("a branch whose steps let a rack's cables wait opens and merges without that") {
-    Project p;
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *p.app);
-    const cmd::Origin unit{cmd::Origin::Type::Test, "unit", ""};
-    auto run = [&](const char* command, std::string_view args) {
-        auto r = d.execute({command, json::parse(args).value(), unit});
-        REQUIRE(r);
-    };
-    run("track.add", R"({"name": "Drums"})");
-    REQUIRE(p.app->history().store().createBranch("racks", "main"));
-    REQUIRE(p.app->history().switchBranch("racks"));
-    run("rack.add", R"({"track": "tr_1"})");
-    run("rack.set", R"({"rack": "rk_1", "name": "Bells"})");
-    REQUIRE(p.app->history().switchBranch("main"));
-    run("track.add", R"({"name": "Keys"})");  // main moves on: a merge replays the branch
-    REQUIRE(p.app->save("song.json"));
-
-    auto doc = json::parse(*readTextFile(p.root / "song.json")).value();
-    int steps = 0;
-    for (auto& v : doc["branches"]["versions"].asObject())
-        if (v.value.find("invocations"))
-            for (auto& step : v.value["invocations"].asArray())
-                if (step["command"].asString().starts_with("rack.")) {
-                    step["args"]["align"] = true;
-                    step["minor"] = 33;
-                    ++steps;
-                }
-    REQUIRE(steps == 2);
-    REQUIRE(writeFileAtomic(p.root / "older.json", json::writeCanonical(doc)));
-    std::vector<schema::Warning> warnings;
-    REQUIRE(p.app->open("older.json", &warnings));
-    CHECK_FALSE(hasWarning(warnings, "project.history"));
-    CHECK(p.app->versions().branches() == std::vector<std::string>{"main", "racks"});
-    run("branch.merge", R"({"from": "racks"})");
-    REQUIRE(p.app->head().racks.size() == 1);
-    CHECK(p.app->head().racks.begin()->value->name == "Bells");
-}
-
 TEST_CASE("every edit command a saved branch may replay has been audited") {
     // A saved branch can name any of these, and a merge runs it. Each was
     // checked to change only the session and at most add new files to the
@@ -1440,33 +1401,6 @@ TEST_CASE("a save holds what the autosaves before it hold: none of them is offer
     CHECK(p.app->newerAutosave(p.app->projectPath()).filename() == "autosave-2.json");
 }
 
-TEST_CASE("a file saved before autosave numbers were kept in it still goes by file time") {
-    // A 2.14 file has no autosaved_through: its autosaves are compared by
-    // write time, as before, the highest numbered of the newer ones first.
-    Project p;
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *p.app);
-    p.rename("Saved");
-    REQUIRE(p.app->save("song.json"));
-    const fs::path file = p.root / "song.json";
-    auto doc = json::parse(*readTextFile(file)).value();
-    doc.asObject().erase("autosaved_through");
-    doc["schema"] = "supple.project/2.14";
-    REQUIRE(writeFileAtomic(file, json::writeCanonical(doc) + "\n"));
-    const fs::path data = p.root / "song.json-data";
-    const auto saved = fs::last_write_time(file);
-    REQUIRE(p.app->open("song.json"));
-    p.rename("Older");
-    p.app->setFixedClock(1'060'000);
-    tickAndAutosave(*p.app);
-    REQUIRE(fs::exists(data / "autosave-1.json"));
-    fs::last_write_time(data / "autosave-1.json", saved - std::chrono::seconds(10));
-    REQUIRE(p.app->open("song.json"));
-    CHECK(p.app->newerAutosave(p.app->projectPath()).empty());
-    fs::last_write_time(data / "autosave-1.json", saved + std::chrono::seconds(10));
-    CHECK(p.app->newerAutosave(p.app->projectPath()).filename() == "autosave-1.json");
-}
-
 TEST_CASE("a saved project's autosave recovery whose preservation copy fails changes nothing") {
     // The same for project.recover {autosave: true}.
     Project p;
@@ -1785,7 +1719,7 @@ TEST_CASE(
     }
     // One note at 1 s, half a second long, on tr_1; the last line torn.
     const std::string header =
-        R"({"schema":"supple.midi-recording/1.0","track":"tr_1","sample_rate":48000,)"
+        R"({"schema":"supple.midi-recording/2.0","punch":{"enabled":false,"start":0,"end":0},"stood":false,"track":"tr_1","sample_rate":48000,)"
         R"("start_sample":48000,"latency":0,"device":true,"routed":false,"shift":0,)"
         R"("loop":[0,0]})"
         "\n";
@@ -1885,7 +1819,7 @@ TEST_CASE("recovery waits on no named pipe in a session a crash left behind") {
 
 namespace {
 std::string journalHeader() {
-    return R"({"schema":"supple.midi-recording/1.0","track":"tr_1","sample_rate":48000,)"
+    return R"({"schema":"supple.midi-recording/2.0","punch":{"enabled":false,"start":0,"end":0},"stood":false,"track":"tr_1","sample_rate":48000,)"
            R"("start_sample":48000,"latency":0,"device":true,"routed":false,"shift":0,)"
            R"("loop":[0,0]})"
            "\n";
@@ -2558,9 +2492,9 @@ TEST_CASE("an unsaved audio journal recovers loops without a sidecar or autosave
     const auto journal = detail::audioJournalPath(wave);
     REQUIRE(writeFileAtomic(
         journal,
-        R"({"schema":"supple.audio-recording/1.0","track":"tr_9","sample_rate":48000,"start_sample":48000,"latency":0,"channels":1,"loop":[48000,48064]})"
+        R"({"schema":"supple.audio-recording/2.0","punch":{"enabled":false,"start":0,"end":0},"stood":false,"track":"tr_9","sample_rate":48000,"start_sample":48000,"latency":0,"channels":1,"loop":[48000,48064]})"
         "\n"
-        "{\"run\":[64,48000]}\n{\"captured\":128,\"frames\":128}\n"));
+        "{\"run\":[64,48000],\"loop\":[48000,48064]}\n{\"captured\":128,\"frames\":128}\n"));
     auto app = u.run("20261114-100000-1");
     auto sessions = app->recoverableSessions();
     REQUIRE(sessions.size() == 1);

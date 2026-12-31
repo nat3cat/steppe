@@ -382,9 +382,7 @@ Result<Empty> envSet(const EnvSetArgs& a, Context& ctx) {
     const model::Session s = app.view();
     auto id = existing<model::Envelope>(s, a.env, "/env");
     if (!id) return std::move(id).error();
-    // A saved step from before this rule still replays: its pass writes nothing.
-    if (a.mode && model::writes(*a.mode) && !app.history().replaying() &&
-        !model::recordable(s, s.envelopes.find(*id)->target))
+    if (a.mode && model::writes(*a.mode) && !model::recordable(s, s.envelopes.find(*id)->target))
         return Error("env.mode",
                      "moves are not recorded into the envelopes of takes and clip take FX", "/mode",
                      "keep mode read and edit its points with env.points.set");

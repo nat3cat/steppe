@@ -623,7 +623,7 @@ TEST_CASE("a MIDI journal's torn or damaged tail is left out") {
     fs::create_directories(dir);
     const std::string header =
         R"({"device":true,"latency":0,"loop":[0,0],"routed":false,"sample_rate":48000,)"
-        R"("schema":"supple.midi-recording/1.0","shift":0,"start_sample":48000,"track":"tr_1"})"
+        R"("schema":"supple.midi-recording/2.0","punch":{"enabled":false,"start":0,"end":0},"stood":false,"shift":0,"start_sample":48000,"track":"tr_1"})"
         "\n";
     const fs::path file = dir / "Keys-1.midi.jsonl";
     bool torn = false;
@@ -659,7 +659,8 @@ TEST_CASE("a MIDI journal holds only what its writer writes: channel messages an
     const fs::path file = dir / "Keys-1.midi.jsonl";
     const std::string huge = std::to_string(std::int64_t(1) << 62);
     auto header = [](std::string_view fields) {
-        return std::string(R"({"schema":"supple.midi-recording/1.0","track":"tr_1",)") +
+        return std::string(
+                   R"({"schema":"supple.midi-recording/2.0","punch":{"enabled":false,"start":0,"end":0},"stood":false,"track":"tr_1",)") +
                std::string(fields) + "}\n";
     };
     const std::string device = header(
@@ -681,8 +682,8 @@ TEST_CASE("a MIDI journal holds only what its writer writes: channel messages an
             {&device, "[10,248,0,0]"},               // system real-time: never captured
             {&device, "[10,240,0,0]"},               // system exclusive: never captured
             {&device, "[" + huge + ",144,60,100]"},  // beyond any timeline
-            {&device, "{\"run\":[" + huge + ",0]}"},
-            {&device, "{\"run\":[0," + huge + "]}"},
+            {&device, "{\"run\":[" + huge + ",0],\"loop\":[0,0]}"},
+            {&device, "{\"run\":[0," + huge + "],\"loop\":[0,0]}"},
             {&device, "{\"captured\":" + huge + "}"},
             {&device, "[10,144,60,100,\"" + route + "\",1]"},  // a routed event, unrouted take
             {&routed, "[10,144,60,100]"},                      // a device event, no device
@@ -1017,17 +1018,21 @@ TEST_CASE("audio crash recovery trusts journal runs and progress instead of flat
     REQUIRE(detail::writeSidecar(wav, {model::Id{model::Kind::Track, 1}, 1000, 48000, {}, 0, 0}));
     fs::path journal = wav;
     journal.replace_extension(".audio.jsonl");
-    REQUIRE(writeFileAtomic(journal,
-                            "{\"schema\":\"supple.audio-recording/"
-                            "1.0\",\"track\":\"tr_1\",\"sample_rate\":48000,\"start_sample\":1000,"
-                            "\"latency\":0,\"channels\":1,\"loop\":[1000,1064]}\n"
-                            "{\"run\":[64,1000]}\n{\"run\":[128,1000]}\n{\"run\":[192,1000]}\n"
-                            "{\"captured\":256,\"frames\":256}\n{\"captured\":320,\"frames\":"));
+    REQUIRE(
+        writeFileAtomic(journal,
+                        "{\"schema\":\"supple.audio-recording/"
+                        "2.0\",\"stood\":false,\"punch\":{\"enabled\":false,\"start\":0,"
+                        "\"end\":0},\"track\":\"tr_1\",\"sample_rate\":48000,\"start_sample\":1000,"
+                        "\"latency\":0,\"channels\":1,\"loop\":[1000,1064]}\n"
+                        "{\"run\":[64,1000],\"loop\":[1000,1064]}\n"
+                        "{\"run\":[128,1000],\"loop\":[1000,1064]}\n"
+                        "{\"run\":[192,1000],\"loop\":[1000,1064]}\n"
+                        "{\"captured\":256,\"frames\":256}\n{\"captured\":320,\"frames\":"));
     auto list = app.recoverable();
     REQUIRE(list.size() == 1);
     CHECK(list[0].seconds == doctest::Approx(256. / 48000));
-    REQUIRE(app.transport().setPunch(
-        {true, 100000. / 48000, 100100. / 48000}));  // legacy metadata has no punch
+    REQUIRE(
+        app.transport().setPunch({true, 100000. / 48000, 100100. / 48000}));  // not the recording's
     auto recovered = requireValue(app.recover({}, std::nullopt));
     REQUIRE(recovered.size() == 1);
     CHECK(recovered.front().takes.size() == 4);
@@ -1113,7 +1118,7 @@ TEST_CASE("audio recording publishes an append-only placement journal on its wri
     REQUIRE(takes.size() == 1);
     const auto journal = root / "take.audio.jsonl";
     auto text = requireValue(readTextFile(journal));
-    CHECK(text.find("supple.audio-recording/1.2") != std::string::npos);
+    CHECK(text.find("supple.audio-recording/2.0") != std::string::npos);
     CHECK(text.find(R"({"run":[64,1000],"loop":[1000,1064]})") != std::string::npos);
     CHECK(text.find("\"frames\":256") != std::string::npos);
 }
@@ -1167,12 +1172,11 @@ TEST_CASE("audio journal placement matches stop for loops seeks and rendered clo
         for (std::size_t i = 0; i < kept.size(); ++i) {
             CHECK(kept[i].fileFrame == takes[0].segments[i].fileFrame);
             CHECK(kept[i].timeline == takes[0].segments[i].timeline);
-            REQUIRE(kept[i].loop);
             CHECK(kept[i].loop == takes[0].segments[i].loop);
         }
     }
     std::vector<RecordedLoop> loops;
-    for (const auto& run : takes[0].segments) loops.push_back(*run.loop);
+    for (const auto& run : takes[0].segments) loops.push_back(run.loop);
     const RecordedLoop none, first{1000, 1064}, second{1064, 1128};
     if (looping)  // the pass on which the loop moved went on into the next one
         CHECK(loops == std::vector{none, first, second, second, second});
@@ -1180,67 +1184,28 @@ TEST_CASE("audio journal placement matches stop for loops seeks and rendered clo
         CHECK(loops == std::vector{none, none});
 }
 
-TEST_CASE("recordings from before the runs named their loops still read, as passes of their one") {
+TEST_CASE("a run of a sidecar that names half a loop is damaged") {
     const fs::path root =
-        fs::temp_directory_path() / ("supple-old-runs-" + std::to_string(test::processId()));
+        fs::temp_directory_path() / ("supple-half-loop-" + std::to_string(test::processId()));
     fs::remove_all(root);
     struct Cleanup {
         fs::path path;
         ~Cleanup() { fs::remove_all(path); }
     } cleanup{root};
     fs::create_directories(root);
-    // Two passes of [1000, 1064), then one from where the loop was moved to: only the first two
-    // can be told apart from a seek.
     const RecordedLoop none, loop{1000, 1064};
-    const std::vector<RecordedLoop> want{none, loop, none};
-    const auto loopsOf = [](const std::vector<RecordedSegment>& runs) {
-        std::vector<RecordedLoop> out;
-        for (const auto& run : runs) out.push_back(run.loop.value_or(RecordedLoop{-1, -1}));
-        return out;
-    };
-    const std::string runs = "{\"run\":[64,1000]}\n{\"run\":[128,2000]}\n";
-    const std::string punch = R"("punch":{"enabled":false,"start":0,"end":0},)";
-    for (const std::string version : {"1.0", "1.1"}) {
-        CAPTURE(version);
-        const std::string common =
-            version + "\"," + (version == "1.1" ? punch : "") +
-            R"("track":"tr_1","sample_rate":48000,"start_sample":1000,"latency":0,"loop":[1000,1064],)";
-        const auto wav = root / "take.wav";
-        REQUIRE(writeFileAtomic(detail::audioJournalPath(wav),
-                                R"({"schema":"supple.audio-recording/)" + common +
-                                    "\"channels\":1}\n" + runs +
-                                    "{\"captured\":256,\"frames\":256}\n"));
-        const auto audio = requireValue(detail::readAudioJournal(wav, root));
-        CHECK(loopsOf(audio.segments) == want);
-        CHECK(audio.loopStart == 1000);
-        const auto midi = root / "take.midi.jsonl";
-        REQUIRE(writeFileAtomic(midi, R"({"schema":"supple.midi-recording/)" + common +
-                                          R"("device":true,"routed":false,"shift":0})"
-                                          "\n" +
-                                          runs + "{\"captured\":256}\n"));
-        const auto placed = detail::placeMidi(requireValue(detail::readMidiJournal(midi, root)));
-        CHECK(loopsOf(placed.segments) == want);
-    }
-    for (const std::string version : {"1.0", "1.1", "1.2"}) {
-        CAPTURE(version);
-        const auto wav = root / "side.wav";
-        REQUIRE(writeFileAtomic(
-            detail::sidecarPath(wav),
-            R"({"schema":"supple.recording/)" + version + "\"," + (version == "1.2" ? punch : "") +
-                R"("frames":192,"track":"tr_1","sample_rate":48000,"start_sample":1000,)"
-                R"("segments":[[0,1000],[64,1000],[128,2000]],"loop":[1000,1064]})"));
-        CHECK(loopsOf(requireValue(detail::readSidecar(wav, root)).segments) == want);
-    }
-    // A run that names no loop, or half of one, isn't what this version writes.
     detail::RecordingInfo info{model::Id{model::Kind::Track, 1}, 0, 48000,
                                {{0, 0, none}, {64, 0, loop}},    0, 0};
     REQUIRE(detail::writeSidecar(root / "side.wav", info));
     const auto text = requireValue(readTextFile(detail::sidecarPath(root / "side.wav")));
-    CHECK(text.find("supple.recording/1.3") != std::string::npos);
     auto damaged = *json::parse(text);
-    damaged["segments"] = *json::parse("[[0,0,0,0],[64,0,1064,1000]]");
-    REQUIRE(writeFileAtomic(detail::sidecarPath(root / "side.wav"), json::writeCanonical(damaged)));
-    CHECK(requireError(detail::readSidecar(root / "side.wav", root)).path == "/segments/1");
+    for (const char* second : {"[64,0,1064,1000]", "[64,0]"}) {
+        CAPTURE(second);
+        damaged["segments"] = *json::parse(std::string("[[0,0,0,0],") + second + "]");
+        REQUIRE(
+            writeFileAtomic(detail::sidecarPath(root / "side.wav"), json::writeCanonical(damaged)));
+        CHECK(requireError(detail::readSidecar(root / "side.wav", root)).path == "/segments/1");
+    }
 }
 
 TEST_CASE("an audio journal creation failure wakes the model and isolates the failed target") {
@@ -1374,7 +1339,7 @@ TEST_CASE("audio journal validation bounds clocks and stops at a malformed progr
     const auto wav = root / "take.wav";
     const auto journal = detail::audioJournalPath(wav);
     const std::string header =
-        R"({"schema":"supple.audio-recording/1.0","track":"tr_1","sample_rate":48000,"start_sample":1000,"latency":8,"channels":2,"loop":[0,0]})"
+        R"({"schema":"supple.audio-recording/2.0","punch":{"enabled":false,"start":0,"end":0},"stood":false,"track":"tr_1","sample_rate":48000,"start_sample":1000,"latency":8,"channels":2,"loop":[0,0]})"
         "\n";
     const std::string prefix = header + "{\"captured\":64,\"frames\":64}\n";
     for (const std::string bad :
@@ -1534,8 +1499,8 @@ TEST_CASE("mixed recovered punches survive one undo step and record commit repla
         REQUIRE(writer.close());
         const auto header = *json::parse(
             i == 0
-                ? R"({"schema":"supple.audio-recording/1.1","track":"tr_1","sample_rate":48000,"start_sample":0,"latency":0,"channels":1,"loop":[0,0],"punch":{"enabled":true,"start":128,"end":384}})"
-                : R"({"schema":"supple.audio-recording/1.1","track":"tr_1","sample_rate":48000,"start_sample":0,"latency":0,"channels":1,"loop":[0,0],"punch":{"enabled":true,"start":64,"end":256}})");
+                ? R"({"schema":"supple.audio-recording/2.0","stood":false,"track":"tr_1","sample_rate":48000,"start_sample":0,"latency":0,"channels":1,"loop":[0,0],"punch":{"enabled":true,"start":128,"end":384}})"
+                : R"({"schema":"supple.audio-recording/2.0","stood":false,"track":"tr_1","sample_rate":48000,"start_sample":0,"latency":0,"channels":1,"loop":[0,0],"punch":{"enabled":true,"start":64,"end":256}})");
         REQUIRE(
             writeFileAtomic(detail::audioJournalPath(wave),
                             json::writeCompact(header) + "\n{\"captured\":512,\"frames\":512}\n"));
@@ -1584,7 +1549,7 @@ TEST_CASE(
     } cleanup{root};
     const auto wave = root / "take.wav";
     auto header = *json::parse(
-        R"({"schema":"supple.audio-recording/1.1","track":"tr_1","sample_rate":48000,"start_sample":0,"latency":0,"channels":1,"loop":[0,0],"punch":{"enabled":true,"start":64,"end":192}})");
+        R"({"schema":"supple.audio-recording/2.0","stood":false,"track":"tr_1","sample_rate":48000,"start_sample":0,"latency":0,"channels":1,"loop":[0,0],"punch":{"enabled":true,"start":64,"end":192}})");
     const auto validPunch = *json::parse(R"({"enabled":true,"start":128,"end":224})");
     const std::vector<std::string> badPunches = {
         "null",
@@ -1597,7 +1562,7 @@ TEST_CASE(
         auto h = header;
         auto journal = detail::audioJournalPath(wave);
         if (midi) {
-            h["schema"] = "supple.midi-recording/1.1";
+            h["schema"] = "supple.midi-recording/2.0";
             h["device"] = true;
             h["routed"] = false;
             h["shift"] = 0;
@@ -1611,7 +1576,7 @@ TEST_CASE(
             }
             auto info = detail::readAudioJournal(wave, root, torn);
             if (!info) return info.error();
-            return *info->punch;
+            return info->punch;
         };
         const auto good = json::writeCompact(h) + "\n{\"captured\":256,\"frames\":256,\"punch\":" +
                           json::writeCompact(validPunch) + "}\n";
@@ -1648,7 +1613,7 @@ TEST_CASE(
     REQUIRE(detail::writeSidecar(wave, info));
     const auto text = requireValue(readTextFile(detail::sidecarPath(wave)));
     const auto side = *json::parse(text);
-    CHECK(side.find("schema")->asString() == "supple.recording/1.2");
+    CHECK(side.find("schema")->asString() == "supple.recording/2.0");
     for (const auto& bad : badPunches) {
         auto damaged = side;
         damaged["punch"] = *json::parse(bad);

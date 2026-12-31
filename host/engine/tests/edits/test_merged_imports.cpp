@@ -18,17 +18,7 @@ using namespace warp_test;
 namespace {
 
 enum class Now { Same, Others, Gone };
-enum class History { Kept, Read, ReadOfNames };  // from a file that has only the files' names
-
-// For age(): takes out of the history what an older build did not record of the files.
-void withoutFiles(json::Value& value) {
-    if (value.isArray())
-        for (json::Value& one : value.asArray()) withoutFiles(one);
-    if (!value.isObject()) return;
-    for (const char* recorded : {"media", "midi_data"})
-        if (value.find("command")) value["args"].asObject().erase(recorded);
-    for (auto& entry : value.asObject()) withoutFiles(entry.value);
-}
+enum class History { Kept, Read };
 
 struct Imports : Branched {
     std::filesystem::path in = root / "in";
@@ -92,10 +82,7 @@ struct Imports : Branched {
             run("branch.switch", R"({"name":"main"})");
             run("track.set", R"({"track":"tr_1","name":"Main went on"})");
         } else {
-            age([&](json::Value& song) {
-                thisBuild(song);
-                if (history == History::ReadOfNames) withoutFiles(song);
-            });
+            goOn();
         }
     }
     void onMain(const std::function<void()>& edit) {
@@ -129,7 +116,7 @@ struct Imports : Branched {
 TEST_CASE("a merge brings the files that a branch imported, whatever lies there by now") {
     for (const Now now : {Now::Same, Now::Others, Now::Gone})
         for (const bool copies : {true, false})
-            for (const History history : {History::Kept, History::Read, History::ReadOfNames}) {
+            for (const History history : {History::Kept, History::Read}) {
                 CAPTURE(int(now));
                 CAPTURE(copies);
                 CAPTURE(int(history));
@@ -153,7 +140,7 @@ TEST_CASE("a merge brings the files that a branch imported, whatever lies there 
 
 TEST_CASE("a merge brings a file that main has imported too, once") {
     for (const Now now : {Now::Same, Now::Gone})
-        for (const History history : {History::Kept, History::Read, History::ReadOfNames}) {
+        for (const History history : {History::Kept, History::Read}) {
             CAPTURE(int(now));
             CAPTURE(int(history));
             Imports h;
@@ -233,8 +220,7 @@ TEST_CASE("a file that both branches imported stays one, whichever is merged nex
 
 TEST_CASE("notes that a batch imported and changed are merged as they became") {
     for (const Now now : {Now::Same, Now::Others, Now::Gone})
-        for (const History history : {History::Kept, History::Read, History::ReadOfNames}) {
-            if (now != Now::Same && history == History::ReadOfNames) continue;  // can't be known
+        for (const History history : {History::Kept, History::Read}) {
             CAPTURE(int(now));
             CAPTURE(int(history));
             Imports h;

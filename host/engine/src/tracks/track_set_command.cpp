@@ -464,7 +464,7 @@ void registerTrackSetCommand(cmd::Registry& registry) {
         "its own items) as an item on the master; lane_mute silences a master's items. "
         "chain_midi: bus (every plug-in with a note input hears the chain's MIDI, a "
         "note-output plug-in feeds those after it and the post-FX sends) or instrument "
-        "(only the first such plug-in hears the track's MIDI, as before 2.10). A level, pan or "
+        "(only the first such plug-in hears the track's MIDI). A level, pan or "
         "mute whose envelope has one point moves that point. One that a drawn envelope plays is "
         "kept but not heard, and a warning (automation.overrides) names the envelope.";
     c.tags = {"track", "mixer"};
@@ -594,7 +594,7 @@ void registerTrackSetCommand(cmd::Registry& registry) {
          "song"},
         {"Hear the live mix without the print", j(R"({"track": "tr_0", "lane_mute": true})"),
          j("{}"), "song"},
-        {"Only the instrument hears the track's MIDI, as before 2.10",
+        {"Only the instrument hears the track's MIDI",
          j(R"({"track": "tr_1", "chain_midi": "instrument"})"), j("{}"), "song"}};
     c.errors = {{"track.record_input", "choose one input: audio, MIDI or rack",
                  "provide one non-null input field; it replaces the previous input"}};

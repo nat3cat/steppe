@@ -89,8 +89,7 @@ struct Project {
     int ppq = 960;
     Timebase timebase = Timebase::Beats;
     std::string mediaDir = "media";
-    // Project-wide console stages; file fields console_encode and
-    // console_decode, with the legacy console9 bool derived from them.
+    // Project-wide console stages.
     ConsoleAlgorithm consoleEncode = ConsoleAlgorithm::Console9;
     ConsoleAlgorithm consoleDecode = ConsoleAlgorithm::Console9;
     PanLaw panLaw;  // channels' and busses' default
@@ -104,8 +103,7 @@ struct Project {
     json::Value render = json::Value::object();           // render.* defaults and matrix
     LaunchQuantize launchQuantize = LaunchQuantize::Bar;  // clips' default
     bool operator==(const Project&) const = default;
-    // The legacy console9 switch: both stages Console 9 when on, both linear
-    // (None) when off.
+    // Both stages Console 9 when on, both linear (None) when off.
     void setConsole9(bool on) {
         consoleEncode = consoleDecode = on ? ConsoleAlgorithm::Console9 : ConsoleAlgorithm::None;
     }
@@ -143,7 +141,7 @@ struct ParentSend {
 
 struct RecordSettings {
     bool armed = false;
-    std::optional<Id> input;  // audio input, or a legacy MIDI-only input
+    std::optional<Id> input;  // audio input, or that of a MIDI-only channel
     Monitor monitor = Monitor::Off;
     RecordMode mode = RecordMode::Input;
     std::optional<Id> midiInput;  // sole MIDI input; input may alias this route
@@ -215,7 +213,7 @@ struct ControlLearn : ControlBinding {
 
 // What a track's FX chain does with its MIDI. bus: the chain is a MIDI bus
 // (every plug-in with a note input hears it, note-output plug-ins feed it);
-// instrument: as before 2.10, only the first plug-in with a note input hears
+// instrument: only the first plug-in with a note input hears
 // the track's MIDI and plug-ins' note output goes nowhere.
 enum class ChainMidi : std::uint8_t { Bus, Instrument };
 
@@ -361,11 +359,11 @@ struct ContextPoint {
 
 // What a MIDI take's or clip's notes sound as: as written, by the key, or by the chords. A
 // clip's `follow` is how it plays when launched and the default when it is laid; a take's
-// `follow` is how its own notes sound (schema 2.21, "Take context and follow").
+// `follow` is how its own notes sound ("Take context and follow").
 enum class ClipFollow : std::uint8_t { None, Key, Chords };
 
 // The code a take's audio or MIDI, or an automation item's points, were rendered from
-// (schema 2.25): provenance only. Nothing in the model or in playback runs it: the take's
+//: provenance only. Nothing in the model or in playback runs it: the take's
 // source or the item's points are what play, and they may since have been edited, so
 // `outputHash` need not match them.
 struct MusicControl {
@@ -467,12 +465,12 @@ struct Take {
     std::vector<StretchMarker> stretchMarkers;
     std::optional<Transients> transients;
     std::vector<Id> warpPeers;
-    // What it was warped with, but for the files of its own recording (schema 2.33): they have
+    // What it was warped with, but for the files of its own recording: they have
     // their say in how it sounds also when no take plays them any more.
     std::vector<StretchedFile> warpedWith;
     std::vector<TakeMarker> takeMarkers;
     std::vector<Id> chain;
-    // A MIDI take's key and chords and how its notes follow them (schema 2.21). `context` is
+    // A MIDI take's key and chords and how its notes follow them. `context` is
     // in context beats, which run with the source: a note's context beat is `contextPhase`
     // plus its unwrapped source beat, modulo `contextPeriod` when there is one. Only an
     // item's MIDI take holds any of the four; a clip's takes and audio takes hold none
@@ -511,28 +509,25 @@ struct PrintedAudio {
 
 struct MediaSource {
     std::string path;    // relative to the project's media_dir when inside it
-    std::string hash;    // "sha256:<hex>" of the file bytes; empty in older projects
+    std::string hash;    // "sha256:<hex>" of the file bytes; empty until it is known
     std::string format;  // "wav", "aiff", "flac", "mp3", "vorbis"
     double sampleRate = 0.0;
     int channels = 0;
     std::int64_t frames = 0;
-    // The same in files that were recorded together (schema 2.32): a frame of one was
+    // The same in files that were recorded together: a frame of one was
     // heard at the same moment as that of another, so they are stretched together
-    // (stretched_together.h). Empty for a file that is a recording of its own, or
-    // kRecordingUnknown. recordings.h names them.
+    // (stretched_together.h). Empty for a file that is a recording of its own.
+    // recordings.h names them.
     std::string recording = {};
-    // What it is a print of (schema 2.35), by where it begins: the items beside an item that plays
+    // What it is a print of, by where it begins: the items beside an item that plays
     // it go on into that, as they went on into what was printed (docs/specs/playrate.md#stretch).
     std::vector<PrintedAudio> prints = {};
 };
-// Of a file of an older project, whose takes with stretch markers sound as they did there
-// only if each is stretched from where its item begins (migration.cpp).
-inline constexpr std::string_view kRecordingUnknown = "unknown";
 
 struct MidiSource {
     midi::Sequence sequence;
     bool pooled = false;
-    // The code's own notes when `sequence` has since been edited by hand (schema 2.25): the
+    // The code's own notes when `sequence` has since been edited by hand: the
     // base for carrying those edits across a new performance. Provenance only: never played,
     // not part of a recipe's `outputHash`, and the model does not match it to any owner.
     std::optional<midi::Sequence> musicBase = std::nullopt;
@@ -590,7 +585,7 @@ struct FxInstance {
     std::optional<std::string> state;  // "sha256:<hex>" into Session::blobs
     std::map<std::uint32_t, double> params;
     // Those of `params` that `state` has at another value, because an envelope or modulation held
-    // them there as it was read. A plug-in that loads the state is given them too (2.33).
+    // them there as it was read. A plug-in that loads the state is given them too.
     std::set<std::uint32_t> displaced;
     std::vector<ParamLearn> learn;  // MIDI learn, one per parameter
     bool operator==(const FxInstance&) const = default;
@@ -737,8 +732,7 @@ struct RackModule {
     bool bypass = false;
     std::optional<Id> source;  // Notes: unset uses the home track
     bool sourceOff = false;    // Notes: source "none", device and incoming sends still play
-    // Notes: hears the MIDI sends into its source track. Files older than 2.10
-    // load with false where such a send exists.
+    // Notes: hears the MIDI sends into its source track.
     bool sourceSends = true;
     // Notes: a live MIDI input it always plays, matched as a MIDI route's
     // device (a case-insensitive substring; "": any device).
@@ -820,7 +814,7 @@ struct Clip {
     std::string name, color;
     bool mute = false;
     double gainDb = 0.0;
-    // Audio clips only (schema 2.22): an item's fades, shaping each pass of
+    // Audio clips only: an item's fades, shaping each pass of
     // the period, in seconds of played time.
     Fade fadeIn, fadeOut;
     // The key and chords the clip was written against: the context track's

@@ -215,8 +215,9 @@ TEST_CASE("a region without a section member is a section") {
     CHECK(s.regions.find({Kind::Region, 1})->section);
 }
 
-// A file that went through an older build comes back with the points and without the counter; one
-// from a later build may hold things this build does not read. None of it fails the open.
+// A file that went through a program without a context track comes back with the points and without
+// the counter; one from a later build may hold things this build does not read. None of it fails
+// the open.
 TEST_CASE("a hand-edited context section opens: derived counter, repaired duplicates, data kept") {
     auto base = [] {
         const Session s = withPoints({key(0, "C", "major"), chord(0, "C"), chord(4, "G")});
@@ -323,7 +324,7 @@ std::uint64_t addPoint(VersionStore& vs, ContextPoint p) {
 }  // namespace
 
 // Saved branches carry the high-water mark of the ids their lineage allocated, so a
-// merge never meets two different objects under one id. A file an older build
+// merge never meets two different objects under one id. A file that a program without it
 // rewrote has no cx counter anywhere; the mark is then rebuilt from the versions the
 // branch can still reach, including an undone one waiting in redo.
 TEST_CASE("a saved branch without the cx counter is not handed an id its lineage holds") {
@@ -336,7 +337,7 @@ TEST_CASE("a saved branch without the cx counter is not handed an id its lineage
     json::Value doc = projectFileToJson(vs, true);
     REQUIRE(doc.find("branches"));
     stripCounters(doc);
-    {  // the older build wrote the file, so main's hash is of the document as it left it
+    {  // that program wrote the file, so main's hash is of the document as it left it
         json::Value branches = *doc.find("branches");
         doc.asObject().erase("branches");
         branches["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(doc));

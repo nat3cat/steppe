@@ -59,10 +59,7 @@ struct Rig {
 }  // namespace
 
 TEST_CASE_FIXTURE(Rig, "a first save leaves out what a job has not finished") {
-    // A job writes on in the first; the others are what a crash of an earlier version left.
-    for (const char* pending : {".pending/7-1/1", ".freeze-pending/a.wav", ".mix-pending/7-2/b.wav",
-                                ".consolidate-pending/7-3/c.wav"})
-        write(std::string("media/") + pending, "unfinished");
+    write("media/.pending/7-1/1", "unfinished");  // where a job writes on
     REQUIRE(save());
     CHECK(text(project / "media/loop.wav") == "two");
     CHECK(copies() == 2);

@@ -168,7 +168,7 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
     auto patch = Value::object();
     if (live.instrument.material) {
         const auto* saved = materialLocation(original.patch);
-        // Keep a legacy spelling when the player and recording are unchanged.
+        // Keep the spelling when the player and recording are unchanged.
         // Recorded revisions guard the exact model patch across branch replay.
         const bool same =
             saved && saved->isString() && before.plugin.id == live.instrument.id &&

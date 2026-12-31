@@ -3,7 +3,7 @@
 // The project's render settings, `project.render` (ADR-0055): every member optional, so a project,
 // the user's default and a render command's arguments can each give some of them. The engine
 // resolves them per top-level member (render.md). Stored in the project as the canonical JSON of
-// `Settings`; files before schema 2.3 are migrated by the schema's decoder (migrateLegacy).
+// `Settings`.
 #pragma once
 
 #include <cstdint>
@@ -144,10 +144,6 @@ schema::Schema<Stems> stemsSchema();
 schema::Schema<Format> formatSchema();  // wav | aiff | flac | mp3 | vorbis
 std::string_view formatName(Format format);
 std::string_view extension(Format format);  // ".wav", ".aif", ".flac", ".mp3", ".ogg"
-// Rewrites the members before schema 2.3 in place (format, bit_depth,
-// secondary, tail_ms, normalize as a string, normalize.limit_true_peak_db);
-// a value of the wrong type is a schema.type error at its path.
-Status migrateLegacy(json::Value& render, const std::string& path = "");
 // The canonical JSON of the settings (members absent when unset).
 json::Value toJson(const Settings& settings);
 

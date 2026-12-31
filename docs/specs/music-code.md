@@ -316,8 +316,8 @@ matching `voice.lua` an instrument plays but cannot be edited. A script edited b
 
 A project names a sampler's recording by content, `sample:<script digest>:<recording digest>`, and never by path.
 The engine finds the file in this studio's library, or else in a script folder of the open project, when it applies the
-patch, and hands both in-process and bridged players the same absolute path. A path in an older project is recognised by its folder and file name. A path from
-another studio is never opened. An ordinary file that the user picked for a parameter keeps its path.
+patch, and hands both in-process and bridged players the same absolute path. The path of a recording in a library is
+recognised by its folder and file name. A path from another studio is never opened. An ordinary file that the user picked for a parameter keeps its path.
 
 - A link in place of the script's folder or the recording, a file that is too large and one with another digest are
   refused.

@@ -28,14 +28,14 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// A project of one channel, in the shape its files had before pan laws.
-constexpr const char* kLouder = R"({"schema":"supple.project/2.8",
-    "project":{"name":"Mix","masters":["tr_0"],"next_ids":{"tp":2,"ts":2,"tr":2}},
+// A project of one channel by a newer version, with a setting that this one doesn't know.
+constexpr const char* kNewer = R"({"schema":"supple.project/3.999",
+    "project":{"name":"Mix","glow":1,"masters":["tr_0"],"next_ids":{"tp":2,"ts":2,"tr":2}},
     "tempo":{"points":{"tp_1":{"beat":0,"bpm":120}},
              "meters":{"ts_1":{"bar":1,"numerator":4,"denominator":4}}},
     "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
               "tr_1":{"name":"Kick","type":"channel","parent":"tr_0"}}})";
-constexpr const char* kLouderText = "every strip on the way to the master now passes about 3.5 dB";
+constexpr const char* kNewerText = "unknown to this version";
 
 std::string text(ui::Root& root) {
     root.frame(false);
@@ -120,15 +120,15 @@ TEST_CASE("opening a project whose branches are damaged says that only main is t
     CHECK(shown.find("Song.json.pre-branches.bak") != std::string::npos);
 }
 
-TEST_CASE("a project that sounds louder than it did says so, wherever it is opened") {
+TEST_CASE("a project that lost something says so, wherever it is opened") {
     Fixture f;
     if (!f.a.ok) return;
-    CHECK(f.open(kLouder).find(kLouderText) != std::string::npos);
+    CHECK(f.open(kNewer).find(kNewerText) != std::string::npos);
 
     SUBCASE("a template of it") {
-        const fs::path folder = f.a.app->options().projectTemplateDir / "Old mix";
+        const fs::path folder = f.a.app->options().projectTemplateDir / "New mix";
         fs::create_directories(folder);
-        REQUIRE(writeFileAtomic(folder / "project.json", std::string(kLouder)));
+        REQUIRE(writeFileAtomic(folder / "project.json", std::string(kNewer)));
         f.a.root->closePopups();
         REQUIRE(f.a.actions->run("ui.file.template.load"));
         f.a.root->frame(false);
@@ -138,7 +138,7 @@ TEST_CASE("a project that sounds louder than it did says so, wherever it is open
         f.a.key("Down");
         f.a.key("Return");
         CHECK(f.a.app->projectPath().empty());
-        CHECK(text(*f.a.root).find(kLouderText) != std::string::npos);
+        CHECK(text(*f.a.root).find(kNewerText) != std::string::npos);
     }
 }
 
@@ -157,10 +157,10 @@ TEST_CASE("a project given to the program says what opening it changed") {
         return gui::Application::create(std::move(options));
     };
     {
-        auto app = started(kLouder);
+        auto app = started(kNewer);
         if (!gui::test::offscreenStarted(app)) return;
         (*app)->sayOpened();
-        CHECK(text((*app)->root).find(kLouderText) != std::string::npos);
+        CHECK(text((*app)->root).find(kNewerText) != std::string::npos);
         (*app)->root.closePopups();
         (*app)->sayOpened();  // once
         CHECK(text((*app)->root) == "");

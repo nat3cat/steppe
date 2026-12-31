@@ -204,14 +204,10 @@ Status EditHistory::unrecorded(std::string_view what) const {
 
 namespace {
 // Whether a command of a branch's step failed for something that says nothing against the step:
-// it needs a module type or a plug-in that is not installed, which the branch has all the same, or
-// an older build did what is refused by now.
-bool failsOnlyHere(const model::RecordedTxn& step, std::string_view code) {
-    if (code == "rack.unknown_type" || code == "plugin.unknown" || code == "fx.unknown_plugin" ||
-        code == "chain.plugin_missing")
-        return true;
-    // Before 2.30 a send kept channels that its new destination does not have.
-    return code == "route.channels" && !model::racksAsNow(step.minor);
+// it needs a module type or a plug-in that is not installed, which the branch has all the same.
+bool failsOnlyHere(std::string_view code) {
+    return code == "rack.unknown_type" || code == "plugin.unknown" || code == "fx.unknown_plugin" ||
+           code == "chain.plugin_missing";
 }
 }  // namespace
 
@@ -231,7 +227,6 @@ Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
         }
     } aside{*this, std::exchange(open_, nullptr), std::exchange(replaying_, &recorded)};
     open_.reset(new Open{.txn = model::EditTxn(base, version)});
-    if (!model::warpsAsNow(recorded.minor)) open_->txn.copiesStandAlone();
     const auto run = [&]() -> Result<model::Replayed> {
         for (std::size_t k = 0; k < recorded.size; ++k) {
             const auto resolved = recorded.at(k, open_->txn.created());
@@ -250,7 +245,7 @@ Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
             if (!done) {
                 Error e = std::move(done).error();
                 e.message = step.command + ": " + e.message;
-                if (merged() && failsOnlyHere(recorded, e.code)) e.code = model::kTakeResult;
+                if (merged() && failsOnlyHere(e.code)) e.code = model::kTakeResult;
                 return e;
             }
         }

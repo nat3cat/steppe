@@ -124,7 +124,7 @@ Status repairSession(Session& s, std::vector<schema::Warning>* warnings) {
     for (const auto& e : s.items)
         if (e.value->group && e.value->group->kind == Kind::Group) {
             if (e.value->group->n == UINT32_MAX)
-                return Error("project.id", "legacy group id exhausted",
+                return Error("project.id", "no group ids are left",
                              "/items/" + e.id.str() + "/group", "use a smaller group token");
             s.next[Kind::Group] = std::max(s.next[Kind::Group], e.value->group->n + 1);
         }

@@ -156,20 +156,6 @@ TEST_CASE("track wheel gestures resize mixed rows additively, anchor and can be 
     CHECK(layout.heightOf(*layout.indexOf(track)) == 184);
 }
 
-TEST_CASE("retired TCP wheel zoom settings load with current defaults") {
-    const auto doc = requireValue(json::parse(R"({"schema":"supple.mouse/1.0","contexts":{
-        "tcp.wheel":{"ctrl":"zoom_height","ctrl+shift":"zoom_height","alt":"resize_all"},
-        "item.drag":{"alt":"copy"}}})"));
-    const auto loaded = *gui::test::reloaded<views::MouseMap>(doc);
-    CHECK(loaded.behaviour("tcp.wheel", ui::kCtrl) == "resize_all");
-    CHECK(loaded.behaviour("tcp.wheel", ui::kCtrl | ui::kShift) == "scroll");
-    CHECK(loaded.behaviour("tcp.wheel", ui::kAlt) == "resize_all");
-    CHECK(loaded.behaviour("item.drag", ui::kAlt) == "copy");
-    CHECK_FALSE(loaded.toJson()["contexts"]["tcp.wheel"].find("ctrl+shift"));
-    auto edited = loaded;
-    CHECK_FALSE(edited.set("tcp.wheel", ui::kShift, "zoom_height"));
-}
-
 TEST_CASE("an old arrange sidecar clamps tiny heights and keeps the TCP top line visible") {
     Gl& g = gl();
     REQUIRE(g.ok);

@@ -35,7 +35,7 @@ TEST_CASE("a preset is saved, listed, replaced and removed by name") {
     CHECK(requireError(f.store.remove("Tone")).code == "unknown");
 }
 
-TEST_CASE("a new preset's name works on every platform; an older one still loads") {
+TEST_CASE("a new preset's name works on every platform; another one still loads") {
     Folder f;
     for (const char* name : {"", ".", "..", "a/b", "a\\b", "a\nb"}) {
         CAPTURE(name);

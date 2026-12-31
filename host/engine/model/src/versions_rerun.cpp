@@ -3,9 +3,6 @@
 #include "versions_rerun.h"
 
 #include "replayed_chains.h"
-#include "replayed_places.h"
-#include "replayed_values.h"
-#include "replayed_warps.h"
 #include "step_result.h"
 #include "version_objects.h"
 
@@ -16,8 +13,7 @@
 
 namespace supple::model {
 
-RecordedTxn::RecordedTxn(std::vector<Invocation> invocations)
-    : size(invocations.size()), minor(size ? invocations.front().minor : std::nullopt) {
+RecordedTxn::RecordedTxn(std::vector<Invocation> invocations) : size(invocations.size()) {
     at = [all = std::move(invocations)](std::size_t k, const Created&) {
         return Result<Invocation>(all.at(k));
     };
@@ -55,11 +51,6 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
         if (schema) i.args = remapIds(i.args, *schema, remap);
         return i;
     };
-    std::optional<int> oldest;
-    for (const Invocation& i : recorded)
-        if (i.minor && (!oldest || *i.minor < *oldest)) oldest = i.minor;
-    const bool older = !valuesAsNow(oldest);
-    const bool idle = older && editedNothing(before, v);
     // The commands before the k-th that are not run stay in the record: they say which edits the
     // step stands for.
     const auto passOver = [&](std::size_t k) {
@@ -97,7 +88,7 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
     std::size_t open = 0;
     for (std::size_t k = 0; k < recorded.size(); ++k) open += runs(k);
     bool taken = false;
-    for (std::size_t first = 0, last = 0; !idle && first < recorded.size(); first = last) {
+    for (std::size_t first = 0, last = 0; first < recorded.size(); first = last) {
         std::vector<std::size_t> calls;
         for (last = first; last == first || (last < recorded.size() && recorded[last].joined);
              ++last) {
@@ -107,7 +98,6 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
         if (calls.empty()) continue;
         RecordedTxn txn;
         txn.size = calls.size();
-        txn.minor = recorded[first].minor;
         txn.from = &before;
         txn.to = v.session.get();
         txn.home = less.asked && less.asked->home;
@@ -159,7 +149,7 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
         if (!whole) return std::move(whole).error();
         result = std::move(*whole);
         invocations.clear();
-    } else if (!idle) {
+    } else {
         SUPPLE_TRY(called.finish(result.session));
         result.created = called.created();
     }
@@ -168,12 +158,6 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
         auto same = EditTxn(state, id).commit();
         if (!same) return std::move(same).error();
         result.session = std::move(*same);
-    }
-    if (older && !taken) {
-        const ReplayedStep at{before, *v.session, state, remap, oldest};
-        SUPPLE_TRY(keepWarps(at, result));
-        SUPPLE_TRY(keepValues(at, result));
-        SUPPLE_TRY(keepPlaces(at, result));
     }
     Rerun out;
     out.taken = taken;
@@ -369,7 +353,7 @@ VersionStore::Left VersionStore::leftOut(const Version& v, const Run& run) const
         return same({*v.session, v.changes}, done, made->mergeRemap);
     };
     if (idle(maybe)) return leaving(maybe);
-    // An older build's commands may have done something else, and what they used may be gone.
+    // The commands may come to something else by now: what they used may be gone.
     if (!idle({})) {
         none.sure = false;
         if (!(now = without({})) || idle(maybe)) return now ? leaving(maybe) : none;
@@ -407,8 +391,8 @@ const std::vector<MadeObject>* VersionStore::madeThere(const Version& v, const R
     if (fresh) {
         const auto undo = run.attempt ? run.attempt() : std::function<void()>();
         std::optional<std::vector<MadeObject>> made;
-        // On the same state a command does the same by itself, unless an older build did otherwise
-        // or a merge made it do as on another branch.
+        // On the same state a command does the same by itself, unless a merge made it do as on
+        // another branch.
         for (Left::Asked asked : {Left::Asked{.home = true}, {}, {.next = true}}) {
             Left whole;
             whole.asked = &asked;

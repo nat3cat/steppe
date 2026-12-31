@@ -129,9 +129,6 @@ notes come back to it, it joins as above.
 
 `host/engine/tests/playback/test_instrument_joins.cpp` compares it with the render.
 
-Before 2.33 an item played only the controllers that lie in it. Opening such a file names the items that begin with a
-controller or a pressure on a held key that their track didn't have there, or let go of one that stayed (`warnItemEdges`).
-
 ## Sends
 
 A send goes from a track or a rack's Note Out to a track, a rack's Notes module or a device. It taps the stream before or

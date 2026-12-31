@@ -167,7 +167,7 @@ RigSpec varied() {
 TEST_CASE("take context: a plain take writes none of the four members") {
     const Rig r = rig({});
     const std::string bytes = serializeProject(r.s);
-    CHECK(bytes.find("\"supple.project/2.35\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/3.0\"") != std::string::npos);
     CHECK(bytes.find("context_period") == std::string::npos);
     CHECK(bytes.find("context_phase") == std::string::npos);
     CHECK(bytes.find("\"follow\"") == std::string::npos);
@@ -196,22 +196,6 @@ TEST_CASE("take context: the four members save, reopen and serialize the same") 
     CHECK(now.contextPhase == 1.5);
     CHECK(now.follow == ClipFollow::Key);
     CHECK(serializeProject(again) == bytes);
-}
-
-TEST_CASE("take context: a 2.20 file opens unchanged") {
-    const Rig r = rig({});
-    std::string bytes = serializeProject(r.s);
-    const auto at = bytes.find("supple.project/2.35");
-    REQUIRE(at != std::string::npos);
-    bytes.replace(at, 19, "supple.project/2.20");
-    std::vector<schema::Warning> warnings;
-    auto old = requireValue(parseProject(bytes, &warnings));
-    CHECK(warnings.empty());
-    const Take& take = *old.takes.find(r.take);
-    CHECK(take.context.empty());
-    CHECK_FALSE(take.contextPeriod);
-    CHECK(take.contextPhase == 0);
-    CHECK(take.follow == ClipFollow::None);
 }
 
 namespace {

@@ -104,12 +104,11 @@ as any edit does while playing.
 | file | holds | schema |
 | --- | --- | --- |
 | `<name>.wav` | float samples; header rewritten every 5 s | WAV, or RF64 above 4 GiB |
-| `<name>.rec.json` | track with the branch and version that call it so, start, where it began in the song, rate, runs, loop, anchors, punch, trusted frames | `supple.recording/1.3` |
-| `<name>.audio.jsonl` | the audio take's journal | `supple.audio-recording/1.2` |
-| `<name>.midi.jsonl` | the MIDI take's journal, and all of it there is until the project is saved | `supple.midi-recording/1.2` |
+| `<name>.rec.json` | track with the branch and version that call it so, start, where it began in the song, rate, runs, loop, anchors, punch, trusted frames | `supple.recording/2.0` |
+| `<name>.audio.jsonl` | the audio take's journal | `supple.audio-recording/2.0` |
+| `<name>.midi.jsonl` | the MIDI take's journal, and all of it there is until the project is saved | `supple.midi-recording/2.0` |
 
-Older versions of all four are read. Without a punch in them it counts as off. Where the runs don't name their loops, one
-that begins where the header's loop does is a pass of it, and any other is a run of its own.
+Only these versions are read. Every run names its loop, and one that has none names `[0, 0]`.
 
 **The WAV reserves room to grow.** Its header has an unused 28-byte chunk where RF64 keeps its 64-bit sizes. Past the
 limit of a RIFF header the file becomes RF64 in place, with the sizes written before the marker. A crash between the two

@@ -261,7 +261,6 @@ ReplacedItems TransportControl::replacedItems(const model::Session& s) {
     replacedStacks_ = client_.stacksTakes();
     if (!replacedStacks_) return out;
     if (runs.empty()) runs.push_back({0, frames(engine_->transport().seconds)});
-    for (RecordedSegment& run : runs) run.loop = run.loop.value_or(RecordedLoop{});
     // It may stop at any time, or go on to the end of the loop and round it.
     const RecordedLoop loop =
         loop_.enabled ? RecordedLoop{frames(loop_.start), frames(loop_.end)} : RecordedLoop{};

@@ -964,7 +964,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
             pushSpan(marked(t, model::sourceSeconds(s, t), *from));
             if (!it->loop) key.push_back(audioEnds(s, t, span.startSec, rate));
         }
-        if (md->recording != model::kRecordingUnknown && model::activeWarp(t)) pushSpan(t);
+        if (model::activeWarp(t)) pushSpan(t);
         addFiles(key, t);
     }
     for (const auto& meeting : spliced.stretchedMeetings()) {
@@ -2500,47 +2500,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             addRun(id, loop);
             continue;
         }
-        if (!warped) {
-            add(id, *t, *md);
-            continue;
-        }
-        // Its recording is not known (model::kRecordingUnknown).
-        const auto span = model::itemSpan(s, *it);
-        Bundle bundle;
-        bundle.duration = span.endSec - span.startSec;
-        // Clip boundaries are rounded separately on the project timeline. Their
-        // difference can be ceil(duration), so retain that last source frame.
-        bundle.frames = std::ceil(bundle.duration * rate);
-        bundle.loop = loop;
-        const auto peers = t->warpPeers.empty() ? std::vector<model::Id>{id} : t->warpPeers;
-        const auto* base = s.takes.find(peers.front());
-        if (!base) return Error("warp.peers", "missing warp peer", {}, "detach the invalid bundle");
-        bundle.map = *base;
-        bundle.begins = warpedSpan(span, *t, rate, loop).first;
-        bundle.items = true;
-        if (const auto to = readTo.find(id); to != readTo.end())
-            bundle.frames =
-                std::max(bundle.frames, static_cast<double>(to->second - bundle.begins));
-        for (auto peerId : peers) {
-            const auto* peer = s.takes.find(peerId);
-            const auto* media = peer && peer->source ? s.media.find(*peer->source) : nullptr;
-            if (!media)
-                return Error("warp.peers", "warp peer has no audio source", {},
-                             "choose audio takes");
-            bundle.plays.push_back({peerId, bundle.inputs.size(), 0});
-            bundle.inputs.push_back({fileOf(*media),
-                                     peer->startOffset,
-                                     samplesOf(*media, 1),
-                                     media->frames,
-                                     media->sampleRate,
-                                     *peer->source,
-                                     true,
-                                     false,
-                                     {}});
-            bundle.samples += bundle.frames * media->channels;
-            planned.insert(peerId);
-        }
-        bundles.push_back(std::move(bundle));
+        add(id, *t, *md);
     }
     // Whether `take`, which has no markers, is of a clip that plays as `clip` does with `id`.
     const auto playsAs = [&](const model::Clip& clip, model::Id id, model::Id take) {

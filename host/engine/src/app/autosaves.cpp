@@ -10,7 +10,6 @@
 #include <system_error>
 #include <utility>
 #include "app/project_file.h"
-#include "midi/item_edges.h"
 #include "project/media_files.h"
 #include "supple/base/files.h"
 
@@ -135,7 +134,6 @@ std::optional<ReadAutosave> firstReadable(
             if (unreadable) unreadable(file, opened.error());
             continue;
         }
-        detail::warnItemEdges(*opened, warnings);
         return ReadAutosave{file, std::move(*text), std::move(*opened), std::move(warnings)};
     }
     return std::nullopt;

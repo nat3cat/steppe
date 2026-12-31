@@ -291,20 +291,15 @@ TEST_CASE("menu entries grey while their action does not apply") {
     CHECK(gated());
 }
 
-TEST_CASE("the Item menu is built by its source; an older file's item entries are dropped") {
+TEST_CASE("the Item menu is built by its source, and the user's own entries follow") {
     App a;
     if (!a.ok) return;
-    const auto file = a.dir / "old-menus.json";
+    const auto file = a.dir / "own-menus.json";
     REQUIRE(writeFileAtomic(file, R"({"schema":"supple.menus/1.0","menus":[{"title":"Item",
-        "items":["ui.midi.new","-","ui.item.cut","ui.item.merge","-","track.add:buss"]},
-        {"title":"Track","items":["track.add:channel","-","ui.track.color","ui.fx.add",
-        "track.duplicate:selected","-","track.remove:selected"]}]})"));
+        "items":["track.add:buss"]}]})"));
     const auto loaded = gui::ChromeLayout::load(file);
     REQUIRE(loaded);
     const gui::ChromeLayout& layout = *loaded;
-    CHECK(layout.menus.front().items == std::vector<std::string>{"track.add:buss"});
-    // A track's own edits are in its right-click menu, not here.
-    CHECK(layout.menus[1].items == std::vector<std::string>{"track.add:channel"});
     gui::Chrome chrome(*a.root, *a.actions, layout, {});
     chrome.setMenuSource("Item", [] { return std::vector<ui::MenuItem>{{"Built", "", [] {}}}; });
     a.root->setContent(chrome.build());
@@ -322,77 +317,33 @@ TEST_CASE("the Item menu is built by its source; an older file's item entries ar
 
 TEST_CASE("a saved layout gains defaults added since, in their place, but not ones removed") {
     gui::test::ScratchDir scratch("layout");
-    const auto& dir = scratch.path;
-    // Saved before the rack window: no "known"; Racks appears where the
-    // defaults put it: in View. The toolbar does not have it by default, so
-    // the file's own toolbar is kept as it was.
-    const auto old = dir / "old.json";
-    REQUIRE(writeFileAtomic(old, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
-        "items":["ui.mixer","ui.routing","ui.history"]},{"title":"File",
-        "items":["ui.file.save_as","ui.quit"]}],
-        "toolbar":["history.undo","track.add:channel","ui.actions"]})"));
-    auto layout = gui::ChromeLayout::load(old);
-    REQUIRE(layout);
-    CHECK(layout->menus.front().items == std::vector<std::string>{"ui.mixer", "ui.routing",
-                                                                  "ui.rack", "ui.music.scores",
-                                                                  "ui.history", "ui.theme"});
-    CHECK(layout->toolbar ==
-          std::vector<std::string>{"history.undo", "track.add:channel", "ui.actions"});
-    REQUIRE(layout->menus.size() >= 2);
-    CHECK(layout->menus[1].items ==
-          std::vector<std::string>{"ui.file.save_as", "ui.file.save_cancel", "ui.music.instruments",
-                                   "ui.music.open_instrument", "ui.file.collect_media",
-                                   "ui.file.find_media", "ui.quit"});
-    // Saving records every default as known.
-    const json::Value saved = layout->toJson();
+    const auto load = [&](const char* view, const char* known) {
+        const auto file = scratch.path / "menus.json";
+        REQUIRE(writeFileAtomic(file, std::string(R"({"schema":"supple.menus/1.0","menus":[
+            {"title":"View","items":)") + view +
+                                          R"(}],"toolbar":["history.undo","ui.actions"],)" +
+                                          R"("known":)" + known + "}"));
+        const auto loaded = gui::ChromeLayout::load(file);
+        REQUIRE(loaded);
+        return *loaded;
+    };
+    auto known = gui::ChromeLayout::defaults().known;
+    known.erase("ui.rack");
+    auto list = json::Value::array();
+    for (const auto& id : known) list.push_back(id);
+    // Saved before there was a rack window.
+    const auto layout =
+        load(R"(["ui.mixer","ui.routing","ui.history"])", json::writeCompact(list).c_str());
+    CHECK(layout.menus.front().items ==
+          std::vector<std::string>{"ui.mixer", "ui.routing", "ui.rack", "ui.history"});
+    CHECK(layout.toolbar == std::vector<std::string>{"history.undo", "ui.actions"});
+    // Saving records every default as known, so one the user then removes stays removed.
+    const json::Value saved = layout.toJson();
     REQUIRE(saved.find("known"));
-    // The user then removes it: it stays removed.
-    const auto later = dir / "later.json";
-    REQUIRE(writeFileAtomic(later, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
-        "items":["ui.mixer","ui.routing","ui.history"]}],
-        "toolbar":["history.undo","track.add:channel","ui.actions"],
-        "known":)" + json::writeCompact(*saved.find("known")) +
-                                       "}"));
-    layout = gui::ChromeLayout::load(later);
-    REQUIRE(layout);
-    CHECK(layout->menus.front().items ==
+    const auto later = load(R"(["ui.mixer","ui.routing","ui.history"])",
+                            json::writeCompact(*saved.find("known")).c_str());
+    CHECK(later.menus.front().items ==
           std::vector<std::string>{"ui.mixer", "ui.routing", "ui.history"});
-    CHECK(layout->toolbar ==
-          std::vector<std::string>{"history.undo", "track.add:channel", "ui.actions"});
-    // A saved toolbar that still matches a previous default moves to the new one.
-    const auto prevDefault = dir / "prev-default.json";
-    REQUIRE(writeFileAtomic(prevDefault,
-                            R"({"schema":"supple.menus/1.0","menus":[],
-            "toolbar":["history.undo","history.redo","track.add:channel","ui.rack","ui.actions"],
-            "known":)" + json::writeCompact(*saved.find("known")) +
-                                "}"));
-    layout = gui::ChromeLayout::load(prevDefault);
-    REQUIRE(layout);
-    CHECK(layout->toolbar ==
-          std::vector<std::string>{"history.undo", "history.redo", "ui.actions"});
-    const auto preRackDefault = dir / "pre-rack-default.json";
-    REQUIRE(writeFileAtomic(preRackDefault,
-                            R"({"schema":"supple.menus/1.0","menus":[],
-            "toolbar":["history.undo","history.redo","track.add:channel","ui.actions"]})"));
-    layout = gui::ChromeLayout::load(preRackDefault);
-    REQUIRE(layout);
-    CHECK(layout->toolbar ==
-          std::vector<std::string>{"history.undo", "history.redo", "ui.actions"});
-    // The appearance chooser takes the first obsolete theme
-    // entry's place, once, in the menus and the toolbar.
-    const auto palette = dir / "palette.json";
-    REQUIRE(writeFileAtomic(palette, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
-        "items":["ui.mixer","ui.theme.palette","ui.theme.mode"]}],
-        "toolbar":["ui.theme.palette"],"known":["ui.mixer","ui.theme.palette","ui.theme.mode"]})"));
-    layout = gui::ChromeLayout::load(palette);
-    REQUIRE(layout);
-    const auto& view = layout->menus.front().items;
-    CHECK(std::count(view.begin(), view.end(), "ui.theme") == 1);
-    CHECK(std::find(view.begin(), view.end(), "ui.theme.palette") == view.end());
-    CHECK(std::find(view.begin(), view.end(), "ui.theme.mode") == view.end());
-    CHECK(std::find(view.begin(), view.end(), "ui.mixer") <
-          std::find(view.begin(), view.end(), "ui.theme"));
-    CHECK(std::count(layout->toolbar.begin(), layout->toolbar.end(), "ui.theme") == 1);
 }
 
 TEST_CASE("the toolbar and menus are edited in the app and saved") {

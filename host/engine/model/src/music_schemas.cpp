@@ -60,7 +60,6 @@ const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
         part.field("ignored_turns", &MusicPart::ignoredTurns, intS().min(0));
         dflt(part, 0);
         b.field("part", &MusicRecipe::part, part.build());
-        b.retired("profile");  // 2.28: the limits that accepted the score
         b.field("output_hash", &MusicRecipe::outputHash,
                 str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>"));
         // The rest: lengths in bytes, NUL, unique names, each control's range and a part's
@@ -77,7 +76,7 @@ const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
     return s;
 }
 
-// A take's rack capture link (2.29, ADR-0156). Written in full, like a music recipe: it records
+// A take's rack capture link (ADR-0156). Written in full, like a music recipe: it records
 // what was rendered, so it reads the same should a default change.
 template <>
 const Schema<RackCapture>& schemaOf<RackCapture>() {

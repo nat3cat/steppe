@@ -81,8 +81,8 @@ class EditHistory {
     model::Session view() const;  // the open transaction's preview, else the head
     // The version that view() is, or will be once its transaction commits.
     ProjectVersion viewed() const;
-    // What the head calls the objects of `in`. Without anything to go by, as when an older build
-    // wrote where an id came from, they are called what they were.
+    // What the head calls the objects of `in`. Without anything to go by, they are called
+    // what they were.
     model::VersionStore::Correspondence idsOf(const ProjectVersion& in) const;
 
     // --- the open transaction
@@ -129,8 +129,8 @@ class EditHistory {
         return replaying_ && replaying_->to ? replaying_ : nullptr;
     }
     // For a command whose result depends on `what`, which its arguments don't say: what lies on a
-    // clipboard, or in a preset of which an older build recorded only the name. An error when a
-    // merge runs it, which then takes what the step left on its branch (model::kTakeResult).
+    // clipboard, say. An error when a merge runs it, which then takes what the step left on its
+    // branch (model::kTakeResult).
     Status unrecorded(std::string_view what) const;
     // A file or folder a replayed edit is about to create. A merge removes them, newest first, if
     // it fails or drops what that edit made.

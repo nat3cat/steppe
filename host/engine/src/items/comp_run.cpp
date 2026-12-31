@@ -31,15 +31,8 @@ const model::Fade& longerFade(const model::Item& left, const model::Item& right)
     return right.fadeIn.length >= left.fadeOut.length ? right.fadeIn : left.fadeOut;
 }
 
-bool warped(const model::Session& s, Id item) {
-    return std::ranges::any_of(s.items.find(item)->takes, [&](Id id) {
-        const model::Take* take = s.takes.find(id);
-        return take && !(take->stretchMarkers.empty() && take->warpPeers.empty());
-    });
-}
-
 // Why the takes of a run cannot be extended for a crossfade; empty when they can.
-std::string cannotExtend(const model::Session& s, const std::vector<Core>& cores, bool warpsStand) {
+std::string cannotExtend(const model::Session& s, const std::vector<Core>& cores) {
     std::set<Id> owned;
     bool midi = false;
     for (const Core& core : cores)
@@ -51,9 +44,6 @@ std::string cannotExtend(const model::Session& s, const std::vector<Core>& cores
             if (!take->source || take->source->kind != model::Kind::Media) midi = true;
         }
     if (midi) return "a take is MIDI or empty";
-    if (warpsStand &&
-        std::ranges::any_of(cores, [&](const Core& core) { return warped(s, core.item); }))
-        return "a take has stretch markers";
     for (const auto& e : s.envelopes)
         if (owned.contains(e.value->target.object)) return "a take or its FX has envelopes";
     return {};
@@ -70,9 +60,7 @@ class RunComper {
           edit_(edit),
           who_(who),
           s_(before),
-          rate_(s_.project->sampleRate),
-          warpsStand_(app_.history().replaying() &&
-                      !model::warpsAsNow(app_.history().replayed()->minor)) {
+          rate_(s_.project->sampleRate) {
         for (const CompPiece& p : run_) {
             const model::Item& item = *s_.items.find(p.item);
             const auto active =
@@ -119,7 +107,6 @@ class RunComper {
     void planJoins() {
         for (const Core& core : before_) {
             if (!cores_.empty() && indexAt(core.lo - 1) == indexAt(core.lo) &&
-                !(warpsStand_ && (warped(s_, joins_.back().back()) || warped(s_, core.item))) &&
                 model::joinablePieces(s_, joins_.back().back(), core.item)) {
                 cores_.back().hi = core.hi;
                 joins_.back().push_back(core.item);
@@ -275,7 +262,7 @@ class RunComper {
     void chooseSeams() {
         seams_.assign(cores_.size() - 1, wantedSeam());
         if (keepsSeams()) keepMovedSeam();
-        const std::string refusal = cannotExtend(app_.view(), cores_, warpsStand_);
+        const std::string refusal = cannotExtend(app_.view(), cores_);
         extends_ = refusal.empty();
         const model::Session placed = app_.view();
         bool skipped = false, clamped = false;
@@ -427,7 +414,6 @@ class RunComper {
     const std::string& who_;
     const model::Session s_;
     const double rate_;
-    const bool warpsStand_;               // warped takes are neither joined nor extended
     std::vector<Core> before_;            // the run's pieces as they are now
     std::vector<Core> cores_;             // the pieces it becomes
     std::vector<std::vector<Id>> joins_;  // each core's pieces, the first staying

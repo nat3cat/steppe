@@ -2610,44 +2610,6 @@ TEST_CASE("midi clock output: a refused Start goes again, as Song Position and C
         }
 }
 
-TEST_CASE(
-    "midi ports: records an earlier version kept in preferences.json move to their own file") {
-    const fs::path dir =
-        fs::temp_directory_path() / ("supple-midi-ports-" + std::to_string(test::processId()));
-    fs::remove_all(dir);
-    fs::create_directories(dir);
-    AppOptions options;
-    options.workdir = dir;
-    options.midiPortsFile = dir / "midi_ports.json";
-    const std::string preferences = R"({"schema":"supple.preferences/1.6","lock_memory":true,)"
-                                    R"("midi_outputs":{"Synth":{"offset_ms":2}}})";
-    REQUIRE(writeFileAtomic(dir / "preferences.json", preferences));
-    auto start = [&] { return createApp(options, model::Project::linear()); };
-    auto offset = [](const EngineApp& app) {
-        return midiPortSettings(app.midiOutputsPreferences(), "Synth").offsetMs;
-    };
-    auto app = start();
-    CHECK(offset(*app) == 2);
-    CHECK(fs::exists(options.midiPortsFile));  // at once: the app's next save drops them there
-    CHECK(requireValue(readTextFile(dir / "preferences.json")) == preferences);
-    {
-        EngineRegistry registry;
-        cmd::Dispatcher bus(registry, *app);
-        REQUIRE(bus.execute(
-            {"midi.outputs.set",
-             json::parse(R"({"port": "synth", "clock": true, "offset_ms": 5})").value(), kOrigin}));
-    }
-    const auto saved = requireValue(json::parse(requireValue(readTextFile(options.midiPortsFile))));
-    CHECK(saved.find("schema")->asString() == "supple.midi_ports/1.0");
-    CHECK(saved.find("midi_outputs")->find("Synth")->find("clock")->asBool());
-    // From then on that file alone counts.
-    app.reset();
-    app = start();
-    CHECK(offset(*app) == 5);
-    app.reset();
-    fs::remove_all(dir);
-}
-
 TEST_CASE("midi ports: a file that cannot be used is reported and kept, and the app starts") {
     const fs::path dir =
         fs::temp_directory_path() / ("supple-midi-ports-" + std::to_string(test::processId()));

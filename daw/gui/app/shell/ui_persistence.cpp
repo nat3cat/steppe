@@ -115,15 +115,13 @@ void UiPersistence::tick(const std::filesystem::path& project, std::uint64_t gen
             if (auto bytes = readFile(file)) {
                 const std::string text(bytes->begin(), bytes->end());
                 auto doc = json::parse(text);
-                // A missing schema reads as 1.x (hand-written files); another
-                // major is left alone.
+                // Another major is left alone.
                 const auto* schema = doc && doc->isObject() ? doc->find("schema") : nullptr;
                 const bool supported =
-                    doc && doc->isObject() &&
-                    (!schema ||
-                     (schema->isString() && schema->asString().starts_with("supple.ui/1.") &&
-                      schema->asString().size() > 12 &&
-                      schema->asString().find_first_not_of("0123456789", 12) == std::string::npos));
+                    schema && schema->isString() &&
+                    schema->asString().starts_with("supple.ui/1.") &&
+                    schema->asString().size() > 12 &&
+                    schema->asString().find_first_not_of("0123456789", 12) == std::string::npos;
                 if (supported) {
                     state = *doc;
                 } else {

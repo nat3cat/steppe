@@ -17,9 +17,6 @@ Drive belongs to the incoming sample. Shoulder and Ceiling travel
 with the centre. A lower requested ceiling also applies to the sample
 in flight. Each channel keeps its own history. A hit on one side leaves
 the other alone. Equal and opposite channels retain their symmetry.
-Patches can still contain `lookahead`. Cornice ignores that key and
-keeps the three level settings. They use the same one-sample path on
-recall as on a fresh insert.
 
 The editor records the highest absolute input after Drive and the highest
 absolute output across the channels in each 2.5 ms interval. The two

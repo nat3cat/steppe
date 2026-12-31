@@ -201,45 +201,28 @@ TEST_CASE("a merge runs what was one transaction in one again") {
     run(vs, step);
     REQUIRE(vs.switchBranch("main"));
 
-    const auto file = [&](const char* schema) {
+    const auto file = [&] {
         json::Value doc = projectFileToJson(vs);
         json::Value section = *doc.find("branches");
         doc.asObject().erase("branches");
-        if (schema) {
-            doc["schema"] = schema;
-            for (auto& [id, version] : section["versions"].asObject())
-                if (auto* made = version.asObject().find("invocations"))
-                    for (json::Value& i : made->asArray()) i.asObject().erase("joined");
-            section["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(doc));
-        }
         doc["branches"] = std::move(section);
         auto opened = requireValue(projectFileFromJson(doc));
         REQUIRE_FALSE(opened.branchesDropped);
         return std::move(opened.store);
     };
-    std::vector<std::size_t> expected{2, 1};
-    std::optional<int> minor;
     SUBCASE("as it was recorded") {}
-    SUBCASE("as a file has it") { vs = file(nullptr); }
-    SUBCASE("as a file of an older build has it, which doesn't tell") {
-        vs = file("supple.project/2.31");
-        expected = {3};
-        minor = 31;
-        SUBCASE("") {}
-        SUBCASE("and once more from a file of this build") { vs = file(nullptr); }
-    }
+    SUBCASE("as a file has it") { vs = file(); }
     std::vector<std::size_t> sizes;
     const auto merged = vs.merge(
         "topic", "main",
         [&](const Session& base, const RecordedTxn& recorded, std::uint64_t version) {
             sizes.push_back(recorded.size);
-            CHECK(recorded.minor == minor);
             CHECK(recorded.from->tracks.size() == 1);  // the branch had the master alone
             return apply(base, recorded, version);
         },
         schemas);
     CHECK(merged.conflicts.empty());
-    CHECK(sizes == expected);
+    CHECK(sizes == std::vector<std::size_t>{2, 1});
     CHECK(track(vs, "main", "tr_1")->name == "Main");
     CHECK_FALSE(track(vs, "main", "tr_1")->mute);
     CHECK(track(vs, "main", "tr_2")->name == "Renamed");
@@ -249,8 +232,7 @@ TEST_CASE("a merge runs what was one transaction in one again") {
     REQUIRE(steps.size() == 3);
     CHECK_FALSE(steps[0].joined);
     CHECK(steps[1].joined);
-    CHECK(steps[2].joined == (expected.size() == 1));
-    CHECK(steps[2].minor == minor);
+    CHECK_FALSE(steps[2].joined);
 }
 
 TEST_CASE("a branch starts at a version of the current or of another branch") {
@@ -1535,8 +1517,8 @@ TEST_CASE("a branch of such a file that merged another is merged into main, whic
     REQUIRE(out.conflicts.empty() == !there);
     if (there) {
         CHECK(out.conflicts[0].message ==
-              "cannot tell which steps of idea are on main already: an older build joined some; "
-              "continue on a new branch from main");
+              "cannot tell which steps of idea are on main already; continue on "
+              "a new branch from main");
         return;
     }
     CHECK(t.names("main") ==
@@ -2005,7 +1987,6 @@ TEST_CASE("a branch that took over a line beside the one it began on opens again
     REQUIRE(vs.createBranch("idea", "main"));
     run(vs, {inv("track.add", R"({"name": "Main"})")});
     REQUIRE(vs.createBranch("late", "main"));  // it begins where main is now
-    const auto began = vs.headVersion("late");
     REQUIRE(vs.switchBranch("idea"));
     run(vs, {inv("track.add", R"({"name": "Idea"})")});
     REQUIRE(vs.merge("late", "idea", apply, schemas).conflicts.empty());
@@ -2018,13 +1999,6 @@ TEST_CASE("a branch that took over a line beside the one it began on opens again
         REQUIRE(vs.undo());
         CHECK_FALSE(vs.canUndo());
         CHECK(vs.head()->tracks.size() == 1);
-    }
-    SUBCASE("a file of an older build, which has it begin beside its line") {
-        auto doc = json::parse(serializeProjectFile(vs, true)).value();
-        doc["branches"]["refs"]["late"]["base"] = began;
-        auto opened = requireValue(projectFileFromJson(doc));
-        REQUIRE_FALSE(opened.branchesDropped);
-        CHECK(headText(opened.store, "late") == headText(vs, "late"));
     }
 }
 
@@ -2190,17 +2164,6 @@ TEST_CASE("many saved versions of a large document open in bounded memory") {
     CHECK(WEXITSTATUS(status) == 0);  // 3: bad_alloc escaped; 2: refused as too large
 }
 #endif
-
-TEST_CASE("a project saved before branches were kept opens as main") {
-    VersionStore vs(Session::create());
-    run(vs, {inv("track.add", R"({"name": "Old"})")});
-    auto doc = projectToJson(*vs.head());
-    doc["schema"] = "supple.project/2.13";
-    auto opened = requireValue(projectFileFromJson(doc));
-    CHECK_FALSE(opened.branchesDropped);
-    CHECK(opened.store.branches() == std::vector<std::string>{"main"});
-    CHECK(opened.store.head()->tracks.find(*Id::parse("tr_1"))->name == "Old");
-}
 
 TEST_CASE("a project file carries the autosave number it holds, beside its branches") {
     // Autosaves are compared by number, not file time. The count reads back, with or without a

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Changes to a saved song's JSON that make it one that another build wrote.
+// Changes to a saved song's JSON that make it one that another program wrote.
 #pragma once
 
 #include <functional>

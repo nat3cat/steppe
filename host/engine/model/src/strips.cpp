@@ -179,7 +179,7 @@ Status validateStripRules(const Session& s) {
                     "track.hw_output", "hw_output is two different channels, one channel or none",
                     path + "/hw_output", "e.g. [3, 4] for a pair, [5] for mono, [] for none");
         }
-        // A MIDI-only input may retain its legacy alias in record.input;
+        // A MIDI-only input is in record.input too;
         // two distinct routes would be two inputs (ADR-0062).
         if (t.record.input && t.record.midiInput && t.record.input != t.record.midiInput)
             return Error("track.record_input", "a track has one input: audio, MIDI or rack",

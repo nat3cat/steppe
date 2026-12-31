@@ -9,7 +9,6 @@
 #include <new>
 #include <set>
 
-#include "migration.h"
 #include "project_codec.h"
 #include "supple/base/sha256.h"
 #include "supple/model/freeze.h"
@@ -67,21 +66,15 @@ Result<detail::ProjectReader> applyDelta(const json::Value& main, const Session&
     if (!delta.isObject()) return bad("expected a state object", "");
     for (const auto& m : delta.asObject())
         if (m.key != "set" && m.key != "remove") return bad("unknown member", "/" + m.key);
-    // Only current-format documents can reuse decoded sections. Older versions
-    // migrate as a whole, because a migration can edit more than one section.
     detail::ProjectReader reader(json::Value::object());
     auto& doc = reader.doc;
-    const auto* schema = main.find("schema");
-    if (schema && *schema == kProjectSchema) {
-        reader.base = &raw;
-        for (const auto& m : main.asObject()) {
-            if (m.key == "project" || objectDepth(m.key))
-                reader.inherited.insert(m.key);
-            else
-                doc[m.key] = m.value;
-        }
-    } else
-        doc = main;
+    reader.base = &raw;
+    for (const auto& m : main.asObject()) {
+        if (m.key == "project" || objectDepth(m.key))
+            reader.inherited.insert(m.key);
+        else
+            doc[m.key] = m.value;
+    }
     auto walk = [&](std::string_view pointer,
                     bool create) -> Result<std::pair<json::Value*, std::string>> {
         auto tokens = json::pointerSplit(pointer);
@@ -124,10 +117,6 @@ Result<detail::ProjectReader> applyDelta(const json::Value& main, const Session&
             (*at->first)[at->second] = m.value;
         }
     }
-    if (reader.base && (!doc.find("schema") || *doc.find("schema") != kProjectSchema)) {
-        for (auto key : reader.inherited) doc[key] = *main.find(key);
-        reader.inherited.clear();
-    }
     return reader;
 }
 
@@ -169,7 +158,6 @@ json::Value versionJson(const Version& v, const Session& main) {
         for (const auto& i : v.txn.invocations) {
             auto step = json::Value::object({{"command", i.command}, {"args", i.args}});
             if (i.joined) step["joined"] = true;
-            if (i.minor) step["minor"] = *i.minor;
             if (i.edit) {
                 json::Value edit = json::Value::array();
                 edit.push_back(i.edit->version);
@@ -289,9 +277,7 @@ Result<Counters> countersAt(const json::Value* v, const std::string& path) {
                          "the branches section is damaged; main still opens without it");
         c[*kind] = static_cast<std::uint32_t>(*n);
     }
-    // A missing mr, sc or cl counter (a file from before 2.16 or 2.18, or one
-    // that went through an older build) stays 0: VersionStore::restore
-    // derives it.
+    // A missing counter stays 0: VersionStore::restore derives it.
     return c;
 }
 
@@ -349,8 +335,7 @@ void shareRevisions(Session& s, const Session* p) {
     if (s.blobs == p->blobs) s.blobs = p->blobs;
 }
 
-// `minor` is the file's: of the build that recorded the steps which don't say.
-Result<Version> versionFrom(const json::Value& e, std::uint64_t id, int minor, const Reader& r,
+Result<Version> versionFrom(const json::Value& e, std::uint64_t id, const Reader& r,
                             const InvocationCheck& check) {
     if (!e.isObject()) return r.fail("expected a version object");
     static const std::set<std::string_view> members{
@@ -396,20 +381,11 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, int minor, c
             if (!inv.isObject() || !command || !command->isString() || !args)
                 return r.fail("expected {command, args}", "/invocations/" + std::to_string(i));
             Invocation step{command->asString(), *args};
-            const auto* made = inv.find("minor");
-            if (made && !made->isInt())
-                return r.fail("expected an integer",
-                              "/invocations/" + std::to_string(i) + "/minor");
-            if (const auto by = made ? made->asInt() : minor; by < kProjectMinor)
-                step.minor = static_cast<int>(by);
-            if (step.minor) migrateStep(step);
             const auto* joined = inv.find("joined");
             if (joined && !joined->isBool())
                 return r.fail("expected a boolean",
                               "/invocations/" + std::to_string(i) + "/joined");
-            // An older file doesn't tell a batch from the moves of one gesture, which come to
-            // the same in one transaction as in several.
-            step.joined = joined ? joined->asBool() : i > 0 && minor < 32 && !v.squashedSteps;
+            step.joined = joined && joined->asBool();
             if (const auto* passed = inv.find("passed"))
                 step.passed = passed->isBool() && passed->asBool();
             if (const auto* moved = inv.find("moved"))
@@ -504,8 +480,6 @@ Result<VersionStore> restoreBranches(const json::Value& mainDoc, const json::Val
                                      const InvocationCheck& check) {
     const Reader r{"/branches"};
     if (!section.isObject()) return r.fail("expected an object");
-    const auto minor = detail::documentMinor(mainDoc);
-    if (!minor) return minor.error();
     static const std::set<std::string_view> members{"current", "next_version", "main_hash", "refs",
                                                     "versions"};
     for (const auto& m : section.asObject())
@@ -580,7 +554,7 @@ Result<VersionStore> restoreBranches(const json::Value& mainDoc, const json::Val
         if (parsed.ec != std::errc{} || parsed.ptr != m.key.data() + m.key.size() ||
             std::to_string(id) != m.key)
             return at.fail("version keys are decimal numbers");
-        auto v = versionFrom(m.value, id, *minor, at, check);
+        auto v = versionFrom(m.value, id, at, check);
         if (!v) return std::move(v).error();
         const auto* state = m.value.find("state");
         if (id == mainHead && state)
@@ -740,9 +714,7 @@ namespace {
 Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warning>* warnings,
                                       const InvocationCheck& check) {
     if (!doc.isObject()) return Error("project.type", "a project is a JSON object");
-    const auto written = detail::documentMinor(doc);
-    if (!written) return written.error();
-    const auto minor = *written < kProjectMinor ? std::optional(*written) : std::nullopt;
+    SUPPLE_TRY(detail::checkFormat(doc));
     std::optional<json::Value> section;
     if (auto* found = doc.asObject().find(kSection)) {
         section = std::move(*found);
@@ -763,7 +735,7 @@ Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warni
     auto main = section ? detail::ProjectReader(doc).decode(warnings, &raw)
                         : detail::ProjectReader(std::move(doc)).decode(warnings);
     if (!main) return std::move(main).error();
-    if (!section) return OpenedProject{VersionStore(std::move(*main)), through, {}, minor};
+    if (!section) return OpenedProject{VersionStore(std::move(*main)), through};
     Result<VersionStore> restored = Error("history.saved", "not restored");
     try {
         restored = restoreBranches(doc, *section, *main, raw, warnings, check);
@@ -773,9 +745,8 @@ Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warni
                          "main opens alone");
     }
     if (!restored)
-        return OpenedProject{VersionStore(std::move(*main)), through, std::move(restored).error(),
-                             minor};
-    return OpenedProject{std::move(*restored), through, {}, minor};
+        return OpenedProject{VersionStore(std::move(*main)), through, std::move(restored).error()};
+    return OpenedProject{std::move(*restored), through};
 }
 
 }  // namespace

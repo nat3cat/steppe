@@ -177,39 +177,6 @@ schema::Schema<std::string> importedMidiArg() {
 }
 
 namespace {
-// The file that a step of an older build imported, which recorded only its path: as the branch has
-// it.
-std::optional<model::MediaSource> mediaOnBranch(const model::RecordedTxn& step,
-                                                const model::Created& created) {
-    const std::vector<model::Id> made = step.made(created);
-    if (made.empty()) return std::nullopt;
-    model::Id source = made.front();
-    if (source.kind == model::Kind::Take) {  // the project had the file already
-        const model::Take* take = step.to->takes.find(source);
-        if (!take || !take->source || step.namedLater(source)) return std::nullopt;
-        source = *take->source;
-    }
-    const model::MediaSource* there =
-        source.kind == model::Kind::Media ? step.to->media.find(source) : nullptr;
-    if (!there || there->hash.empty()) return std::nullopt;
-    model::MediaSource out = *there;
-    if (source == made.front()) out.recording.clear();  // what a later command gave it
-    return out;
-}
-
-// The notes of a MIDI file as the branch has them, if nothing has changed them in the same step.
-std::optional<midi::Sequence> notesOnBranch(const model::RecordedTxn& step,
-                                            const model::Created& created) {
-    const std::vector<model::Id> made = step.made(created);
-    if (made.empty()) return std::nullopt;
-    const model::MidiSource* there = step.to->midi.find(made.front());
-    if (!there) return std::nullopt;
-    // Notes are edited by their source, its take, or what holds that.
-    for (std::size_t i = 0; i < std::min<std::size_t>(3, made.size()); ++i)
-        if (step.namedLater(made[i])) return std::nullopt;
-    return there->sequence;
-}
-
 Result<AudioImport> importKept(EngineApp& app, model::EditTxn& t, const model::Session& s,
                                const model::MediaSource& kept) {
     const model::RecordedTxn* step = app.history().merged();
@@ -237,9 +204,8 @@ Result<AudioImport> importKept(EngineApp& app, model::EditTxn& t, const model::S
 
 Result<AudioImport> importAudioFile(EngineApp& app, model::EditTxn& t, const model::Session& s,
                                     const std::string& file, ImportedFile& kept) {
-    if (const model::RecordedTxn* step = app.history().merged(); step && !kept.media)
-        kept.media = mediaOnBranch(*step, t.created());
     if (kept.media) return importKept(app, t, s, *kept.media);
+    SUPPLE_TRY(app.history().unrecorded("the file"));
     const fs::path path = app.resolve(file);
     // The header is enough for the model, and adding one file to many items must
     // not decode it many times.
@@ -366,12 +332,7 @@ Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
                                     const std::string& path, std::optional<double> atBeat,
                                     const midi::SmfReadOptions& part, ImportedFile& kept) {
     MidiFileImport out;
-    if (const model::RecordedTxn* step = app.history().merged(); step && !kept.midi)
-        if (auto notes = notesOnBranch(*step, app.txn().created())) {
-            out.beats = static_cast<double>(notes->length) / notes->ppq;
-            out.source.sequence = std::move(*notes);
-            return out;
-        }
+    if (!kept.midi) SUPPLE_TRY(app.history().unrecorded("the file"));
     auto file = midiBytes(app, path, kept);
     if (!file) return std::move(file).error();
     midi::SmfInfo info;

@@ -26,7 +26,7 @@ struct StretchedRun {
     std::vector<File> files;   // all that have a say, played by a take or not
     double from = 0;           // where it begins: seconds after the first stretch marker
     // It begins where the recording is read first, for all the takes. Otherwise each file goes
-    // through whole, or each take from where its item begins (kRecordingUnknown).
+    // through whole.
     bool recording = false;
 };
 

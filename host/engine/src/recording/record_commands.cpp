@@ -13,7 +13,7 @@ namespace {
 
 struct RecSegmentArg {
     std::int64_t fileFrame = 0, timeline = 0;
-    std::optional<std::int64_t> loopStart, loopEnd;  // absent in older histories
+    std::int64_t loopStart = 0, loopEnd = 0;
 };
 struct RecAnchorArg {
     std::int64_t fileFrame = 0;
@@ -47,9 +47,7 @@ struct RecPunchArg {
 struct RecordCommitArgs {
     std::vector<RecTakeArg> takes;
     RecPunchArg punch;
-    // Absent in older histories, which are placed as they were then.
-    bool stack = false;       // ADR-0014: else laid as items
-    bool overdubAll = false;  // Placement::overdubAll
+    bool stack = false;  // ADR-0014: else laid as items
 };
 
 struct RecordSettings {
@@ -75,7 +73,9 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
                        .field("timeline", &RecSegmentArg::timeline, clock)
                        .field("loop_start", &RecSegmentArg::loopStart,
                               length.doc("The loop whose wrap began the run; 0 to 0 for none"))
+                       .defaultValue(0)
                        .field("loop_end", &RecSegmentArg::loopEnd, length)
+                       .defaultValue(0)
                        .build();
     auto anchor =
         schema::object<RecAnchorArg>("record_commit_anchor")
@@ -129,10 +129,6 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
         .field("stack", &RecordCommitArgs::stack,
                schema::boolean().doc("A pass over an item becomes a take of it"))
         .defaultValue(false)
-        .field("overdub_all", &RecordCommitArgs::overdubAll,
-               schema::boolean().doc("midi_overdub merges into every item under a pass and "
-                                     "keeps what was played beside them"))
-        .defaultValue(false)
         .build();
 }
 
@@ -172,12 +168,9 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
         for (std::size_t k = 0; k < t.segments.size(); ++k) {
             const RecSegmentArg& g = t.segments[k];
             RecordedSegment run{g.fileFrame, g.timeline};
-            if (g.loopStart || g.loopEnd) {
-                auto loop = loopOf(g.loopStart.value_or(0), g.loopEnd.value_or(0),
-                                   at + "/segments/" + std::to_string(k));
-                if (!loop) return std::move(loop).error();
-                run.loop = *loop;
-            }
+            auto loop = loopOf(g.loopStart, g.loopEnd, at + "/segments/" + std::to_string(k));
+            if (!loop) return std::move(loop).error();
+            run.loop = *loop;
             r.segments.push_back(run);
         }
         if (t.anchors)
@@ -240,7 +233,7 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
     punch.enabled = a.punch.enabled;
     punch.start = a.punch.start;
     punch.end = a.punch.end;
-    SUPPLE_TRY(engine.replayRecording(takes, punch, a.stack, a.overdubAll));
+    SUPPLE_TRY(engine.replayRecording(takes, punch, a.stack));
     return json::Value::object();
 }
 
@@ -315,7 +308,6 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
                              const fs::path& media, bool stack) {
     RecordCommitArgs a;
     a.stack = stack;
-    a.overdubAll = true;
     for (const RecordedTake& r : takes) {
         if (r.elsewhere) continue;  // a merge may have something else under its track's id
         RecTakeArg t;
@@ -332,14 +324,8 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
         t.startSample = r.startSample;
         t.begins = r.begins;
         t.frames = r.frames;
-        for (const auto& g : r.segments) {
-            RecSegmentArg run{g.fileFrame, g.timeline, {}, {}};
-            if (g.loop) {
-                run.loopStart = g.loop->start;
-                run.loopEnd = g.loop->end;
-            }
-            t.segments.push_back(run);
-        }
+        for (const auto& g : r.segments)
+            t.segments.push_back({g.fileFrame, g.timeline, g.loop.start, g.loop.end});
         if (!r.anchors.empty()) {
             t.anchors.emplace();
             for (const auto& g : r.anchors) t.anchors->push_back({g.fileFrame, g.timeline});

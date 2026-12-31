@@ -302,18 +302,6 @@ TEST_CASE("a merged split is undone with the copies that only main has") {
     CHECK(h.song("main") == "0: 0 0\n2: -5 0\n");
 }
 
-TEST_CASE("a split of an older build finds more takes on main") {
-    Copies h;
-    h.branch();
-    h.run("item.split", R"({"item":"it_1","at":2})");
-    h.run("take.set", R"({"take":"tk_2","gain_db":-5})");
-    h.on("main");
-    h.run("take.add", R"({"item":"it_1","from":"tk_1"})");
-    h.age();
-    h.merge();
-    CHECK(h.song("main") == "0: 0 0\n2: -5 0\n");
-}
-
 TEST_CASE("the takes of an item are laid apart on a branch, and main has removed all but one") {
     Copies h;
     h.run("take.add", R"({"item":"it_1","from":"tk_1"})");

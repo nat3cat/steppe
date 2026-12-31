@@ -274,9 +274,8 @@ class EngineApp : public cmd::Host,
     // A project template (project.template.*): `folder` receives project.json
     // (the head, without history) and media/ with a copy of every audio file
     // the head uses, named relative to it. openTemplate starts a new, unsaved
-    // project from such a folder, its media copied into the new project's own
-    // (or from an older single-file template); the template never becomes the
-    // project path.
+    // project from such a folder, its media copied into the new project's own;
+    // the template never becomes the project path.
     Status writeTemplate(const std::filesystem::path& folder,
                          std::vector<schema::Warning>* warnings = nullptr);
     Status openTemplate(const std::filesystem::path& path,
@@ -419,9 +418,9 @@ class EngineApp : public cmd::Host,
                                                   std::string_view label = "record",
                                                   bool mayStack = true);
     // record.commit on another branch: puts `takes` in the open transaction as the commit did, with
-    // its `punch`, `stack` and `overdub_all`.
+    // its `punch` and `stack`.
     Status replayRecording(const std::vector<RecordedTake>& takes, const TransportRange& punch,
-                           bool stack, bool overdubAll);
+                           bool stack);
 
     // --- recordings (crash recovery) ------------------------------------------------
     // Where media lives: next to the project file, or the work directory's

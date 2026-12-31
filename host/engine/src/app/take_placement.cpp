@@ -67,10 +67,7 @@ struct Performance {
     };
     std::vector<Note> notes;
     std::vector<Control> controls;
-    // Where those of the runs before it were left. None in a step of an older history, which gives
-    // what it gave: its passes begin without, and end with a pedal still down, and a pressure stays
-    // on its tick.
-    std::optional<std::vector<Control>> before;
+    std::vector<Control> before;  // where those of the runs before it were left
 };
 struct Run {
     std::int64_t from, to;      // file frames
@@ -161,7 +158,6 @@ bool letsGo(const midi::Control& c) {
 // played with them: a pedal that was down by then, say.
 std::vector<Performance::Control> leftAt(const Performance& played, std::int64_t at) {
     std::vector<Performance::Control> left;
-    if (!played.before) return left;
     const auto move = [&left](const Performance::Control& c) {
         const bool cc = c.control.kind == midi::ControlKind::CC;
         std::erase_if(left, [&](const Performance::Control& was) {
@@ -175,7 +171,7 @@ std::vector<Performance::Control> leftAt(const Performance& played, std::int64_t
             return;
         left.push_back(c);
     };
-    for (const Performance::Control& c : *played.before) move(c);
+    for (const Performance::Control& c : played.before) move(c);
     for (const Performance::Control& c : played.controls)
         if (c.at < at) move(c);
     return left;
@@ -225,7 +221,7 @@ void appendRecorded(midi::Sequence& seq, const Performance& played, const Stretc
         c.tick = at;
         held.hear(c);
     };
-    const std::int64_t begins = played.before ? tick(in.from) : 0;
+    const std::int64_t begins = tick(in.from);
     // What the notes already there move themselves stays theirs. A pedal that is held from the item
     // before into this one goes on until they move it.
     const std::vector<midi::Control> theirs = seq.controls;
@@ -247,13 +243,10 @@ void appendRecorded(midi::Sequence& seq, const Performance& played, const Stretc
         std::int64_t at = tick(p.at);
         hear(p.control, at);
         // At a note's start a pressure is that note's: one of the note before goes a tick earlier.
-        if (played.before && p.again && tick(*p.again) == at &&
-            --at < tick(std::max(p.struck, in.from)))
-            continue;
+        if (p.again && tick(*p.again) == at && --at < tick(std::max(p.struck, in.from))) continue;
         add(p.control, at);
     }
     // What is still held as it ends is let go of there, as the notes are.
-    if (!played.before) return;
     const std::int64_t ends = tick(in.to + in.holds), last = fold(ends - 1);
     const std::vector<midi::Control> left = held.held();
     if (loop > 0)
@@ -272,8 +265,8 @@ void appendRecorded(midi::Sequence& seq, const Performance& played, const Stretc
     }
 }
 
-void finish(midi::Sequence& seq, const std::vector<Run>& runs) {
-    if (!runs.empty() && runs.front().played.before) midi::spreadParameters(seq.controls);
+void finish(midi::Sequence& seq) {
+    midi::spreadParameters(seq.controls);
     seq.canonicalize();
 }
 
@@ -588,25 +581,6 @@ std::vector<Under> itemsUnder(const model::Session& s, Id track, double rate) {
     return out;
 }
 
-// The item a step of an older history merged a whole pass into: the one under its first heard
-// position `at`. None when there is none, or when it follows (`kept` names it).
-std::optional<Id> overdubTarget(const model::Session& s, Id track, std::int64_t at, double rate,
-                                std::optional<Under>& kept) {
-    const double atBeat = s.timeMap->beatAt(static_cast<double>(at) / rate);
-    for (const auto& e : s.items) {
-        const model::Item& it = *e.value;
-        if (it.track != track || !it.activeTake) continue;
-        const model::Take* old = s.takes.find(*it.activeTake);
-        if (!old || !old->source || old->source->kind != model::Kind::Midi) continue;
-        const model::ItemSpan span = model::itemSpan(s, it);
-        if (atBeat < span.startBeat || atBeat >= s.timeMap->beatAt(span.endSec)) continue;
-        if (old->follow == model::ClipFollow::None) return e.id;
-        kept = Under{e.id, 0, 0, Under::Kept::Follows};
-        return std::nullopt;
-    }
-    return std::nullopt;
-}
-
 // Where passes are merged: the takes of `items`, which play take number `take` of the same notes,
 // and as further takes of `pieces`, the comp those items are of (or the items alone).
 struct Merge {
@@ -664,7 +638,6 @@ Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Se
                                               const RecordedTake& r, const std::vector<Run>& runs,
                                               const std::vector<Pass>& passes, double rate,
                                               const Merge& into, const Placement& how) {
-    const bool whole = how.overdubAll;
     const model::Item& it = *s.items.find(into.items.front());
     const model::Take* old = s.takes.find(*it.activeTake);
     const model::ItemSpan span = model::itemSpan(s, it);
@@ -675,17 +648,12 @@ Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Se
         return static_cast<std::int64_t>(
             std::llround(((beat - span.startBeat) * old->playrate + old->startOffset) * ppq));
     };
-    // An older step left what was played in a loop's repeats behind the loop's end.
-    const std::int64_t loop = whole && it.loop ? seq.length : 0;
-    const auto from = time::samplesAt(span.startSec, rate);
-    const auto to = time::samplesAt(span.endSec, rate);
+    const std::int64_t loop = it.loop ? seq.length : 0;
     for (const Pass& pass : passes)
-        for (Stretch heard : pass.heard) {
-            if (!whole) heard = {std::max(from, heard.from), std::min(to, heard.to)};
+        for (const Stretch& heard : pass.heard)
             appendRecorded(seq, runs[pass.run].played, heard, tick, loop);
-        }
     const std::int64_t earlier = startAtZero(seq);
-    finish(seq, runs);
+    finish(seq);
     std::vector<RecordedInfo> infos;
     for (const Id piece : into.pieces) {
         const model::Item& of = *s.items.find(piece);
@@ -865,24 +833,15 @@ std::vector<Run> runsOf(const RecordedTake& r, double rate) {
         run.start = std::llround(run.map.songAt(static_cast<double>(run.from)));
         run.end = std::llround(run.map.songAt(static_cast<double>(run.to)));
         run.begins = k == 0 ? std::max(run.start, r.begins.value_or(run.start)) : run.start;
-        if (segs[k].loop) run.began = *segs[k].loop;
-        if (next && next->loop) run.ended = *next->loop;
+        run.began = segs[k].loop;
+        if (next) run.ended = next->loop;
         if (r.isMidi) {
             run.played = performanceOf(r, run);
-            if (r.begins)
-                run.played.before = runs.empty() ? std::vector<Performance::Control>()
-                                                 : leftAt(runs.back().played, INT64_MAX);
+            if (!runs.empty()) run.played.before = leftAt(runs.back().played, INT64_MAX);
         }
         runs.push_back(std::move(run));
     }
     return runs;
-}
-
-// Whether the take says which loop's wrap began each run. A step of an older history doesn't, and
-// placing it again has to give what it gave: takes of the loop the recording started in.
-bool namesLoops(const RecordedTake& r) {
-    return std::any_of(r.segments.begin(), r.segments.end(),
-                       [](const RecordedSegment& run) { return run.loop.has_value(); });
 }
 
 // The loops that wrapped, the one that did so last at the end.
@@ -927,10 +886,9 @@ std::vector<ItemPlan> itemsOf(const RecordedTake& r, const std::vector<Run>& run
         ip.start = std::max<std::int64_t>(ip.start, 0);
         return ip.end > ip.start;
     };
-    const bool names = namesLoops(r);
     // The song may stand between two samples as it wraps, and a run then begins a sample late: one
     // of the recording's, which are up to four of the song's at a playrate.
-    const std::int64_t rounded = !names ? 0 : r.atPlayrate ? std::llround(model::kMaxPlayrate) : 1;
+    const std::int64_t rounded = r.atPlayrate ? std::llround(model::kMaxPlayrate) : 1;
     std::vector<ItemPlan> items;
     const auto addPasses = [&](Stretch range) {
         ItemPlan ip{range.from, range.to, {}};
@@ -950,17 +908,12 @@ std::vector<ItemPlan> itemsOf(const RecordedTake& r, const std::vector<Run>& run
         ip.takes.push_back({k, true, {{ip.start, ip.end}}});
         items.push_back(std::move(ip));
     };
-    std::vector<RecordedLoop> loops;
-    if (names)
-        loops = wrappedLoops(runs);
-    else if (runs.size() > 1 && r.loop.active())
-        loops = {r.loop};
+    const std::vector<RecordedLoop> loops = wrappedLoops(runs);
     std::vector<Stretch> taken;
     for (auto loop = loops.rbegin(); loop != loops.rend(); ++loop) {
         for (const Stretch& part : outside({loop->start, loop->end}, taken)) addPasses(part);
         taken.push_back({loop->start, loop->end});
     }
-    if (!names && !loops.empty()) return items;
     for (std::size_t k = 0; k < runs.size(); ++k) {
         Stretch played{runs[k].begins, runs[k].end};
         if (runs[k].ended.active()) played.to = std::min(played.to, runs[k].ended.end);
@@ -969,9 +922,8 @@ std::vector<ItemPlan> itemsOf(const RecordedTake& r, const std::vector<Run>& run
             played.from = std::max(played.from, r.loop.start);
         for (const Stretch& part : outside(played, taken)) addRun(k, part);
     }
-    if (names)
-        std::stable_sort(items.begin(), items.end(),
-                         [](const ItemPlan& a, const ItemPlan& b) { return a.start < b.start; });
+    std::stable_sort(items.begin(), items.end(),
+                     [](const ItemPlan& a, const ItemPlan& b) { return a.start < b.start; });
     return items;
 }
 
@@ -1125,7 +1077,7 @@ MakeTake midiTakes(model::EditTxn& t, const model::Session& s, const RecordedTak
         for (const Stretch& heard : pass.heard)
             appendRecorded(played.back(), runs[pass.run].played, heard, tick);
     }
-    for (midi::Sequence& seq : played) finish(seq, runs);
+    for (midi::Sequence& seq : played) finish(seq);
     const std::string& track = s.tracks.find(r.track)->name;
     return [&, played = std::move(played), origin,
             name = (track.empty() ? r.track.str() : track) + " MIDI"](std::size_t k,
@@ -1256,9 +1208,7 @@ std::vector<Place> overdubPlaces(const model::Session& s, const std::vector<Run>
 std::vector<Place> placesOf(const model::Session& s, const RecordedTake& r,
                             const std::vector<Run>& runs, std::vector<ItemPlan> items, double rate,
                             bool overdub, const Placement& how) {
-    const bool names = namesLoops(r);
-    const std::vector<Under> under =
-        overdub && how.overdubAll ? itemsUnder(s, r.track, rate) : std::vector<Under>{};
+    const std::vector<Under> under = overdub ? itemsUnder(s, r.track, rate) : std::vector<Under>{};
     std::vector<Place> places;
     const auto add = [&](Place place) {
         const auto same = std::find_if(places.begin(), places.end(), [&](const Place& p) {
@@ -1276,34 +1226,13 @@ std::vector<Place> placesOf(const model::Session& s, const RecordedTake& r,
         std::move(place.apart.begin(), place.apart.end(), std::back_inserter(same->apart));
     };
     for (ItemPlan& ip : items) {
-        if (overdub && how.overdubAll) {
+        if (overdub) {
             for (Place& place : overdubPlaces(s, runs, under, ip)) add(std::move(place));
             continue;
         }
         Place place;
         place.plan = std::move(ip);
-        const ItemPlan& plan = place.plan;
-        if (overdub) {
-            const std::int64_t at = names
-                                        ? std::max(runs[plan.takes.front().run].begins, plan.start)
-                                        : runs.front().start;
-            if (const auto into = overdubTarget(s, r.track, at, rate, place.kept))
-                place.into = Merge{{*into}, {*into}, activeIndex(s, *into)};
-            if (place.into) place.apart.push_back(plan);
-            if (place.into && !names) {
-                // An older step layered every run, whatever the loop and the punch cut.
-                place.plan.takes.clear();
-                for (std::size_t k = 0; k < runs.size(); ++k)
-                    place.plan.takes.push_back({k, true, {{INT64_MIN, INT64_MAX}}});
-                // Every plan asks for the same place here, so this is the first of them.
-                place.apart.insert(place.apart.end(), std::next(items.begin()), items.end());
-                places.clear();
-                places.push_back(std::move(place));
-                return places;
-            }
-        } else if (how.stack) {
-            place.over = stackTarget(s, r, plan, rate, r.isMidi);
-        }
+        if (how.stack) place.over = stackTarget(s, r, place.plan, rate, r.isMidi);
         add(std::move(place));
     }
     return places;
@@ -1319,7 +1248,6 @@ Result<std::vector<RecordedInfo>> layOverdub(model::EditTxn& t, const model::Ses
                                              const RecordedTake& r, const std::vector<Run>& runs,
                                              const Place& place, double rate,
                                              const Placement& how) {
-    const bool whole = how.overdubAll;
     const std::vector<Id>& items = place.into->items;
     const bool repeats =
         std::any_of(items.begin(), items.end(), [&](Id it) { return s.items.find(it)->loop; });
@@ -1331,8 +1259,8 @@ Result<std::vector<RecordedInfo>> layOverdub(model::EditTxn& t, const model::Ses
     t = before;
     std::vector<RecordedInfo> out;
     for (const ItemPlan& plan : place.apart) {
-        out.push_back(addItem(t, s, r, whole ? oneTake(plan) : plan, rate,
-                              midiTakes(t, s, r, runs, plan, rate, nullptr, whole)));
+        out.push_back(addItem(t, s, r, oneTake(plan), rate,
+                              midiTakes(t, s, r, runs, plan, rate, nullptr, true)));
         out.back().warnings.push_back(
             {"record.loop_kept",
              "the loop of " + items.front().str() +

@@ -471,11 +471,6 @@ TEST_CASE("a crash keeps what was held as the recording began") {
     CHECK(take.midi[0].timeline == 2400 - kStart);
     CHECK(take.midi[1].timeline == 0);
     CHECK(take.midi[2].timeline == 24000);
-    // One of an older version doesn't say how it began, and is placed as it was then.
-    auto old = capture;
-    old.stood.reset();
-    old.events.erase(old.events.begin(), old.events.begin() + 2);
-    CHECK_FALSE(engine::detail::placeMidi(old).begins);
 }
 
 TEST_CASE("a track armed in a count-in that is stopped is in the next recording as it is heard" *

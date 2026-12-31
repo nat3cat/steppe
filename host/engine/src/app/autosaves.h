@@ -29,7 +29,7 @@ std::filesystem::path autosaveFolder(const std::filesystem::path& project);
 Result<std::uint64_t> highestAutosave(const std::filesystem::path& project);
 
 // A project file as an autosave is compared with it. An autosave is newer when it is numbered above
-// the file's autosaved_through; for a file without one (before 2.15), when it was written after.
+// the file's autosaved_through; for a file without one, when it was written after.
 struct SavedFile {
     std::optional<std::uint64_t> through;
     std::filesystem::file_time_type time;

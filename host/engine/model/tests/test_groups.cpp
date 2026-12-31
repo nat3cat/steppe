@@ -51,24 +51,6 @@ TEST_CASE("track groups round trip, overlap and nested VCA ancestry") {
     auto bad = requireError(cycle.commit());
     CHECK(bad.code == "vca.cycle");
 }
-TEST_CASE("legacy opaque groups retain their value and never become active") {
-    auto doc = projectToJson(Session::create());
-    doc["schema"] = "supple.project/2.1";
-    doc["groups"] = json::parse(R"({"gr_9":{"future":true}})").value();
-    doc["extensions"]["legacy_track_groups"] = "already present";
-    std::vector<schema::Warning> warnings;
-    auto s = requireValue(projectFromJson(doc, &warnings));
-    CHECK(s.groups.empty());
-    CHECK(s.next[Kind::Group] > 9);
-    REQUIRE(warnings.size() == 1);
-    CHECK(warnings[0].code == "project.groups_legacy");
-    auto saved = projectToJson(s);
-    CHECK(saved["extensions"]["legacy_track_groups"] == "already present");
-    CHECK(saved["extensions"]["legacy_track_groups_1"] == doc["groups"]);
-    CHECK(saved["schema"] == "supple.project/2.35");
-    auto again = requireValue(parseProject(serializeProject(s)));
-    CHECK(serializeProject(again) == serializeProject(s));
-}
 TEST_CASE("edit links match spans and preserve independent item-group symbols") {
     EditTxn t(Session::create(), 1);
     Track tr;

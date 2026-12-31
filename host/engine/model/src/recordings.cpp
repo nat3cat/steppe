@@ -12,9 +12,7 @@ namespace supple::model {
 
 namespace {
 // Recorded with others, which are known.
-bool named(const MediaSource& md) {
-    return !md.recording.empty() && md.recording != kRecordingUnknown;
-}
+bool named(const MediaSource& md) { return !md.recording.empty(); }
 
 // By what the files hold, so that a step that is run again finds the same name.
 std::string newName(const Session& s, const std::set<Id>& media) {
@@ -64,7 +62,7 @@ std::set<Id> recordedWith(const Session& s, Id media) {
 bool recordedTogether(const Session& s, const std::set<Id>& media) {
     if (media.empty()) return false;
     const MediaSource* first = s.media.find(*media.begin());
-    if (!first || first->recording == kRecordingUnknown) return false;
+    if (!first) return false;
     if (first->recording.empty()) return media.size() == 1;
     return std::ranges::all_of(media, [&](Id id) {
         const MediaSource* md = s.media.find(id);

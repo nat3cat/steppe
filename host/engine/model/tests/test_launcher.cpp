@@ -107,7 +107,7 @@ TEST_CASE("launcher: sc and cl ids parse and allocate") {
 TEST_CASE("launcher: scenes and clips save, reopen and serialize the same") {
     const Fixture f = fixture();
     const std::string bytes = serializeProject(f.s);
-    CHECK(bytes.find("\"supple.project/2.35\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/3.0\"") != std::string::npos);
     auto doc = json::parse(bytes).value();
     json::Value& sc = doc["scenes"]["sc_2"];
     CHECK(sc["name"] == "Chorus");
@@ -202,57 +202,6 @@ TEST_CASE("launcher: a project without scenes writes no sections or counters") {
     auto doc = json::parse(bytes).value();
     CHECK_FALSE(doc["project"]["next_ids"].find("sc"));
     CHECK_FALSE(doc["project"]["next_ids"].find("cl"));
-}
-
-TEST_CASE("launcher: a 2.17 file loads unchanged and saves as the current schema") {
-    EditTxn t(Session::create(), 1);
-    addTrack(t);
-    const Session s = t.commit().value();
-    auto doc = json::parse(serializeProject(s)).value();
-    doc["schema"] = "supple.project/2.17";
-    std::vector<schema::Warning> warnings;
-    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
-    CHECK(warnings.empty());
-    CHECK(opened.next[Kind::Scene] == 1);
-    CHECK(opened.next[Kind::Clip] == 1);
-    CHECK(serializeProject(opened) == serializeProject(s));
-}
-
-TEST_CASE("launcher: a 2.18 file's envelopes on a clip take's FX load in clip time") {
-    // They were timeline positions; they convert with the clip's anchor at 0.
-    // An item take's FX keeps its own.
-    Fixture f = fixture();
-    EditTxn t(f.s, f.s.version + 1);
-    FxInstance fx;
-    fx.plugin.id = "com.example.gain";
-    const Id onClip = t.create(fx), onItem = t.create(fx);
-    t.modify<Take>(f.clipTake, [&](Take& k) { k.chain.push_back(onClip); });
-    t.modify<Take>(f.itemTake, [&](Take& k) { k.chain.push_back(onItem); });
-    Envelope seconds;  // a MIDI clip's, written in seconds: 2 s is 4 beats at 120 BPM
-    seconds.target = {onClip, "gain"};
-    seconds.timebase = Timebase::Time;
-    seconds.points = {{0.5, -6.0}, {2.0, 0.0}};
-    const Id clipEnv = t.create(seconds);
-    Envelope beats;
-    beats.target = {onItem, "gain"};
-    beats.points = {{1.0, -6.0}, {3.0, 0.0}};
-    const Id itemEnv = t.create(beats);
-    const Session s = t.commit().value();
-    auto doc = json::parse(serializeProject(s)).value();
-    doc["schema"] = "supple.project/2.18";
-    std::vector<schema::Warning> warnings;
-    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
-    const Envelope& c = *opened.envelopes.find(clipEnv);
-    CHECK(c.timebase == Timebase::Beats);
-    REQUIRE(c.points.size() == 2);
-    CHECK(c.points[0].pos == doctest::Approx(1.0));
-    CHECK(c.points[1].pos == doctest::Approx(4.0));
-    const Envelope& i = *opened.envelopes.find(itemEnv);
-    CHECK(i.timebase == Timebase::Beats);
-    CHECK(i.points == beats.points);
-    // Saved again, it reads back as it is.
-    auto again = requireValue(parseProject(serializeProject(opened)));
-    CHECK(serializeProject(again) == serializeProject(opened));
 }
 
 // --- the take owner --------------------------------------------------------------
@@ -427,7 +376,7 @@ TEST_CASE("launcher: at most 1024 scenes and 16384 clips") {
     CHECK(says(extra.commit(), "/clips more than 16384 clips"));
 }
 
-// --- freeze, diff, older builds -------------------------------------------------------
+// --- freeze, diff, other programs -------------------------------------------------------
 
 TEST_CASE("launcher: clips are outside a frozen track's freeze hash") {
     const Fixture f = fixture();
@@ -458,8 +407,8 @@ TEST_CASE("launcher: diffs list scene and clip changes by field") {
     CHECK(added);
 }
 
-TEST_CASE("launcher: a file that went through an older build still opens") {
-    // An older build keeps scenes and clips as unknown sections and drops
+TEST_CASE("launcher: a file that went through a program without it still opens") {
+    // Such a program keeps scenes and clips as unknown sections and drops
     // their counters (G-c). What it can leave behind is a clip that refers
     // to something it deleted: here its track, and (by hand edits that stand
     // in for the rest) its scene, a take, or its active take.
@@ -555,7 +504,7 @@ TEST_CASE("launcher: a clip's missing take is dangling; a clip fault is not") {
         REQUIRE(warnings.size() == 1);
         CHECK(warnings[0].message == "dropped clip cl_1: take " + extra.str() + " does not exist");
     }
-    // Two clips in one cell, or a take an item also holds, is no older build's doing: the open
+    // Two clips in one cell, or a take an item also holds, is not its doing: the open
     // fails with the invariant.
     auto doc = json::parse(serializeProject(f.s)).value();
     doc["clips"]["cl_5"] = json::parse(R"({"track": ")" + f.a.str() +
@@ -585,10 +534,8 @@ TEST_CASE("launcher: a bad length in a file still fails the open") {
     CHECK(messages(opened).find("/clips/cl_1/length") != std::string::npos);
 }
 
-TEST_CASE("launcher: a pre-2.18 build's view: clip takes are orphans") {
-    // Documents the ADR's cost: without the clips section (an older build
-    // keeps it as unknown, so to it the section is not there), the
-    // invariant refuses the clip's take.
+TEST_CASE("launcher: without the clips their takes are orphans") {
+    // What a program sees that doesn't know the section: the invariant refuses the clip's take.
     const Fixture f = fixture();
     auto doc = json::parse(serializeProject(f.s)).value();
     doc.asObject().erase("clips");
@@ -796,19 +743,6 @@ TEST_CASE("clip context: reads the point holding at a clip beat") {
     // Before the first chord point no chord holds.
     const auto late = requireValue(setContext(f, {keyPoint(0, "D", "minor"), chordPoint(2, "Dm")}));
     CHECK_FALSE(chordAt(*late.clips.find(f.clip), 1));
-}
-
-TEST_CASE("clip context: a 2.19 file opens unchanged, and a 2.19 build's view is a plain clip") {
-    const Fixture f = fixture();
-    auto doc = json::parse(serializeProject(f.s)).value();
-    doc["schema"] = "supple.project/2.19";
-    std::vector<schema::Warning> warnings;
-    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
-    CHECK(warnings.empty());
-    const Clip& c = *opened.clips.find(f.clip);
-    CHECK(c.context.empty());
-    CHECK(c.follow == ClipFollow::None);
-    CHECK(serializeProject(opened) == serializeProject(f.s));
 }
 
 TEST_CASE("clip context: the open drops what breaks the rules and says so") {

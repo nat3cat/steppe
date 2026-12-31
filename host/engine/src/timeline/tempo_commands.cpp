@@ -53,10 +53,9 @@ Result<CountResult> tempoSet(const TempoSetArgs& a, Context& ctx) {
     }
     std::ranges::sort(now, {}, &model::TempoPointObj::beat);
     // The tempo is what it was, and keeps its points: a merge would otherwise take this for a
-    // change. An older build made them anew, which a merge of its step has to do too.
+    // change. A step that made them anew on its branch does so in a merge too.
     const model::RecordedTxn* merged = app(ctx).history().merged();
-    const bool anew = merged && merged->makes(t.created(), model::Kind::TempoPoint)
-                                    .value_or(!model::valuesAsNow(merged->minor));
+    const bool anew = merged && merged->makes(t.created(), model::Kind::TempoPoint).value_or(false);
     if (now == points && !anew) return CountResult{static_cast<std::int64_t>(points.size())};
     for (Id id : old) t.remove<model::TempoPointObj>(id);
     for (const auto& p : points) t.create(p);

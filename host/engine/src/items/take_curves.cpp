@@ -17,10 +17,7 @@ using model::Id;
 // Sends every position of the take's curves through `moved`, which counts in beats or seconds, as
 // they do.
 void moveCurves(EngineApp& app, Id take,
-                const std::function<double(PointUnit unit, double pos)>& moved,
-                bool always = false) {
-    const EditHistory& history = app.history();
-    if (!always && history.replaying() && !model::lanesAsNow(history.replayed()->minor)) return;
+                const std::function<double(PointUnit unit, double pos)>& moved) {
     const model::Session s = app.view();
     for (const auto& e : s.envelopes) {
         if (e.value->target.object != take || e.value->points.empty()) continue;
@@ -32,15 +29,12 @@ void moveCurves(EngineApp& app, Id take,
 }
 }  // namespace
 
-void shiftTakeCurves(EngineApp& app, Id take, double from, double to, bool always) {
+void shiftTakeCurves(EngineApp& app, Id take, double from, double to) {
     const auto map = app.view().timeMap;
     const double beats = map->beatAt(to) - map->beatAt(from);
-    moveCurves(
-        app, take,
-        [&](PointUnit unit, double pos) {
-            return pos - (unit == PointUnit::ClipSeconds ? to - from : beats);
-        },
-        always);
+    moveCurves(app, take, [&](PointUnit unit, double pos) {
+        return pos - (unit == PointUnit::ClipSeconds ? to - from : beats);
+    });
 }
 
 void carryTakeCurves(EngineApp& app, const model::Session& before, Id take) {

@@ -340,8 +340,6 @@ right-click on a button (`daw/gui/app/shell/chrome.h`).
 
 - The file says which defaults it has seen. A default that is new since then appears
   in its place; one the user removed stays away.
-- Loading maps or drops what older versions listed. A toolbar that still is an older
-  default becomes today's; one that was changed keeps what it has.
 - The Item menu is built when it opens, the same entries as a right-click on an item;
   actions the user added to it follow.
 - An entry that does not apply is grey, and one that is on is ticked. Both are asked

@@ -17,7 +17,7 @@ namespace supple::engine {
 using model::Id;
 
 namespace {
-// Envelopes and routes store a plug-in parameter by its canonical reference; older files may hold
+// Envelopes and routes store a plug-in parameter by its canonical reference; a file may hold
 // another spelling (an id or a name on a semantic plug-in, a name on
 // another). They still bind, but a reference that resolves to nothing, one
 // that is ambiguous, one in another spelling than the canonical (no lookup
@@ -61,7 +61,7 @@ void warnReferences(const model::Session& s, PluginLibrary& plugins, FxQueries& 
                           strict->canonical;
             warnings.push_back({"param.spelling",
                                 t.object.str() + " " + t.param + " (" + strict->name() +
-                                    ") is stored in an older spelling, so " + what,
+                                    ") is stored in another spelling, so " + what,
                                 path});
         }
         if (strict) return Resolved{strict->id, strict->name()};

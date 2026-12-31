@@ -147,14 +147,6 @@ struct Files : AppRig {
         CHECK(out.warnings.empty());
         return std::move(out.audio.channels[0]);
     }
-    // The song as if nothing was known of its files, but that they sounded as they did.
-    model::Session older() const {
-        model::EditTxn t(app->head(), app->head().version + 1);
-        for (const auto& e : app->head().media)
-            t.modify<model::MediaSource>(
-                e.id, [](model::MediaSource& md) { md.recording = model::kRecordingUnknown; });
-        return requireValue(t.commit());
-    }
 };
 
 std::string text(const Value& value) { return json::writeCompact(value); }
@@ -535,45 +527,7 @@ TEST_CASE_FIXTURE(Files, "a warped take of an imported file plays on where it is
     };
     each("item.split", R"({"at":2.9})");
     CHECK(furthest(render(), before) < 1e-5);
-    // A project from before that was so starts over at the cut, as it did.
-    CHECK(furthest(render(older()), before) > .02);
     // The second part sounds so by itself too.
     each("item.remove", "{}");
     CHECK(furthest(render(), before, 1.5) < 1e-5);
-}
-
-TEST_CASE_FIXTURE(Files, "a song from an older project becomes right when its files are joined") {
-    // Two microphones of which one heard the inverse, warped alike and cut.
-    for (const auto& [name, samples] : {std::pair{"close.wav", sum(voice(1, 1), voice(.03, 2))},
-                                        std::pair{"distant.wav", sum(voice(-1, 1), voice(.03, 3))}})
-        import({file(name, samples)});
-    run("audio.recording.detach", R"({"items":["it_1"]})");
-    for (const char* take : {"tk_1", "tk_2"}) {
-        run("take.stretch.add", Value::object({{"take", take}, {"item_pos", 1}}));
-        run("take.stretch.move", Value::object({{"take", take}, {"index", 1}, {"item_pos", 1.3}}));
-    }
-    run("item.split", R"({"item":"it_1","at":2.9})");
-    run("item.split", R"({"item":"it_2","at":2.9})");
-    auto saved = requireValue(json::parse(model::serializeProject(app->head())));
-    saved["schema"] = "supple.project/2.31";
-    REQUIRE(writeFileAtomic(root.path / "older.json", text(saved)));
-    run("project.open", R"({"path":"older.json"})");
-    CHECK(source(1).recording == model::kRecordingUnknown);
-    CHECK(source(2).recording == model::kRecordingUnknown);
-    CHECK(peak(render()) > .1);
-    SUBCASE("") {
-        run("audio.recording.join", R"({"items":["it_1","it_2","it_3","it_4"]})");
-        CHECK(peak(render()) < .06);
-        run("history.undo");
-        CHECK(peak(render()) > .1);
-    }
-    SUBCASE("one file is one from then on") {
-        const Id close{Kind::Track, 1};
-        run("audio.recording.join", R"({"items":["it_1","it_3"]})");
-        CHECK(source(1).recording.empty());
-        CHECK(source(2).recording == model::kRecordingUnknown);
-        const Samples cut = render(close);
-        run("item.heal", R"({"items":["it_1","it_3"]})");
-        CHECK(furthest(render(close), cut) < 1e-5);
-    }
 }

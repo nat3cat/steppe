@@ -18,7 +18,7 @@ namespace supple::engine {
 // (MediaImport::ofOneSound). Left alone are files
 // - that only one track plays, one at a time, such as the scenes of a drum part;
 // - of a recording that is stretched, locked or printed already, since an import doesn't change
-//   how what is there sounds, or that an older project left open (model::kRecordingUnknown).
+//   how what is there sounds.
 std::vector<std::vector<model::Id>> recordingsToLink(
     const model::Session& s, const std::vector<std::pair<std::string, std::string>>& alike,
     const std::set<model::Id>& made);

@@ -159,7 +159,7 @@ TEST_CASE("no ceiling and no metadata can be set over the user's default") {
           doctest::Approx(-1).epsilon(0.01));
 }
 
-TEST_CASE("legacy render arguments override the first outputs and the stems members") {
+TEST_CASE("the short render arguments override the first outputs and the stems members") {
     Rig r;
     r.song();
     r.run("project.set",

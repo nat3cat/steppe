@@ -251,18 +251,16 @@ TEST_CASE("note turns: the six plain fields order notes before their turns do") 
     CHECK(q == sequence({low, soft, plain, released, late}));
 }
 
-TEST_CASE("note turns: plain notes keep their form, and a 2.25 file opens unchanged") {
+TEST_CASE("note turns: plain notes keep their form") {
     const Rig r = rig();
-    CHECK(kProjectSchema == "supple.project/2.35");
     const std::string bytes = serializeProject(r.s);
-    CHECK(bytes.find("\"supple.project/2.35\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/3.0\"") != std::string::npos);
     const auto written = sequenceJson(r.s, r.midi);
     CHECK_FALSE(written.find("knobs"));
     CHECK(written == parsed(R"({"ppq": 960, "length": 3840,
         "notes": [[0, 480, 1, 60, 100, 0], [960, 480, 1, 60, 100, 0]]})"));
 
     auto doc = parsed(bytes);
-    doc["schema"] = "supple.project/2.25";
     // A row may leave its release velocity out.
     doc["sources"]["midi"][r.midi.str()]["sequence"]["notes"] =
         parsed("[[0, 480, 1, 60, 100], [960, 480, 1, 60, 100, 0]]");

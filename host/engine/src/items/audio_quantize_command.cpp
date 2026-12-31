@@ -434,14 +434,14 @@ class HitQuantizer {
             to.push_back(targets_[i]);
         }
         from.push_back(length_);
-        if (from.front() > 0) rebase(*s_.items.find(original), 0, from.front(), true);
+        if (from.front() > 0) rebase(*s_.items.find(original), 0, from.front());
         for (std::size_t i = 0; i < pieces.size(); ++i) SUPPLE_TRY(place(pieces[i], i, from, to));
         return {};
     }
 
     // The item's takes `seconds` further in, or out if negative, seen from `at` seconds into the
-    // item that was, with the curves on them (`always`: shiftTakeCurves).
-    void rebase(const model::Item& item, double at, double seconds, bool always = false) {
+    // item that was, with the curves on them.
+    void rebase(const model::Item& item, double at, double seconds) {
         const auto now = app_.view();
         for (Id id : item.takes) {
             const bool midi = model::takeIsMidi(*now.takes.find(id));
@@ -453,7 +453,7 @@ class HitQuantizer {
                 else
                     model::rebaseAudioTake(t, seconds, model::loopSeconds(now, item, t));
             });
-            shiftTakeCurves(app_, id, start_ + at, start_ + at + seconds, always);
+            shiftTakeCurves(app_, id, start_ + at, start_ + at + seconds);
         }
     }
 

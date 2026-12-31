@@ -26,22 +26,15 @@ struct ProjectSetArgs {
 };
 
 // The render settings as the model describes them, with its ID metadata, which a merge replays
-// through. Members from before schema 2.3 (format, bit_depth, secondary, tail_ms) are migrated.
+// through.
 schema::Schema<rs::Settings> renderSchema() {
     auto described = model::schemaOf<model::Project>().jsonSchema()["properties"]["render"];
     described.asObject().erase("default");  // left out, the settings stay as they are
-    return {"render settings",
-            [](const json::Value& v, rs::Settings& out, schema::DecodeCtx& ctx,
-               const std::string& path) {
-                json::Value current = v;
-                if (auto migrated = rs::migrateLegacy(current, path); !migrated) {
-                    ctx.error(migrated.error().code, migrated.error().message,
-                              migrated.error().path, migrated.error().hint);
-                    return false;
-                }
-                return rs::settingsSchema().decodeInto(current, out, ctx, path);
-            },
-            rs::toJson, std::move(described)};
+    return {
+        "render settings",
+        [](const json::Value& v, rs::Settings& out, schema::DecodeCtx& ctx,
+           const std::string& path) { return rs::settingsSchema().decodeInto(v, out, ctx, path); },
+        rs::toJson, std::move(described)};
 }
 
 template <class T>
@@ -156,7 +149,7 @@ void addProjectSet(cmd::Registry& registry) {
         "console6, console7, bshifty or console_zero. All eight are level-matched at unity "
         "staging, and any encode may pair with any decode: a matched pair is the console's "
         "own sound, a mismatched pair deliberate coloration, not transparent. console9 is "
-        "the older switch: true is console9 both ways, false none both ways; it cannot be "
+        "a shorthand: true is console9 both ways, false none both ways; it cannot be "
         "combined with console_encode or console_decode. A change crossfades over 10 ms. "
         "timebase: what items follow when the tempo changes, for items and tracks that "
         "inherit it — beats (default), time or beats_position; they keep their place now. "

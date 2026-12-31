@@ -52,7 +52,7 @@ Result<Sources> join(const TakesArgs& a, Context& ctx) {
     auto files = filesOf(s, a);
     if (!files) return std::move(files).error();
     const Id first = *files->begin();
-    if (files->size() == 1 && s.media.find(first)->recording != model::kRecordingUnknown)
+    if (files->size() == 1)
         return Error("audio.recording", "these all play " + first.str(), "/items",
                      "name items, clips or takes of the files that were recorded together");
     model::joinRecordings(app.txn(), *files);
@@ -96,12 +96,10 @@ void registerRecordingLinkCommands(cmd::Registry& registry) {
     c.description =
         "Microphones of one recording are stretched together, at another speed and along stretch "
         "markers, so they stay in phase. Steppe knows what it recorded together, and an import "
-        "finds it out by the sound. This links other files, such as those of an older project. It "
+        "finds it out by the sound. This links other files. It "
         "is a property of the files, so it "
         "counts wherever else they are played, and files that one of them is linked to already "
-        "are linked too. sources: all files of the recording. One file alone is taken only where "
-        "an older project left it open whether the parts of a take that was cut are stretched as "
-        "one.";
+        "are linked too. sources: all files of the recording.";
     c.examples = {{"Two microphones of a drum kit", j(R"({"items":["it_1","it_2"]})"),
                    j(R"({"sources":["md_1","md_2"]})"), "song_with_two_mics"}};
     c.run = join;
