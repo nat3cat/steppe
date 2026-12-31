@@ -589,11 +589,11 @@ TEST_CASE("an effect of a take that keeps time itself starts with it, whatever t
              {std::pair{0.0, std::pair{0.0, 0.0}}, {0.0, {0.2, 1.3}}, {1.7, {1.0, 2.0}}}) {
             if (rate != 1 && loop.second > 0) continue;  // no render follows both
             CAPTURE(from);
-            const auto render = [&, from = from, loop = loop](std::uint32_t block) {
+            const auto render = [&, start = from, round = loop](std::uint32_t block) {
                 auto pool = makePool();
                 OfflineSettings settings{
-                    .startSeconds = from, .endSeconds = from + 3, .blockSize = block};
-                if (loop.second > 0) settings.loop = loop;
+                    .startSeconds = start, .endSeconds = start + 3, .blockSize = block};
+                if (round.second > 0) settings.loop = round;
                 settings.projectDir = p.app->projectDir();
                 return requireValue(renderOffline(session, pool, settings));
             };
