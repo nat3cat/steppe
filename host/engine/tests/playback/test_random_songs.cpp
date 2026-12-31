@@ -865,8 +865,11 @@ Failure Player::steps(const How& how, const Heard& heard) const {
             if (e.value->target.param == "playrate") drawn.push_back(e.value.get());
         return std::pair{head.project->playrate.rate, drawn};
     };
-    if (std::ranges::any_of(song.heads,
-                            [&](const auto& h) { return rate(h) != rate(song.heads[0]); }))
+    // (Its curve stands in beats, and is elsewhere at another tempo.)
+    if (std::ranges::any_of(song.heads, [&](const auto& h) {
+            return rate(h) != rate(song.heads[0]) ||
+                   (!rate(h).second.empty() && !h.tempo.sameStorage(song.heads[0].tempo));
+        }))
         near += 12000;
     constexpr double kFade = 1.7 / 144;    // the steepest frame of a fade
     constexpr std::int64_t kTurns = 4800;  // an edit is heard by then
@@ -954,8 +957,15 @@ Failure Player::steps(const How& how, const Heard& heard) const {
         // A launch comes at a beat of its own, before the next action or behind it.
         auto launched = from;
         launched.launches = from.later;
-        for (const Stretch* played : std::array<const Stretch*, 2>{&from, &launched}) {
-            if (played == &launched && from.later == from.launches) break;
+        std::vector<const Stretch*> all{&from};
+        if (from.later != from.launches) all.push_back(&launched);
+        // (And what was asked for just before this action may be heard only behind it.)
+        auto unheard = from;
+        for (std::size_t e = i; e > 0 && from.from - heard.songs[e].from <= lead; --e)
+            if (song.actions[heard.songs[e].action].what == Action::Do::Launch)
+                unheard.launches = heard.songs[e - 1].launches;
+        if (unheard.launches != from.launches) all.push_back(&unheard);
+        for (const Stretch* played : all) {
             if (!startsAlike(*played)) return {};
             // (No render follows a playrate through a loop.)
             if (played->loop.active() && rated(song.heads[from.head])) return {};
