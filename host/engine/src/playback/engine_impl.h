@@ -503,10 +503,11 @@ struct Engine::Impl {
     void startPlay(const CountRequest* count);
     // One executor's share of a plan: stops what it owns that `next` lacks,
     // then starts what `next` has once the other executor has let go.
-    // `handed`: instances moving to the other executor with their state (no reset).
+    // `handed`: instances moving to the other executor with their state (no reset). `refuses`:
+    // those that the other one left so are not taken up as they are.
     void adoptShare(std::vector<host::Instance*>& owned, const std::vector<host::Instance*>* next,
-                    const void* self,
-                    const std::vector<host::Instance*>* handed = nullptr) SUPPLE_RT;
+                    const void* self, const std::vector<host::Instance*>* handed,
+                    bool refuses) SUPPLE_RT;
     void startFree(std::vector<host::Instance*>& owned, const std::vector<host::Instance*>* next,
                    const void* self) SUPPLE_RT;
     // Frees the plans no executor can still use; returns the oldest
@@ -1333,7 +1334,7 @@ struct Engine::Impl {
     // carried out here alone (continuity.h), and the plug-ins of those that begin afresh are reset.
     // `before`: the plan it ran until here, where that is another.
     void cross(ExecutorState& x, const detail::Boundary& at,
-               const detail::Plan* before = nullptr) SUPPLE_RT;
+               detail::Plan* before = nullptr) SUPPLE_RT;
     // Resets those of `x.resets_`. The device callback can share the ones in process with its live
     // pool.
     void resetMarked(ExecutorState& x) SUPPLE_RT;

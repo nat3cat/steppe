@@ -42,7 +42,7 @@ const std::vector<host::Instance*>& ownInstances(const detail::Plan& p, NodeClas
 
 void Engine::Impl::adoptShare(std::vector<host::Instance*>& owned,
                               const std::vector<host::Instance*>* next, const void* self,
-                              const std::vector<host::Instance*>* handed) SUPPLE_RT {
+                              const std::vector<host::Instance*>* handed, bool refuses) SUPPLE_RT {
     // Stop what the new plan no longer gives this executor, keep the rest
     // (lists are sorted; capacity was reserved and checked in load()).
     std::size_t kept = 0;
@@ -64,6 +64,10 @@ void Engine::Impl::adoptShare(std::vector<host::Instance*>& owned,
     if (next)
         for (host::Instance* in : *next) in->forgetRefusal();  // retry with a new plan
     startFree(owned, next, self);
+    // One that the other executor left as it was, for an offer that this one doesn't accept, holds
+    // what belongs elsewhere in the song. (On a node of its own too: an effect moves between them.)
+    if (refuses)
+        for (std::size_t i = kept; i < owned.size(); ++i) owned[i]->reset();
 }
 
 void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
@@ -191,7 +195,7 @@ void Engine::Impl::resetMarked(ExecutorState& x) SUPPLE_RT {
 }
 
 void Engine::Impl::cross(ExecutorState& x, const detail::Boundary& at,
-                         const detail::Plan* before) SUPPLE_RT {
+                         detail::Plan* before) SUPPLE_RT {
     if (!x.plan_) return;
     const NodeClass cls = nodeClass(executorOf(x));
     const auto& share = ownInstances(*x.plan_, cls);
@@ -280,7 +284,8 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
     detail::adoptRackModules(previous ? &ownModules(*previous, cls) : nullptr,
                              next ? &ownModules(*next, cls) : nullptr, &x.processing_);
     adoptShare(x.processing_, next ? &ownInstances(*next, cls) : nullptr, &x.processing_,
-               offers ? &next->liveInstances : nullptr);
+               offers ? &next->liveInstances : nullptr,
+               next && args.executor == Executor::Live && next->hand.launches && !args.handedOver);
     // (c) The swap and the rate hand position.
     x.plan_ = next;
     if (next && args.takesRateHand() && next->rateEnabled) x.pos_ = next->rateHandDevice;
@@ -298,7 +303,6 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
         cross(x, {.kind = Kind::Plan}, previous);
     } else if (next.split) {
         cross(x, {.kind = Kind::Plan, .placed = x.ready_, .handedOver = args.handedOver}, previous);
-        if (previous && previous->split && !args.handedOver) detail::endLeftIns(next, *previous);
     } else {
         x.ready_ = x.ringsOn_ = false;  // the region is gone
     }

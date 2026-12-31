@@ -235,6 +235,11 @@ struct RestartTail {
         midway = playedOn;
         restartIn(silent);
     }
+    // It goes on for `frames`, and restarts then.
+    void restartBehind(double rate, std::int64_t frames) noexcept SUPPLE_RT {
+        length = FadingStep::framesAt(rate);
+        restartIn(frames);
+    }
     // It has been left out until now, and comes in with the next frame.
     void beginAgain(double rate) noexcept SUPPLE_RT {
         settle();

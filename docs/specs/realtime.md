@@ -173,13 +173,16 @@ in one place, `becomes()` in `playback/continuity.h`, for every executor alike (
 
 | | goes on with all it holds | rings on | begins afresh |
 | --- | --- | --- | --- |
-| a new plan | what the executor ran, and what it is handed | | what it did not run |
+| a new plan | what the executor ran, what it is handed, and what is new | | what another executor ran and doesn't hand over |
 | a start | live nodes | | the others |
 | a cut | | what someone has been heard through | the others |
 
 *Rings on* means that the song's part ends and what sounds plays on. *Afresh* means that the node holds nothing any more, as
 where an offline render begins, and that its plug-ins are reset. `cross()` carries that out for the executor's nodes, and is
-the only thing that does. Where two boundaries fall on one frame they are crossed one after the other, each whole: a cut
+the only thing that does. **An edge between two nodes follows from its ends:** it goes on where both do. What comes
+from a source that alone goes on has been playing and is heard at its end for the first time, so the step into it is taken off
+(`beginEdge`). What comes from a source that alone begins afresh fades out from what it brought last (`breakEdge`).
+Where two boundaries fall on one frame they are crossed one after the other, each whole: a cut
 that the callback still owes comes before a plan it goes on with.
 
 ### Cuts and monitoring
@@ -192,7 +195,7 @@ well, playback fades where it joins the input: every edge into a strip that inpu
 own items and clips. (A frozen track plays its print whatever comes in, so what it feeds fades as well.) A plan that no
 longer plays that input waits for what ends there, those 3 ms and, while the song stands still, the latency of the way
 to the output. If it starts meanwhile, what is still on its way fades there and then, and so it does in a strip that
-input goes on reaching (`endLeftIns`). Where the song jumps with that plan (under a playrate, or in another tempo), the
+input goes on reaching (`breakEdge`). Where the song jumps with that plan (under a playrate, or in another tempo), the
 jump waits too, and the song stands until then. What has begun to fade in when a plan changes where that happens goes
 on where it began (`CutTail::move`), because a plug-in in between still holds what has not risen yet. It also goes on
 at the pace it had when the new plan makes the way there longer or shorter (`CutTail::late`). Another cut that comes

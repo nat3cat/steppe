@@ -41,8 +41,10 @@ struct Boundary {
     bool handedOver = false;
 };
 
-// `ran`: the executor ran the node in its plan until here.
-constexpr Goes becomes(const Boundary& at, bool ran, bool live, bool heard, bool ringsOn) noexcept {
+// `elsewhere`: another executor ran the node in the plan until here, so that what it holds is of
+// that one's place in the song, or gone.
+constexpr Goes becomes(const Boundary& at, bool elsewhere, bool live, bool heard,
+                       bool ringsOn) noexcept {
     switch (at.kind) {
         case Boundary::Kind::Start:  // monitored strips play on
             return live ? Goes::On : Goes::Afresh;
@@ -51,17 +53,17 @@ constexpr Goes becomes(const Boundary& at, bool ran, bool live, bool heard, bool
         case Boundary::Kind::Plan:
             break;
     }
-    if (!ran) return at.handedOver ? Goes::On : Goes::Afresh;
+    if (elsewhere) return at.handedOver ? Goes::On : Goes::Afresh;
     // (One that somebody is heard through only from here on has nothing of theirs to go on with
     // over the cut that is owed.)
     return at.placed || !heard || ringsOn ? Goes::On : Goes::Afresh;
 }
 
 // The nodes of `cls` in `p`, which their executor plays from `pos` on, cross a boundary: each is
-// located there, and keeps or forgets what it holds. `before`: the plan it ran until here; null: it
-// ran none. `resets`: set where the plug-in at that place of `share`, the executor's own, is to be
-// reset.
-void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, const Plan* before,
+// located there, and keeps or forgets what it holds. `before`: the plan it ran until here, already
+// carried over (carryMix); null: it ran none. `resets`: set where the plug-in at that place of
+// `share`, the executor's own, is to be reset.
+void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, Plan* before,
            std::span<host::Instance* const> share = {}, std::span<bool> resets = {}) SUPPLE_RT;
 
 // The song's notes end with the next block in the strips of `cls` that ring on over a cut.

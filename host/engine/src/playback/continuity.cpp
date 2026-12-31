@@ -244,13 +244,67 @@ void endSong(Plan& p, NodeClass cls) SUPPLE_RT {
         if (inClass(cls, n.live) && n.ringsOn()) endSong(n);
 }
 
-void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, const Plan* before,
+namespace {
+// A plan as an executor crosses into it: who ran what until here.
+struct Crossing {
+    const Boundary& at;
+    NodeClass cls;
+    Plan* before;  // the plan until here; null: none
+    // Whether the executor had live nodes of its own in `before`, or rendered ones.
+    bool regionRan;
+
+    Goes of(const Node& n) const SUPPLE_RT {
+        bool elsewhere = false;
+        if (at.kind == Boundary::Kind::Plan) {
+            const Node* const old = before ? findNode(*before, n.id) : nullptr;
+            // (The first plan's instances and modules come from the pool, with what they held.)
+            elsewhere = !before || (old && !ranHere(*old));
+        }
+        return becomes(at, elsewhere, n.live, n.heard, n.ringsOn());
+    }
+    bool ranHere(const Node& old) const SUPPLE_RT {
+        return inClass(cls, old.live) && (cls != NodeClass::Live || regionRan);
+    }
+};
+
+// The edges into `n`, which goes on or begins afresh with a plan. An edge goes on where both of its
+// ends do. From a source that alone goes on, what it brings has been playing and is new here; from
+// one that alone begins afresh, what it brought ends. (But for what the cut has ended that is owed
+// yet: that of the sources which this executor didn't run.)
+void crossEdges(Plan& p, Node& n, Goes goes, const Crossing& c) SUPPLE_RT {
+    const Node* const was = findNode(*c.before, n.id);
+    const bool joins = goes == Goes::Afresh || (was && !c.ranHere(*was));
+    const bool ran = p.ran[n.live ? 1 : 0];  // carried over: only what was heard can step
+    for (const std::size_t ei : n.in) {
+        Edge& e = p.edges[ei];
+        const Node& source = p.nodes[e.from];
+        const Node* const old = e.midi ? nullptr : findNode(*c.before, source.id);
+        if (!old) continue;  // a new one begins with its edges (carryInEdges)
+        // (What another executor runs goes on there, unless it was run here.)
+        const bool own = inClass(c.cls, source.live);
+        const bool goesOn = own ? c.of(source) == Goes::On : !c.ranHere(*old);
+        if (joins && goesOn && ran && (own ? c.ranHere(*old) : goes == Goes::Afresh))
+            beginEdge(p, e, c.before, c.cls);
+        else if (!joins && !goesOn && (c.at.placed || c.ranHere(*old)))
+            breakEdge(p, e, c.at.handedOver);
+    }
+}
+
+// What rings on over a cut into `n`, which begins afresh, is heard there for the first time.
+void hearRinging(Plan& p, Node& n) SUPPLE_RT {
+    if (!n.heard) return;
+    for (const std::size_t ei : n.in)
+        if (Edge& e = p.edges[ei]; !e.midi && !e.cutsHere && p.nodes[e.from].ringsOn())
+            beginEdge(p, e, nullptr, NodeClass::All);
+}
+}  // namespace
+
+void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, Plan* before,
            std::span<host::Instance* const> share, std::span<bool> resets) SUPPLE_RT {
     using Kind = Boundary::Kind;
-    if (at.kind == Kind::Plan && cls == NodeClass::Live && before && !before->split)
-        before = nullptr;  // it ran nothing of that one
+    const Crossing crossing{at, cls, before, before && (cls != NodeClass::Live || before->split)};
     for (const bool live : {false, true}) {
-        const bool goesOn = at.kind == Kind::Plan    ? before || at.handedOver
+        const bool goesOn = at.kind == Kind::Plan    ? crossing.regionRan || at.handedOver
                             : at.kind == Kind::Start ? live
                                                      : false;
         if (!inClass(cls, live) || goesOn) continue;
@@ -260,12 +314,6 @@ void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, const P
     if (at.kind == Kind::Cut && at.cut == Cut::Hard)  // nothing fades in
         for (OutputTap& o : p.outputs)
             if (inClass(cls, p.nodes[o.node].live)) o.waits = false;
-    const auto ran = [&](const Node& n) SUPPLE_RT {
-        // (The other executors play what is new from here on, as the plan has it.)
-        if (cls != NodeClass::Live) return before != nullptr;
-        const Node* const old = before ? findNode(*before, n.id) : nullptr;
-        return old && old->live;
-    };
     const auto reset = [&](const Stage& st) SUPPLE_RT {
         const auto it = std::lower_bound(share.begin(), share.end(), st.instance);
         if (st.instance && it != share.end() && *it == st.instance)
@@ -273,25 +321,22 @@ void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, const P
     };
     for (Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
-        const Goes goes =
-            becomes(at, at.kind == Kind::Plan && ran(n), n.live, n.heard, n.ringsOn());
+        const Goes goes = crossing.of(n);
         if (goes == Goes::On && at.kind != Kind::Plan) continue;  // it is where it was
         if (goes == Goes::RingsOn) endSong(n);
         locateNode(p, n, pos, goes);
+        if (goes == Goes::Afresh && (at.kind == Kind::Plan || at.cut == Cut::RingOn))
+            forgetPlayed(p, n);  // the device's own fade ends what was heard of it
+        if (at.kind == Kind::Plan && crossing.regionRan) crossEdges(p, n, goes, crossing);
         if (goes == Goes::On) continue;
         for (const TakeChain& tc : n.takeChains)
             for (const Stage& st : tc.chain) reset(st);
         if (goes == Goes::RingsOn) continue;
         for (const auto* chain : {&n.rackStages, &n.inputChain, &n.chain})
             for (const Stage& st : *chain) reset(st);
-        if (at.kind == Kind::Plan || (at.kind == Kind::Cut && at.cut == Cut::RingOn)) {
-            // The device's own fade ends what was heard of it, and nothing it holds may be heard
-            // beside that.
-            forgetPlayed(p, n);
-            hearRingingIns(p, n);
-        } else if (at.kind == Kind::Cut && at.cut == Cut::Afresh) {
-            smoothRestart(p, n);
-        }
+        if (at.kind != Kind::Cut) continue;
+        if (at.cut == Cut::RingOn) hearRinging(p, n);
+        if (at.cut == Cut::Afresh) smoothRestart(p, n);
     }
 }
 

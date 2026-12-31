@@ -10,10 +10,10 @@ using At = Boundary::Kind;
 
 namespace {
 struct Facts {
-    bool ran = false, live = false, heard = false, wasHeard = false;
+    bool elsewhere = false, live = false, heard = false, wasHeard = false;
 };
 constexpr Goes at(const Boundary& boundary, const Facts& n) {
-    return becomes(boundary, n.ran, n.live, n.heard, n.heard && n.wasHeard);
+    return becomes(boundary, n.elsewhere, n.live, n.heard, n.heard && n.wasHeard);
 }
 template <class F>
 void eachNode(F&& f) {
@@ -39,15 +39,15 @@ TEST_CASE("continuity: a start leaves the live nodes alone, and begins the other
     });
 }
 
-TEST_CASE("continuity: a plan goes on with what its executor ran, and with what it is handed") {
+TEST_CASE("continuity: a plan goes on with all but what another executor ran and keeps") {
     eachNode([](const Facts& n) {
-        CHECK(at({.kind = At::Plan}, n) == (n.ran ? Goes::On : Goes::Afresh));
+        CHECK(at({.kind = At::Plan}, n) == (n.elsewhere ? Goes::Afresh : Goes::On));
         CHECK(at({.kind = At::Plan, .handedOver = true}, n) == Goes::On);
         // An executor without a place in the song owes its nodes a cut. What is heard through a
         // strip from this plan on was the song's alone before.
         const bool songs = n.heard && !n.wasHeard;
         CHECK(at({.kind = At::Plan, .placed = false}, n) ==
-              (n.ran && !songs ? Goes::On : Goes::Afresh));
+              (n.elsewhere || songs ? Goes::Afresh : Goes::On));
     });
 }
 

@@ -17,15 +17,13 @@ namespace supple::engine::detail {
 void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass) SUPPLE_RT;
 // What each Out of a rack plays, by what plays into it now and before.
 void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT;
-// The edges into `n`, live in `to` and the renderer's in `from`, from strips that were live there:
-// each is new, as nothing live fed the renderer, and what it brings has been playing.
-void joinInEdges(Plan& to, Node& n, Plan& from) SUPPLE_RT;
-// The edges into `n`, which has just started afresh, from strips that ring on over a cut: what they
-// bring has been playing, and arrives here for the first time.
-void hearRingingIns(Plan& p, Node& n) SUPPLE_RT;
-// The edges from strips that were live in `from`, which `to` leaves to the renderer where the song
-// doesn't play on: what is on its way through them is gone, and what each brought last fades.
-void endLeftIns(Plan& to, const Plan& from) SUPPLE_RT;
+// What `edge` brings has been playing, and is heard at its end for the first time. What was on its
+// way from there to somewhere else in `from`, for a node of `cls`, is on its way here. (`from`
+// null: nothing is.)
+void beginEdge(Plan& to, Edge& edge, Plan* from, NodeClass cls) SUPPLE_RT;
+// What `edge` brings begins afresh at its source. `playsOn`: the song goes on there, and what is on
+// its way arrives before; otherwise that is gone. What it brought last fades.
+void breakEdge(Plan& p, Edge& edge, bool playsOn) SUPPLE_RT;
 // Each place in a node's chain and its input chain, by what plays into it now and before.
 void carryChainSteps(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT;
 // How the plug-ins of a take that plays on come to what they hear in `tc` (Stage::lacks), and the

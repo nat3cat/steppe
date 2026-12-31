@@ -240,33 +240,25 @@ void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_
         }
 }
 
-void joinInEdges(Plan& to, Node& n, Plan& from) SUPPLE_RT {
-    if (!from.ran[1]) return;
-    for (const std::size_t ei : n.in) {
-        Edge& edge = to.edges[ei];
-        const Node* const source = findNode(from, edge.fromId);
-        if (source && source->live && !edge.midi)
-            begin(to, edge, elsewhere(from, edge, NodeClass::Live));
-    }
+void beginEdge(Plan& to, Edge& edge, Plan* from, NodeClass cls) SUPPLE_RT {
+    begin(to, edge, from ? elsewhere(*from, edge, cls) : nullptr);
 }
 
-void hearRingingIns(Plan& p, Node& n) SUPPLE_RT {
-    for (const std::size_t ei : n.in)
-        if (Edge& edge = p.edges[ei]; !edge.midi && !edge.cutsHere && p.nodes[edge.from].ringsOn())
-            begin(p, edge, nullptr);
-}
-
-void endLeftIns(Plan& to, const Plan& from) SUPPLE_RT {
-    for (const std::size_t ei : to.frontier) {
-        Edge& edge = to.edges[ei];
-        const Node* const source = findNode(from, edge.fromId);
-        if (edge.midi || !source || !source->live) continue;
-        edge.delay.clear();
-        restart(edge.restartTails, to.rate, 0);
-        for (Edge::AuxLink& link : edge.auxLinks) {
-            link.delay.clear();
-            link.restart.restart(to.rate, true);
-        }
+void breakEdge(Plan& p, Edge& edge, bool playsOn) SUPPLE_RT {
+    const auto ends = [&](auto& line, RestartTail& tail) SUPPLE_RT {
+        if (playsOn && line.length > 0)
+            tail.restartBehind(p.rate, line.length);
+        else
+            tail.restart(p.rate, true);
+    };
+    const auto clear = [&](auto& line) SUPPLE_RT {
+        if (!playsOn) line.clear();
+    };
+    clear(edge.delay);
+    for (RestartTail& tail : edge.restartTails) ends(edge.delay, tail);
+    for (Edge::AuxLink& link : edge.auxLinks) {
+        clear(link.delay);
+        ends(link.delay, link.restart);
     }
 }
 
