@@ -825,6 +825,11 @@ TEST_CASE("what a strip still has on its way after a stop fades when the strip g
                             if (when != Edit::BeforeStop) disarm();
                             if (when == Edit::Later) rig.runInStep(kBlock);
                             if (starts) rig.play();
+                            // (Under a playrate it is made again for where the song stands.)
+                            for (int i = 0; rate != 1 && i < 16; ++i) {
+                                rig.engine.service();
+                                rig.runInStep(kBlock);
+                            }
                             rig.runInStep(4800);
                             rig.run(4800);
                             CHECK(rig.engine.processErrors() == 0);

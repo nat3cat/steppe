@@ -449,11 +449,12 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t& frames) SUPPLE_RT {
     detail::Plan* plan = exec(Executor::Callback).plan_;
     const auto epoch = callback().xport_.epoch;
     const bool jumps = epoch != callback().rtEpoch_;
+    const std::int64_t onTheWay = plan && !wantNow() ? plan->latest : 0;
     callback().fadesFirst_ = false;
     if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
         detail::Plan* latest = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
         if (!latest || callback().xport_.seekSeq < latest->seekSequence) return plan;
-        if (!fadesFirst(plan, *latest, jumps)) return latest;
+        if (!fadesFirst(plan, *latest, jumps, onTheWay)) return latest;
         // (In another tempo the song is elsewhere at the same second.)
         callback().fadesFirst_ = jumps && wantNow() && latest->seekSequence > plan->seekSequence &&
                                  latest->timeMap != plan->timeMap;
@@ -482,7 +483,7 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t& frames) SUPPLE_RT {
         if (candidate->rateEnabled && shared_.xport.loop_.request.load(std::memory_order_relaxed) !=
                                           callback().xport_.loopSeq)
             break;
-        if (immediate && fadesFirst(plan, *candidate, jumps)) {
+        if (immediate && fadesFirst(plan, *candidate, jumps, onTheWay)) {
             callback().fadesFirst_ = jumps && wantNow();
             break;
         }
