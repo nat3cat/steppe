@@ -214,6 +214,41 @@ TEST_CASE("anticipative monitoring: heard while stopped; arming mid-play hands t
     CHECK(engine.lastStopOnAudioThread());
 }
 
+TEST_CASE("an instrument handed to the live region is reset once where the region starts afresh" *
+          doctest::description("rt")) {
+    // The renderer leaves it as it plays. A stop before the callback takes the plan makes the
+    // region begin elsewhere: what the instrument holds is forgotten as the plan comes in and as
+    // the region is placed, and a plug-in's reset is not repeated between the two.
+    for (const bool stopped : {false, true}) {
+        CAPTURE(stopped);
+        const model::Session session = synthSession();
+        auto [pool, media, backend, engine] =
+            ManualRig({.workers = 0}, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                      {.captureFrames = 96000});
+        REQUIRE(engine.load(session));
+        REQUIRE(engine.awaitPlan());
+        engine.play();
+        runAhead(engine, backend, 12, 256);
+        const host::Instance* const synth = pool.find(session.fx.begin()->id);
+        REQUIRE(synth);
+        REQUIRE(engine.load(monitoring(session, model::Monitor::On)));
+        REQUIRE(engine.awaitPlan());
+        REQUIRE(EngineTestAccess::latestPlan(engine).hand.launches);
+        const auto before = synth->resets();
+        if (stopped) {
+            engine.pause();
+            REQUIRE(engine.awaitTransport());
+            backend.run(1);
+            CHECK(synth->resets() == before + 2);
+        } else {
+            runAhead(engine, backend, 60, 256);
+            CHECK(synth->resets() == before);
+        }
+        CHECK(engine.processErrors() == 0);
+        engine.stop();
+    }
+}
+
 TEST_CASE("anticipative monitoring with a loop: identical to the in-callback reference" *
           doctest::description("rt")) {
     model::Session s = withVocal(true);

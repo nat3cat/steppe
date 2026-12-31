@@ -503,11 +503,12 @@ struct Engine::Impl {
     void startPlay(const CountRequest* count);
     // One executor's share of a plan: stops what it owns that `next` lacks,
     // then starts what `next` has once the other executor has let go.
-    // `handed`: instances moving to the other executor with their state (no reset). `refuses`:
-    // those that the other one left so are not taken up as they are.
+    // `handed`: instances moving to the other executor with their state (no reset). `refused`,
+    // unless empty: those that the other one left so are not taken up as they are. They are marked
+    // there, by their place in `next`, and cross() resets them with the rest.
     void adoptShare(std::vector<host::Instance*>& owned, const std::vector<host::Instance*>* next,
                     const void* self, const std::vector<host::Instance*>* handed,
-                    bool refuses) SUPPLE_RT;
+                    std::span<bool> refused) SUPPLE_RT;
     void startFree(std::vector<host::Instance*>& owned, const std::vector<host::Instance*>* next,
                    const void* self) SUPPLE_RT;
     // Frees the plans no executor can still use; returns the oldest
@@ -1187,7 +1188,7 @@ struct Engine::Impl {
         std::uint64_t errorsSeen_ = 0;
         std::uint64_t leavesSeen_ = 0;  // leaves_ as releaseLeaving() last read it
         std::int64_t leavingLeft_ = 0;  // the frames in which those that leave fade out
-        // cross()'s own: which of its share of the plan's instances it resets.
+        // Which of its share of the plan's instances the next cross() resets.
         std::array<bool, kMaxInstances> resets_{};
     };
     std::array<ExecutorState, 3> exec_;  // by Executor; through exec()

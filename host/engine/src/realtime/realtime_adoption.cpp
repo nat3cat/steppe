@@ -42,7 +42,8 @@ const std::vector<host::Instance*>& ownInstances(const detail::Plan& p, NodeClas
 
 void Engine::Impl::adoptShare(std::vector<host::Instance*>& owned,
                               const std::vector<host::Instance*>* next, const void* self,
-                              const std::vector<host::Instance*>* handed, bool refuses) SUPPLE_RT {
+                              const std::vector<host::Instance*>* handed,
+                              std::span<bool> refused) SUPPLE_RT {
     // Stop what the new plan no longer gives this executor, keep the rest
     // (lists are sorted; capacity was reserved and checked in load()).
     std::size_t kept = 0;
@@ -66,8 +67,10 @@ void Engine::Impl::adoptShare(std::vector<host::Instance*>& owned,
     startFree(owned, next, self);
     // One that the other executor left as it was, for an offer that this one doesn't accept, holds
     // what belongs elsewhere in the song. (On a node of its own too: an effect moves between them.)
-    if (refuses)
-        for (std::size_t i = kept; i < owned.size(); ++i) owned[i]->reset();
+    if (!refused.empty())
+        for (std::size_t i = kept; i < owned.size(); ++i)
+            refused[static_cast<std::size_t>(
+                std::lower_bound(next->begin(), next->end(), owned[i]) - next->begin())] = true;
 }
 
 void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
@@ -200,9 +203,9 @@ void Engine::Impl::cross(ExecutorState& x, const detail::Boundary& at,
     const NodeClass cls = nodeClass(executorOf(x));
     const auto& share = ownInstances(*x.plan_, cls);
     const auto resets = std::span<bool>(x.resets_).first(share.size());
-    std::fill(resets.begin(), resets.end(), false);
     detail::cross(*x.plan_, cls, at, x.pos_, before, share, resets);
     resetMarked(x);
+    std::fill(resets.begin(), resets.end(), false);
     if (at.kind == detail::Boundary::Kind::Cut) x.rangOn_ = at.cut == Cut::RingOn;
 }
 
@@ -273,9 +276,11 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
     // (b) Its rack modules, then its share of the instances.
     detail::adoptRackModules(previous ? &ownModules(*previous, cls) : nullptr,
                              next ? &ownModules(*next, cls) : nullptr, &x.processing_);
+    std::span<bool> refused;
+    if (next && args.executor == Executor::Live && next->hand.launches && !args.handedOver)
+        refused = std::span<bool>(x.resets_).first(next->liveInstances.size());
     adoptShare(x.processing_, next ? &ownInstances(*next, cls) : nullptr, &x.processing_,
-               offers ? &next->liveInstances : nullptr,
-               next && args.executor == Executor::Live && next->hand.launches && !args.handedOver);
+               offers ? &next->liveInstances : nullptr, refused);
     // (c) The swap and the rate hand position.
     x.plan_ = next;
     if (next && args.takesRateHand() && next->rateEnabled) x.pos_ = next->rateHandDevice;
