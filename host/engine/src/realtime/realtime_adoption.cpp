@@ -277,6 +277,9 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
     }
     if (next && args.handsOff()) next->hand.state = next->hand.launches = offers;
     if (next && args.executor == Executor::Live) shared_.launch.takeBackJoined(*next, args.epoch);
+    // (The step where what it played ends is of the offer too, and not of a node.)
+    if (next && args.executor == Executor::Live && next->hand.launches && !args.handedOver)
+        next->outputSteps = {};
     // (b) Its rack modules, then its share of the instances.
     detail::adoptRackModules(previous ? &ownModules(*previous, cls) : nullptr,
                              next ? &ownModules(*next, cls) : nullptr, &x.processing_);

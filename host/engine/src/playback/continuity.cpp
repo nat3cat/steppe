@@ -297,9 +297,11 @@ void cross(Plan& p, NodeClass cls, const Boundary& at, std::int64_t pos, Plan* b
         p.fold(live) = {};  // what is behind has no pass before to play to its end
         p.ran[live ? 1 : 0] = false;
     }
-    if (at.kind == Kind::Cut && at.cut == Cut::Hard)  // nothing fades in
+    if (at.kind == Kind::Cut && at.cut == Cut::Hard) {  // nothing fades in, or out
         for (OutputTap& o : p.outputs)
             if (inClass(cls, p.nodes[o.node].live)) o.waits = false;
+        if (inClass(cls, p.split)) p.outputSteps = {};
+    }
     const auto reset = [&](const Stage& st) SUPPLE_RT {
         const auto it = std::lower_bound(share.begin(), share.end(), st.instance);
         if (st.instance && it != share.end() && *it == st.instance)

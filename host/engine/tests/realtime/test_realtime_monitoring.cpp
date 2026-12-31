@@ -298,6 +298,44 @@ TEST_CASE("an effect moved to a monitored track as the song jumps brings nothing
     engine.stop();
 }
 
+TEST_CASE("the step of an output that is taken away ends where the song is cut hard" *
+          doctest::description("rt")) {
+    // Of what the renderer offered with the plan, too, where the callback doesn't take that up.
+    for (const bool splits : {false, true})
+        for (const EngineOptions& options : kBothExecutors) {
+            CAPTURE(splits);
+            CAPTURE(options.anticipative);
+            model::EditTxn t(withVocal(splits), 9);
+            t.modify<model::Track>(kMaster, [](auto& m) { m.hwOutput = std::vector<int>{3, 4}; });
+            auto [pool, media, backend, engine] =
+                ManualRig(withoutDeviceFades(options),
+                          {.sampleRate = 48000, .blockSize = 32, .inputs = 2, .outputs = 4},
+                          {.captureFrames = 96000});
+            REQUIRE(engine.load(withVocal(false)));
+            REQUIRE(engine.awaitPlan());
+            engine.play();
+            // Into a note, also where the renderer is ahead.
+            runCycles(engine, backend, options, options.anticipative ? 700 : 300, 32);
+            REQUIRE(engine.load(t.commit().value()));
+            REQUIRE(engine.awaitPlan());
+            if (!options.anticipative) backend.run(1);
+            const auto& plan = EngineTestAccess::latestPlan(engine);
+            if (splits || !options.anticipative) REQUIRE(plan.outputSteps[0].running());
+            engine.pause();
+            REQUIRE(engine.awaitTransport());
+            const auto from = std::size_t(backend.cycles() * 32);
+            backend.run(20);
+            const auto& heard = backend.capture().channels;
+            for (std::size_t c = 0; c < 4; ++c) {
+                CAPTURE(c);
+                CHECK(std::all_of(heard[c].begin() + std::ptrdiff_t(from),
+                                  heard[c].begin() + std::ptrdiff_t(from + 640),
+                                  [](float x) { return x == 0.f; }));
+            }
+            engine.stop();
+        }
+}
+
 TEST_CASE("anticipative monitoring with a loop: identical to the in-callback reference" *
           doctest::description("rt")) {
     model::Session s = withVocal(true);
