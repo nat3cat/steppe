@@ -179,7 +179,8 @@ Status turn(const Audio& a, const Audio& b, const std::vector<std::size_t>& turn
     std::vector<std::vector<double>> sums(channels, std::vector<double>(size));
     std::vector<std::vector<double>> angle(angles, std::vector<double>(bins));
     std::vector<Spectrum> on(angles, Spectrum(bins)), back(angles, Spectrum(bins));
-    Spectrum apart(bins);
+    Spectrum apart(bins), around(bins);
+    std::vector<double> goesOn(bins);
     const std::size_t blocks = (size - length) / hop + 1;
     for (std::size_t i = 0; i < blocks; ++i) {
         const std::size_t at = i * hop;
@@ -204,15 +205,26 @@ Status turn(const Audio& a, const Audio& b, const std::vector<std::size_t>& turn
             }
             constexpr std::array<double, 4> kNear{1, .85, .5, .15};
             for (std::size_t k = 0; k < bins; ++k) {
-                std::complex<double> sum = apart[k];
+                around[k] = apart[k];
                 for (std::size_t d = 1; d < kNear.size(); ++d) {
-                    if (k >= d) sum += kNear[d] * apart[k - d];
-                    if (k + d < bins) sum += kNear[d] * apart[k + d];
+                    if (k >= d) around[k] += kNear[d] * apart[k - d];
+                    if (k + d < bins) around[k] += kNear[d] * apart[k + d];
                 }
-                const double now = std::arg(sum);
-                double& by = angle[g][k];
                 // (From one block to the next it goes on, and not once around.)
-                by = i == 0 ? now : by + std::remainder(now - by, 2 * std::numbers::pi);
+                const double now = std::arg(around[k]), was = angle[g][k];
+                goesOn[k] = i == 0 ? now : was + std::remainder(now - was, 2 * std::numbers::pi);
+            }
+            for (std::size_t k = 0; k < bins; ++k) {
+                // Nor does one bin of a partial turn the other way round than the loudest of it.
+                std::size_t most = k;
+                for (std::size_t here = bins; here != most;) {
+                    here = most;
+                    for (const std::size_t n :
+                         {here - std::min<std::size_t>(here, 1), std::min(here + 1, bins - 1)})
+                        if (std::norm(around[n]) > std::norm(around[most])) most = n;
+                }
+                double& by = angle[g][k];
+                by = goesOn[most] + std::remainder(goesOn[k] - goesOn[most], 2 * std::numbers::pi);
                 on[g][k] = std::polar(1 - along, along * by);
                 back[g][k] = std::polar(along, (along - 1) * by);
             }

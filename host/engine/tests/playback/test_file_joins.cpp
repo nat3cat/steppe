@@ -503,6 +503,25 @@ TEST_CASE("stretched items of different files that lie edge to edge sound withou
         }
 }
 
+// Where the phase of one turns to that of the other, by about half a turn here.
+TEST_CASE("a tone doesn't get low before the join of stretched items") {
+    const Part slow{.seconds = .9, .speed = .5, .keep = true};
+    for (const double hz : {325., 575., 655.}) {
+        CAPTURE(hz);
+        Song p({slow, slow}, hz);
+        const auto y = p.render(p.ends + .1, {});
+        const std::int64_t join = p.frameAt(p.begins[1]);
+        for (std::int64_t k = join - p.frameAt(.4); k < join - p.frameAt(.15); k += 240) {
+            double sum = 0;
+            for (std::int64_t n = 0; n < 960; ++n) {
+                const double x = double(y[std::size_t(k + n)]);
+                sum += x * x / 960;
+            }
+            CHECK(std::sqrt(2 * sum) > .4);  // of .5
+        }
+    }
+}
+
 TEST_CASE("only what is near where stretched items meet is another sound than alone") {
     const Part slow{.seconds = 1, .speed = .8, .keep = true};
     const auto with = [&](auto&& change) {
