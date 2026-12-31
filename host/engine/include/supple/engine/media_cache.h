@@ -253,6 +253,7 @@ class MediaCache {
         std::string hash;
     };
     class Bundle;
+    class Bundled;
 
     static MediaCacheOptions& defaults();
     // The key of a variant, by its content; an entry found under what the file was
@@ -291,7 +292,7 @@ class MediaCache {
     struct Through;  // which bundle gives what goes round, or by its markers, where files meet
     Result<PartSeams> addJoins(PreparedSources& to, const detail::SplicedTakes& spliced,
                                const std::set<model::Id>& needed, std::vector<Bundle>& bundles,
-                               const Through& through, HeardFiles& heard,
+                               Bundled& bundled, const Through& through, HeardFiles& heard,
                                const std::function<bool()>& cancelled);
     class JoinMaker;
 

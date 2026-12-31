@@ -1167,14 +1167,6 @@ class MediaCache::Bundle {
     double duration = 0, frames = 0;           // of the map that is rendered
     double samples = 0;                        // of what they give
 
-    // Which of its inputs is this file; none if it is none of them.
-    std::optional<std::size_t> inputOf(const File& file) const {
-        for (std::size_t i = 0; i < inputs.size(); ++i)
-            if (file.hash.empty() ? inputs[i].file.path == file.path
-                                  : inputs[i].file.hash == file.hash)
-                return i;
-        return std::nullopt;
-    }
     // How many it gives of a file that it plays from end to end.
     std::int64_t framesOf(const Input& input, double rate) const {
         const std::int64_t plain =
@@ -1200,6 +1192,47 @@ class MediaCache::Bundle {
     std::int64_t joinOf(const Side& side) const {
         return side.as == Side::As::Map ? side.join - begins : side.join;
     }
+};
+
+// Which bundles have a file, and which of them play a take, in their order. More may be added while
+// they are asked for: there are as many as a song has punches, and each is asked for on every edit.
+class MediaCache::Bundled {
+  public:
+    struct At {
+        std::size_t bundle = 0, input = 0;
+    };
+    explicit Bundled(const std::vector<Bundle>& bundles) : bundles_(bundles) {}
+
+    // (By what is in it, if that is known.)
+    const std::vector<At>& of(const File& file) {
+        update();
+        return file.hash.empty() ? byPath_[file.path] : byHash_[file.hash];
+    }
+    const std::vector<At>& of(model::Id take) {
+        update();
+        return byTake_[take];
+    }
+
+  private:
+    void update() {
+        for (; known_ < bundles_.size(); ++known_) {
+            const auto add = [&](std::vector<At>& to, std::size_t input) {
+                if (to.empty() || to.back().bundle != known_) to.push_back({known_, input});
+            };
+            const Bundle& bundle = bundles_[known_];
+            for (std::size_t i = 0; i < bundle.inputs.size(); ++i) {
+                add(byPath_[bundle.inputs[i].file.path], i);
+                add(byHash_[bundle.inputs[i].file.hash], i);
+            }
+            for (const Bundle::Play& play : bundle.plays) add(byTake_[play.take], play.input);
+        }
+    }
+
+    const std::vector<Bundle>& bundles_;
+    std::size_t known_ = 0;
+    std::map<std::filesystem::path, std::vector<At>> byPath_;
+    std::map<std::string, std::vector<At>> byHash_;
+    std::map<model::Id, std::vector<At>> byTake_;
 };
 
 Status MediaCache::stretch(Bundle& bundle, double rate, bool streamed,
@@ -1545,12 +1578,13 @@ class MediaCache::JoinMaker {
     using Meeting = detail::SplicedTakes::StretchedMeeting;
     using Side = Meeting::Side;
     JoinMaker(MediaCache& cache, PreparedSources& to, const detail::SplicedTakes& spliced,
-              std::vector<Bundle>& bundles, const Through& through, HeardFiles& files,
-              PartSeams& parts, const std::function<bool()>& cancelled)
+              std::vector<Bundle>& bundles, Bundled& bundled, const Through& through,
+              HeardFiles& files, PartSeams& parts, const std::function<bool()>& cancelled)
         : cache_(cache),
           to_(to),
           spliced_(spliced),
           bundles_(bundles),
+          bundled_(bundled),
           through_(through),
           files_(files),
           parts_(parts),
@@ -1657,11 +1691,9 @@ class MediaCache::JoinMaker {
         if (side.as == Side::As::Map || (side.as == Side::As::Pass && side.stretched))
             return std::nullopt;  // that isn't heard
         if (variant.stretch() && together_.recordedWith(*side.plays->source).size() > 1) {
-            const File file = files_.file(*side.plays->source);
-            for (std::size_t b = 0; b < bundles_.size(); ++b)
-                if (const auto input =
-                        bundles_[b].playsAs(*side.plays) ? bundles_[b].inputOf(file) : std::nullopt)
-                    return voiceIn({b, *input}, side, side.join, first);
+            for (const auto& [b, input] : bundled_.of(files_.file(*side.plays->source)))
+                if (bundles_[b].playsAs(*side.plays))
+                    return voiceIn({b, input}, side, side.join, first);
             return std::nullopt;
         }
         const Sound sound = soundOf(side, side.parts.front());
@@ -2175,6 +2207,7 @@ class MediaCache::JoinMaker {
     PreparedSources& to_;
     const detail::SplicedTakes& spliced_;
     std::vector<Bundle>& bundles_;
+    Bundled& bundled_;
     const Through& through_;
     HeardFiles& files_;
     PartSeams& parts_;
@@ -2188,12 +2221,12 @@ class MediaCache::JoinMaker {
 Result<MediaCache::PartSeams> MediaCache::addJoins(PreparedSources& to,
                                                    const detail::SplicedTakes& spliced,
                                                    const std::set<model::Id>& needed,
-                                                   std::vector<Bundle>& bundles,
+                                                   std::vector<Bundle>& bundles, Bundled& bundled,
                                                    const Through& through, HeardFiles& files,
                                                    const std::function<bool()>& cancelled) {
     PartSeams parts;
     if (spliced.stretchedMeetings().empty()) return parts;
-    JoinMaker make(*this, to, spliced, bundles, through, files, parts, cancelled);
+    JoinMaker make(*this, to, spliced, bundles, bundled, through, files, parts, cancelled);
     for (const auto& meeting : spliced.stretchedMeetings()) {
         if (cancelled && cancelled()) return preparationCancelled();
         const auto isNeeded = [&](const auto& side) {
@@ -2591,12 +2624,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             if (const auto* md = s.media.find(freeze->source)) add(freeze->source, {}, *md);
     // What a print stands for where stretched items meet is stretched with its recording, though
     // none of that is played any more.
-    const auto withFile = [&](const model::Take& take) {
-        const File file = fileOf(*s.media.find(*take.source));
-        return std::ranges::find_if(bundles, [&](const Bundle& bundle) {
-            return bundle.playsAs(take) && bundle.inputOf(file);
-        });
-    };
+    Bundled bundled(bundles);
     for (const auto& meeting : spliced.stretchedMeetings())
         for (const auto& lane : meeting.lanes)
             for (const auto* side : {&lane.before, &lane.after}) {
@@ -2604,7 +2632,9 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                 const model::Take& take = *(*side)->plays;
                 const auto files = together.recordedWith(*take.source);
                 if (files.size() < 2) continue;
-                if (withFile(take) == bundles.end()) {
+                if (std::ranges::none_of(
+                        bundled.of(fileOf(*s.media.find(*take.source))),
+                        [&](const auto& in) { return bundles[in.bundle].playsAs(take); })) {
                     model::StretchedRun run;
                     run.recording = true;
                     run.files = files;
@@ -2632,10 +2662,9 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                 if (!*side || (*side)->as != Side::As::File || !(*side)->stretched) continue;
                 const bool first = side == &lane.before;
                 const std::int64_t at = (*side)->join;
-                for (Bundle& bundle : bundles) {
-                    if (!bundle.playsAs(*(*side)->plays) ||
-                        !bundle.inputOf(fileOf(*s.media.find(*(*side)->plays->source))))
-                        continue;
+                for (const auto& in : bundled.of(fileOf(*s.media.find(*(*side)->plays->source)))) {
+                    Bundle& bundle = bundles[in.bundle];
+                    if (!bundle.playsAs(*(*side)->plays)) continue;
                     for (Bundle::Input& input : bundle.inputs)
                         if (!input.played && !input.nearTo(at, first, reach)) {
                             const std::int64_t begin =
@@ -2650,19 +2679,15 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     const auto inputIn = [&](const Side& side, bool first) -> std::optional<Through::In> {
         for (const auto& part : side.parts) {
             if (part.print) continue;
-            for (std::size_t b = 0; b < bundles.size(); ++b)
-                for (const auto& play : bundles[b].plays)
-                    if (play.take == part.take && !bundles[b].whole)
-                        return Through::In{b, play.input};
+            for (const auto& [b, input] : bundled.of(part.take))
+                if (!bundles[b].whole) return Through::In{b, input};
         }
         // What is printed, and played no more.
         const model::Take& take = *side.plays;
         const File file = fileOf(*s.media.find(*take.source));
         const auto look = [&]() -> std::optional<Through::In> {
-            for (std::size_t b = 0; b < bundles.size(); ++b)
-                if (const auto input =
-                        bundles[b].playsAs(side) ? bundles[b].inputOf(file) : std::nullopt)
-                    return Through::In{b, *input};
+            for (const auto& [b, input] : bundled.of(file))
+                if (bundles[b].playsAs(side)) return Through::In{b, input};
             return std::nullopt;
         };
         if (const auto found = look()) return found;
@@ -2833,7 +2858,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                 if (near.audio) out->heardOnly.push_back(near.audio);
         }
     }
-    auto partSeams = addJoins(*out, spliced, needed, bundles, through, heard, cancelled);
+    auto partSeams = addJoins(*out, spliced, needed, bundles, bundled, through, heard, cancelled);
     if (!partSeams) return std::move(partSeams).error();
     // What is printed is the audio of a take that plays it as well.
     std::multimap<model::Id, model::Id> playedBy;  // each source

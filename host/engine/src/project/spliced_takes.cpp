@@ -417,18 +417,20 @@ class SplicedTakes::StretchedMeetings {
         Side out = sideAt(at, frame);
         out.parts.push_back(partOf(at, join));
         const std::int64_t near = joinReach(t_.rate_);
-        const auto [first, last] = placed_.equal_range(placeOf(at));
-        for (auto i = first; i != last; ++i) {
-            const Laid& laid = laid_[i->second];
-            if (i->second == at || !alike(at, i->second) ||
-                !(isEnd ? laid.end <= meets.end : laid.begin >= meets.begin))
-                continue;
-            // (What goes round is there again and again.)
-            if (as->as != Side::As::File &&
-                (isEnd ? laid.end <= join - near : laid.begin >= join + near))
-                continue;
-            out.parts.push_back(partOf(i->second, join));
-        }
+        // (What goes round is there again and again, and only what is near is asked for.)
+        const auto& [begins, ends] = placed_.at(placeOf(at));
+        std::vector<std::size_t> there;
+        const std::int64_t from = as->as == Side::As::File ? INT64_MIN : join - near,
+                           to = as->as == Side::As::File ? INT64_MAX : join + near;
+        if (isEnd)
+            for (auto i = ends.upper_bound(from); i != ends.end() && i->first <= meets.end; ++i)
+                there.push_back(i->second);
+        else
+            for (auto i = begins.lower_bound(meets.begin); i != begins.end() && i->first < to; ++i)
+                there.push_back(i->second);
+        std::ranges::sort(there);
+        for (const std::size_t i : there)
+            if (i != at && alike(at, i)) out.parts.push_back(partOf(i, join));
         return out;
     }
 
@@ -447,7 +449,10 @@ class SplicedTakes::StretchedMeetings {
                 if (const auto [known, added] = there->try_emplace({track, at}, i);
                     !added && laid.part && laid_[known->second].take == laid.take)
                     known->second = i;
-            if (reading(i)) placed_.emplace(placeOf(i), i);
+            if (!reading(i)) continue;
+            auto& [starts, stops] = placed_[placeOf(i)];
+            starts.emplace(laid.begin, i);
+            stops.emplace(laid.end, i);
         }
         for (const auto& [at, i] : ends) {
             const auto next = begins.find(at);
@@ -647,8 +652,11 @@ class SplicedTakes::StretchedMeetings {
         const auto& files = recordedWith(*own.source);
         if (files.empty() && own.warpPeers.empty()) return;
         if (bySource_.empty())
-            for (std::size_t i = 0; i < laid_.size(); ++i)
-                bySource_[*t_.takeOf(laid_[i]).source].push_back(i);
+            for (std::size_t i = 0; i < laid_.size(); ++i) {
+                Played& played = bySource_[*t_.takeOf(laid_[i]).source];
+                played.begins.emplace(laid_[i].begin, i);
+                played.longest = std::max(played.longest, laid_[i].end - laid_[i].begin);
+            }
         std::map<Place, std::vector<std::size_t>> there;
         const auto look = [&](std::size_t i) {
             const auto& as = reading(i);
@@ -665,8 +673,17 @@ class SplicedTakes::StretchedMeetings {
                             : laid.end > at - near && laid.begin < at)
                 there[{trackOf(i), *t_.takeOf(laid).source, at}].push_back(i);
         };
-        for (const model::Id file : files)
-            for (const std::size_t i : bySource_[file]) look(i);
+        // (A loop of all microphones may be there hundreds of times.)
+        const std::int64_t far = slip_ + joinReach(t_.rate_);
+        for (const model::Id file : files) {
+            const Played& played = bySource_[file];
+            std::vector<std::size_t> around;
+            for (auto i = played.begins.lower_bound(node.at - far - played.longest);
+                 i != played.begins.end() && i->first <= node.at + far; ++i)
+                around.push_back(i->second);
+            std::ranges::sort(around);
+            for (const std::size_t i : around) look(i);
+        }
         for (const model::Id peer : own.warpPeers)
             if (const auto i = own_.find(peer);
                 i != own_.end() &&
@@ -702,9 +719,15 @@ class SplicedTakes::StretchedMeetings {
     std::map<model::Id, std::size_t> own_;          // what each take has there itself
     std::vector<Edge> edges_;
     std::vector<Node> nodes_;
-    std::multimap<Place, std::size_t> placed_;
+    // Where what is of one place begins, and where it ends.
+    using Frames = std::multimap<std::int64_t, std::size_t>;
+    std::map<Place, std::pair<Frames, Frames>> placed_;
     std::optional<std::map<std::string_view, std::vector<model::Id>>> recordings_;
-    std::map<model::Id, std::vector<std::size_t>> bySource_;
+    struct Played {
+        Frames begins{};
+        std::int64_t longest = 0;
+    };
+    std::map<model::Id, Played> bySource_;
 };
 
 void SplicedTakes::meetStretched() {
