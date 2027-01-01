@@ -6,9 +6,12 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 
 #include "supple/json/value.h"
+#include "supple/model/objects.h"
 #include "supple/rack/module_type.h"
 
 namespace supple::engine {
