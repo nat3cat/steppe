@@ -684,8 +684,9 @@ target_compile_definitions(engine.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE
 foreach(_long armed_transitions boundary_pairs clip_player_rate clip_player_rate_chain clip_player_rate_fades
         clip_player_rate_presses clip_player_rate_retry clip_player_rate_stretch clip_player_rate_stretch_chain
         clip_player_rate_trajectory clip_player_rate_trajectory_queued clip_player_rate_wrap compensated_loop
-        device_transitions edited_controllers launch_capture_stretch launch_sequence launch_sequence_live
-        launch_sequence_repeat module_library realtime_playrate record_playrate resting_plugins)
+        device_transitions edited_controllers item_change launch_capture_stretch launch_sequence
+        launch_sequence_live launch_sequence_repeat module_library realtime_playrate record_playrate
+        resting_plugins take_change take_onset)
   set_tests_properties(engine.tests.test_${_long} PROPERTIES TIMEOUT 1200 LABELS "engine;rt;gcc-skip")
 endforeach()
 # Again with every source of audio read from the disk, a few hundred frames at a
