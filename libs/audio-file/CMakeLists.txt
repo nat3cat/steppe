@@ -18,4 +18,4 @@ supple_add_library(audio-file
 # Third-party code: no warnings for the dr_libs translation unit.
 set_source_files_properties(src/dr_impl.c PROPERTIES COMPILE_OPTIONS "-w")
 
-supple_add_tests(audio-file SOURCES tests/test_audio_file.cpp tests/test_audio_store.cpp)
+supple_add_tests(audio-file SOURCES tests/test_audio_file.cpp tests/test_audio_store.cpp FILE_PATHS)

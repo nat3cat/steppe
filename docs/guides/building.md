@@ -145,8 +145,16 @@ fresh clone of HEAD offline; run it after adding files or dependencies.
 
 Debug builds compile the hottest DSP files with `-O2` (`supple_hot_sources` in
 `cmake/Defaults.cmake`), so that the tests finish; assertions and strict floating
-point stay on. With ccache, add `-DSUPPLE_CCACHE_PCH=ON` to combine it with
-precompiled headers.
+point stay on.
+
+Native Linux builds use ccache when it is installed, and worktrees share what they
+compile in build folders of one name. `-DCMAKE_C_COMPILER_LAUNCHER=
+-DCMAKE_CXX_COMPILER_LAUNCHER=` turns that off, and another launcher there replaces
+it. Precompiled headers are left out then: they hold absolute paths, so what
+includes one can't be shared. `-DSUPPLE_CCACHE_PCH=ON` brings them back, for a
+faster first build and a slower one in the next worktree. Tests that find files by
+`__FILE__` need `FILE_PATHS` in `supple_add_tests`. Most debug information names the
+sources relative to the source tree: start the debugger there.
 
 ## Tests
 

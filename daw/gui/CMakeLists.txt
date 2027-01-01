@@ -441,7 +441,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_transport_bar.cpp
     tests/test_ui_commands.cpp
     tests/test_workspace.cpp)
-  supple_add_tests(gui-app SOURCES ${gui_app_sources} DEPS supple::script-compiler LABELS gui SPLIT)
+  supple_add_tests(gui-app SOURCES ${gui_app_sources} DEPS supple::script-compiler LABELS gui SPLIT FILE_PATHS)
   supple_precompile(gui-app.tests doctest/doctest.h supple/engine/app.h supple/ui/root.h)
   target_compile_definitions(gui-app.tests PRIVATE SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
                              SUPPLE_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"

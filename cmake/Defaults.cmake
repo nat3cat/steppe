@@ -18,17 +18,49 @@ if(SUPPLE_PLATFORM_LINUX AND NOT CMAKE_CROSSCOMPILING AND NOT DEFINED CMAKE_LINK
   endif()
 endif()
 
-# Most caches already skip parsing on hits. In CI also speed up cold builds.
+# Likewise use ccache for native Linux builds when it is installed. A launcher that is set, also
+# to nothing, wins, and CI sets its own.
+if(SUPPLE_PLATFORM_LINUX AND NOT CMAKE_CROSSCOMPILING AND NOT DEFINED ENV{CI}
+   AND NOT DEFINED CMAKE_C_COMPILER_LAUNCHER AND NOT DEFINED CMAKE_CXX_COMPILER_LAUNCHER)
+  find_program(SUPPLE_CCACHE ccache)
+  if(SUPPLE_CCACHE)
+    # Worktrees share what they compile: paths below the source tree are passed on relative to the
+    # build folder. Debug information would still name the worktree that compiled first, so there
+    # the tree is "."; a debugger started in it finds the sources.
+    set(CMAKE_C_COMPILER_LAUNCHER ccache "base_dir=${PROJECT_SOURCE_DIR}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER ${CMAKE_C_COMPILER_LAUNCHER})
+    add_compile_options("-fdebug-prefix-map=${PROJECT_SOURCE_DIR}=.")
+  endif()
+endif()
+
+# For targets that are only right where they were compiled: a PCH names its headers by absolute
+# path, and tests find files beside them by __FILE__. ccache keeps them for each worktree alone.
+function(supple_keep_absolute_paths target)
+  foreach(language C CXX)
+    get_target_property(launcher ${target} ${language}_COMPILER_LAUNCHER)
+    if(launcher MATCHES ";base_dir=")
+      list(FILTER launcher EXCLUDE REGEX "^base_dir=")
+      set_property(TARGET ${target} PROPERTY ${language}_COMPILER_LAUNCHER "${launcher}")
+      # The last mapping wins.
+      target_compile_options(${target} PRIVATE
+        "$<$<COMPILE_LANGUAGE:${language}>:-fdebug-prefix-map=${PROJECT_SOURCE_DIR}=${PROJECT_SOURCE_DIR}>")
+    endif()
+  endforeach()
+endfunction()
+
+# Most caches already skip parsing on hits, and worktrees can't share a PCH. In CI also speed up
+# cold builds.
 function(supple_precompile target)
   if(MSVC AND CMAKE_CXX_COMPILER_LAUNCHER STREQUAL "ccache")
     # ccache rejects our clang-cl /clang: options.
     set_property(TARGET ${target} PROPERTY CXX_COMPILER_LAUNCHER "")
-  elseif(SUPPLE_CCACHE_PCH AND CMAKE_CXX_COMPILER_LAUNCHER STREQUAL "ccache"
+  elseif(SUPPLE_CCACHE_PCH AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES "^ccache(;|$)"
          AND CMAKE_CXX_COMPILER_ID MATCHES "Clang$")
     # Scope ccache's PCH settings to these targets. Omit timestamps from
     # the PCH and reject time macros that ccache can no longer check.
-    set_property(TARGET ${target} PROPERTY CXX_COMPILER_LAUNCHER
-      "ccache;sloppiness=pch_defines,time_macros")
+    supple_keep_absolute_paths(${target})
+    set_property(TARGET ${target} APPEND PROPERTY CXX_COMPILER_LAUNCHER
+      "sloppiness=pch_defines,time_macros")
     target_compile_options(${target} PRIVATE
       "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -fno-pch-timestamp>"
       "$<$<COMPILE_LANGUAGE:CXX>:-Werror=date-time>")
@@ -181,20 +213,24 @@ function(supple_add_library name)
   add_library(supple::${name} ALIAS ${name})
 endfunction()
 
-# supple_add_tests(<lib> SOURCES ... [DEPS ...] [LABELS ...] [SPLIT])
+# supple_add_tests(<lib> SOURCES ... [DEPS ...] [LABELS ...] [SPLIT] [FILE_PATHS])
 # Builds <lib>.tests (doctest) and registers it with CTest. SPLIT registers
 # one CTest entry per source file instead (<lib>.tests.<file stem>, doctest's
 # source-file filter), so a large suite runs in parallel and each part stays
 # within the test timeout (under the sanitizers, and on slower CI runners).
+# FILE_PATHS: the tests find files by __FILE__.
 function(supple_add_tests lib)
   if(NOT SUPPLE_BUILD_TESTS)
     return()
   endif()
-  cmake_parse_arguments(ARG "SPLIT" "" "SOURCES;DEPS;LABELS" ${ARGN})
+  cmake_parse_arguments(ARG "SPLIT;FILE_PATHS" "" "SOURCES;DEPS;LABELS" ${ARGN})
   set(t ${lib}.tests)
   add_executable(${t} ${ARG_SOURCES})
   target_link_libraries(${t} PRIVATE ${lib} ${ARG_DEPS} supple::doctest-main)
   supple_target_defaults(${t})
+  if(ARG_FILE_PATHS)
+    supple_keep_absolute_paths(${t})
+  endif()
   set(names)
   if(ARG_SPLIT)
     foreach(src ${ARG_SOURCES})

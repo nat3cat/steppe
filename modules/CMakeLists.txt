@@ -141,7 +141,7 @@ if(SUPPLE_BUILD_TESTS)
   # the test timeout on slower CI runners.
   supple_add_tests(rack-stock SOURCES tests/test_stock.cpp tests/test_jit.cpp
                                 tests/test_extremes.cpp ${_stock_tests}
-                   DEPS supple::script-compiler supple::rack LABELS rack SPLIT)
+                   DEPS supple::script-compiler supple::rack LABELS rack SPLIT FILE_PATHS)
   target_include_directories(rack-stock.tests PRIVATE tests)
   supple_precompile(rack-stock.tests doctest/doctest.h module_harness.h)
 endif()
